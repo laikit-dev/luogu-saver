@@ -2,7 +2,11 @@ import Router from 'koa-router';
 import { Context, DefaultState } from 'koa';
 import { In } from 'typeorm';
 import { User } from '@/entities/user';
-import { type ArticleSearchSort, SearchService } from '@/services/search.service';
+import {
+    type ArticleSearchMode,
+    type ArticleSearchSort,
+    SearchService
+} from '@/services/search.service';
 import { logger } from '@/lib/logger';
 import { clampInt } from '@/utils/number';
 
@@ -56,10 +60,18 @@ function parseTagsParam(value: unknown): string[] | undefined {
     return tags.length > 0 ? tags : undefined;
 }
 
+const ALLOWED_MODES = new Set<ArticleSearchMode>(['hybrid', 'keyword']);
+
 function parseSortParam(value: unknown): ArticleSearchSort | undefined {
     const raw = Array.isArray(value) ? value[0] : value;
     if (typeof raw !== 'string') return undefined;
     return ALLOWED_SORTS.has(raw as ArticleSearchSort) ? (raw as ArticleSearchSort) : undefined;
+}
+
+function parseModeParam(value: unknown): ArticleSearchMode | undefined {
+    const raw = Array.isArray(value) ? value[0] : value;
+    if (typeof raw !== 'string') return undefined;
+    return ALLOWED_MODES.has(raw as ArticleSearchMode) ? (raw as ArticleSearchMode) : undefined;
 }
 
 async function getSearchAuthors(authorIds: number[]) {
@@ -86,6 +98,7 @@ async function getSearchAuthors(authorIds: number[]) {
 router.get('/articles', async (ctx: Context) => {
     try {
         const minViews = parseOptionalInteger(ctx.query.minViews);
+        const mode = parseModeParam(ctx.query.mode);
         const result = await SearchService.searchArticles({
             q: typeof ctx.query.q === 'string' ? ctx.query.q : '',
             page: clampInt(ctx.query.page, 1, 1, Number.MAX_SAFE_INTEGER),
@@ -96,7 +109,8 @@ router.get('/articles', async (ctx: Context) => {
             updatedAfter: parseOptionalNonNegativeNumber(ctx.query.updatedAfter),
             updatedBefore: parseOptionalNonNegativeNumber(ctx.query.updatedBefore),
             minViews: minViews !== undefined && minViews >= 0 ? minViews : undefined,
-            sort: parseSortParam(ctx.query.sort)
+            sort: parseSortParam(ctx.query.sort),
+            ...(mode ? { mode } : {})
         });
 
         const authorIds = new Set(

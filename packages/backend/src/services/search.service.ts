@@ -1,5 +1,5 @@
 import { config } from '@/config';
-import { Article } from '@/entities/article';
+import type { Article } from '@/entities/article';
 import { ArticleService } from '@/services/article.service';
 import { logger } from '@/lib/logger';
 import { clampInt } from '@/utils/number';
@@ -64,6 +64,8 @@ export type ArticleSearchSort =
     | 'views_desc'
     | 'priority_desc';
 
+export type ArticleSearchMode = 'hybrid' | 'keyword';
+
 export type SearchArticlesParams = {
     q?: string;
     page?: number;
@@ -75,12 +77,15 @@ export type SearchArticlesParams = {
     updatedBefore?: number;
     minViews?: number;
     sort?: ArticleSearchSort;
+    mode?: ArticleSearchMode;
+};
+
+type ArticleSearchHit = Omit<ArticleSearchDocument, 'content' | 'deleted'> & {
+    formatted?: Partial<ArticleSearchDocument>;
 };
 
 type SearchArticlesResult = {
-    hits: (Omit<ArticleSearchDocument, 'content' | 'deleted'> & {
-        formatted?: Partial<ArticleSearchDocument>;
-    })[];
+    hits: ArticleSearchHit[];
     page: number;
     limit: number;
     total: number;
@@ -90,6 +95,14 @@ type SearchArticlesResult = {
 const UPSERT_BATCH_TEXT_BYTES = 16 * 1024 * 1024;
 const SUMMARY_LIMIT = 220;
 const FORMATTED_SUMMARY_LIMIT = 260;
+const HYBRID_SEMANTIC_TIMEOUT_MS = 2500;
+const HYBRID_MIN_SEMANTIC_SCORE = 0.35;
+const HYBRID_RRF_K = 60;
+const HYBRID_MAX_OFFSET = 200;
+const QUERY_EMBEDDING_CACHE_MAX = 200;
+const QUERY_EMBEDDING_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const queryEmbeddingCache = new Map<string, { embedding: number[]; expiresAt: number }>();
 
 export class SearchService {
     private static client: any = null;
@@ -379,6 +392,211 @@ export class SearchService {
         return { skipped: false, processed, updated };
     }
 
+    static clearQueryEmbeddingCache(): void {
+        queryEmbeddingCache.clear();
+    }
+
+    private static shouldUseHybridSearch(
+        q: string,
+        params: SearchArticlesParams,
+        offset: number
+    ): boolean {
+        if (params.mode === 'keyword') return false;
+        if (!q || offset >= HYBRID_MAX_OFFSET) return false;
+        if (params.sort && params.sort !== 'relevance') return false;
+        return Boolean(config.chroma?.enable && config.llm?.scenarios?.embedding?.use);
+    }
+
+    private static async getQueryEmbedding(q: string): Promise<number[]> {
+        const now = Date.now();
+        const cached = queryEmbeddingCache.get(q);
+        if (cached) {
+            queryEmbeddingCache.delete(q);
+            if (cached.expiresAt > now) {
+                queryEmbeddingCache.set(q, cached);
+                return cached.embedding;
+            }
+        }
+
+        const { llm } = await import('@/lib/llm');
+        const { embedding } = await llm.embedding(q);
+        if (Array.isArray(embedding) && embedding.length > 0) {
+            if (queryEmbeddingCache.size >= QUERY_EMBEDDING_CACHE_MAX) {
+                const oldestKey = queryEmbeddingCache.keys().next().value;
+                if (oldestKey !== undefined) queryEmbeddingCache.delete(oldestKey);
+            }
+            queryEmbeddingCache.set(q, {
+                embedding,
+                expiresAt: now + QUERY_EMBEDDING_CACHE_TTL_MS
+            });
+            return embedding;
+        }
+        return [];
+    }
+
+    private static async recallSemanticCandidates(
+        q: string,
+        limit: number
+    ): Promise<Array<{ id: string; score: number }>> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const timeoutPromise = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new Error('Semantic search recall timed out'));
+                }, HYBRID_SEMANTIC_TIMEOUT_MS);
+                timer.unref?.();
+            });
+
+            const candidates = await Promise.race([
+                (async () => {
+                    const embedding = await this.getQueryEmbedding(q);
+                    if (embedding.length === 0) return [];
+                    const { EmbeddingService } = await import('@/services/embedding.service');
+                    return EmbeddingService.getNearestArticleCandidates(embedding, limit);
+                })(),
+                timeoutPromise
+            ]);
+
+            return candidates
+                .filter(candidate => candidate.score >= HYBRID_MIN_SEMANTIC_SCORE)
+                .map(candidate => ({ id: candidate.id, score: candidate.score }));
+        } catch (error) {
+            logger.warn({ error }, 'Semantic search recall failed; falling back to lexical');
+            return [];
+        } finally {
+            if (timer !== undefined) clearTimeout(timer);
+        }
+    }
+
+    private static matchesArticleSearchFilters(
+        article: Article,
+        params: SearchArticlesParams
+    ): boolean {
+        if (article.deleted) return false;
+
+        if (params.category !== undefined) {
+            const rawCategories = Array.isArray(params.category)
+                ? params.category
+                : [params.category];
+            const categories = [
+                ...new Set(rawCategories.filter(value => Number.isInteger(value)))
+            ].slice(0, 20);
+            if (categories.length > 0 && !categories.includes(article.category)) {
+                return false;
+            }
+        }
+
+        if (params.authorId !== undefined && Number.isInteger(params.authorId)) {
+            if (article.authorId !== params.authorId) return false;
+        }
+
+        if (params.tags?.length) {
+            const requiredTags = [
+                ...new Set(
+                    params.tags
+                        .filter((tag): tag is string => typeof tag === 'string')
+                        .map(tag => tag.trim())
+                        .filter(Boolean)
+                )
+            ].slice(0, 10);
+            const articleTags = new Set(article.tags || []);
+            for (const tag of requiredTags) {
+                if (!articleTags.has(tag)) return false;
+            }
+        }
+
+        const updatedMs = article.updatedAt instanceof Date ? article.updatedAt.getTime() : 0;
+        if (
+            params.updatedAfter !== undefined &&
+            Number.isFinite(params.updatedAfter) &&
+            params.updatedAfter >= 0 &&
+            updatedMs < Math.trunc(params.updatedAfter)
+        ) {
+            return false;
+        }
+        if (
+            params.updatedBefore !== undefined &&
+            Number.isFinite(params.updatedBefore) &&
+            params.updatedBefore >= 0 &&
+            updatedMs > Math.trunc(params.updatedBefore)
+        ) {
+            return false;
+        }
+        if (
+            params.minViews !== undefined &&
+            Number.isInteger(params.minViews) &&
+            params.minViews >= 0 &&
+            article.viewCount < params.minViews
+        ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static mapLexicalHit(
+        hit: ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }
+    ): ArticleSearchHit {
+        const { _formatted, ...rest } = hit as ArticleSearchDocument & {
+            _formatted?: Partial<ArticleSearchDocument>;
+        };
+        delete (rest as Partial<ArticleSearchDocument>).content;
+        return {
+            ...rest,
+            summary: this.truncateText(rest.summary, SUMMARY_LIMIT),
+            formatted: _formatted
+                ? {
+                      ..._formatted,
+                      summary: _formatted.summary
+                          ? this.truncateMarkedText(_formatted.summary, FORMATTED_SUMMARY_LIMIT)
+                          : undefined
+                  }
+                : undefined
+        };
+    }
+
+    private static mapArticleToHit(article: Article): ArticleSearchHit {
+        return {
+            id: article.id,
+            title: article.title,
+            summary: this.truncateText(article.summary || '', SUMMARY_LIMIT),
+            authorId: article.authorId,
+            authorName: article.author?.name || '',
+            category: article.category,
+            tags: article.tags || [],
+            updatedAt: article.updatedAt.getTime(),
+            viewCount: article.viewCount,
+            priority: article.priority
+        };
+    }
+
+    private static async loadFilteredSemanticArticles(
+        ids: string[],
+        params: SearchArticlesParams
+    ): Promise<Map<string, Article>> {
+        if (ids.length === 0) return new Map();
+        try {
+            const [{ In }, { Article }] = await Promise.all([
+                import('typeorm'),
+                import('@/entities/article')
+            ]);
+            const articles = await Article.find({
+                where: { id: In(ids), deleted: false },
+                relations: ['author']
+            });
+            const valid = new Map<string, Article>();
+            for (const article of articles) {
+                if (this.matchesArticleSearchFilters(article, params)) {
+                    valid.set(article.id, article);
+                }
+            }
+            return valid;
+        } catch (error) {
+            logger.warn({ error }, 'Failed to load semantic search articles; falling back');
+            return new Map();
+        }
+    }
+
     static async searchArticles(params: SearchArticlesParams): Promise<SearchArticlesResult> {
         const page = clampInt(params.page, 1, 1, Number.MAX_SAFE_INTEGER);
         const limit = clampInt(params.limit, 10, 1, 50);
@@ -390,8 +608,9 @@ export class SearchService {
         await this.ensureArticleIndex();
 
         const filter = this.buildArticleSearchFilters(params);
-
-        const searchParams: SearchParams = {
+        const q = (params.q || '').trim();
+        const resolvedSort = this.resolveArticleSearchSort(q, params.sort);
+        const baseSearchParams: SearchParams = {
             page,
             hitsPerPage: limit,
             filter: filter.length ? filter : undefined,
@@ -409,42 +628,113 @@ export class SearchService {
             ],
             attributesToHighlight: ['title', 'summary', 'authorName'],
             highlightPreTag: '<mark>',
-            highlightPostTag: '</mark>'
+            highlightPostTag: '</mark>',
+            ...(resolvedSort ? { sort: resolvedSort } : {})
         };
 
-        const q = (params.q || '').trim();
-        const resolvedSort = this.resolveArticleSearchSort(q, params.sort);
-        if (resolvedSort) searchParams.sort = resolvedSort;
         const index = await this.getArticleIndex();
-        const result = await index.search(q, searchParams);
+        const offset = (page - 1) * limit;
+
+        if (!this.shouldUseHybridSearch(q, params, offset)) {
+            const result = await index.search(q, baseSearchParams);
+            return {
+                hits: result.hits.map((hit: any) => this.mapLexicalHit(hit)),
+                page,
+                limit,
+                total: result.totalHits || 0,
+                processingTimeMs: result.processingTimeMs
+            };
+        }
+
+        const startedAt = Date.now();
+        const poolSize = Math.min(200, Math.max(60, page * limit * 2));
+        const semanticLimit = Math.min(100, Math.max(40, page * limit));
+
+        const [lexicalResult, semanticCandidates] = await Promise.all([
+            index.search(q, {
+                ...baseSearchParams,
+                page: 1,
+                hitsPerPage: poolSize
+            }),
+            this.recallSemanticCandidates(q, semanticLimit)
+        ]);
+
+        const lexicalHits: ArticleSearchHit[] = (lexicalResult.hits || []).map((hit: any) =>
+            this.mapLexicalHit(hit)
+        );
+        const lexicalTotal = Number(lexicalResult.totalHits || lexicalHits.length);
+
+        if (semanticCandidates.length === 0) {
+            return {
+                hits: lexicalHits.slice(offset, offset + limit),
+                page,
+                limit,
+                total: lexicalTotal,
+                processingTimeMs: Math.max(
+                    Number(lexicalResult.processingTimeMs || 0),
+                    Date.now() - startedAt
+                )
+            };
+        }
+
+        const lexicalMap = new Map<string, ArticleSearchHit>();
+        const lexicalRankMap = new Map<string, number>();
+        lexicalHits.forEach((hit, idx) => {
+            lexicalMap.set(hit.id, hit);
+            lexicalRankMap.set(hit.id, idx + 1);
+        });
+
+        const semanticOnlyIds = semanticCandidates
+            .filter(candidate => !lexicalMap.has(candidate.id))
+            .map(candidate => candidate.id);
+        const semanticArticles = await this.loadFilteredSemanticArticles(semanticOnlyIds, params);
+
+        const validSemanticIds = semanticCandidates
+            .map(candidate => candidate.id)
+            .filter(id => lexicalMap.has(id) || semanticArticles.has(id));
+
+        if (validSemanticIds.length === 0) {
+            return {
+                hits: lexicalHits.slice(offset, offset + limit),
+                page,
+                limit,
+                total: lexicalTotal,
+                processingTimeMs: Math.max(
+                    Number(lexicalResult.processingTimeMs || 0),
+                    Date.now() - startedAt
+                )
+            };
+        }
+
+        const rrfScores = new Map<string, number>();
+        lexicalHits.forEach((hit, idx) => {
+            rrfScores.set(hit.id, (rrfScores.get(hit.id) ?? 0) + 1 / (HYBRID_RRF_K + idx + 1));
+        });
+        validSemanticIds.forEach((id, idx) => {
+            rrfScores.set(id, (rrfScores.get(id) ?? 0) + 1 / (HYBRID_RRF_K + idx + 1));
+        });
+
+        const fusedIds = [...rrfScores.keys()].sort((a, b) => {
+            const diff = (rrfScores.get(b) ?? 0) - (rrfScores.get(a) ?? 0);
+            if (Math.abs(diff) > 1e-12) return diff;
+            const lexA = lexicalRankMap.get(a) ?? Number.MAX_SAFE_INTEGER;
+            const lexB = lexicalRankMap.get(b) ?? Number.MAX_SAFE_INTEGER;
+            return lexA - lexB;
+        });
+
+        const pageHits = fusedIds
+            .slice(offset, offset + limit)
+            .map(id => lexicalMap.get(id) ?? this.mapArticleToHit(semanticArticles.get(id)!));
+
         return {
-            hits: result.hits.map(
-                (hit: ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }) => {
-                    const { _formatted, ...rest } = hit as ArticleSearchDocument & {
-                        _formatted?: Partial<ArticleSearchDocument>;
-                    };
-                    delete (rest as Partial<ArticleSearchDocument>).content;
-                    return {
-                        ...rest,
-                        summary: this.truncateText(rest.summary, SUMMARY_LIMIT),
-                        formatted: _formatted
-                            ? {
-                                  ..._formatted,
-                                  summary: _formatted.summary
-                                      ? this.truncateMarkedText(
-                                            _formatted.summary,
-                                            FORMATTED_SUMMARY_LIMIT
-                                        )
-                                      : undefined
-                              }
-                            : undefined
-                    };
-                }
-            ),
+            hits: pageHits,
             page,
             limit,
-            total: result.totalHits || 0,
-            processingTimeMs: result.processingTimeMs
+            total: Math.max(lexicalTotal, fusedIds.length),
+            processingTimeMs: Math.max(
+                Number(lexicalResult.processingTimeMs || 0),
+                Date.now() - startedAt
+            )
         };
     }
 

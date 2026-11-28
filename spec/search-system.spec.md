@@ -2,9 +2,9 @@
 
 ## 1. Scope
 
-This specification defines article full-text search behavior implemented under `packages/backend`.
+This specification defines article full-text and default hybrid semantic search behavior implemented under `packages/backend`.
 
-The search system uses Meilisearch as the full-text index. Article database rows remain the source of truth. The Meilisearch index is a derived cache that can be rebuilt from the database.
+The search system uses Meilisearch as the lexical full-text index and Chroma vector search (`EmbeddingService`) for semantic recall. Article database rows remain the source of truth. Both derived indexes can be rebuilt from the database.
 
 ## 2. Configuration
 
@@ -59,18 +59,19 @@ When `SearchService.ensureArticleIndex()` is called and `enable=true`, the servi
 
 Input query parameters:
 
-| Parameter       | Type                                 | Required | Default | Constraint                                                                                    |
-| --------------- | ------------------------------------ | -------- | ------- | --------------------------------------------------------------------------------------------- |
-| `q`             | string                               | no       | empty   | Trimmed before use                                                                            |
-| `page`          | number                               | no       | 1       | Minimum 1                                                                                     |
-| `limit`         | number                               | no       | 10      | Minimum 1, maximum 50                                                                         |
-| `category`      | number or number list (CSV/repeated) | no       | absent  | Finite integers, deduplicated, max 20; exact match (single) or `category IN [...]` (multiple) |
-| `authorId`      | number                               | no       | absent  | Exact finite integer filter (`authorId = N`)                                                  |
-| `tags`          | string or string list (CSV/repeated) | no       | absent  | Trimmed non-empty strings, deduplicated, max 10; AND exact match `tags = "<escaped>"` per tag |
-| `updatedAfter`  | number                               | no       | absent  | Finite timestamp in milliseconds (`>= 0`); filter `updatedAt >= N`                            |
-| `updatedBefore` | number                               | no       | absent  | Finite timestamp in milliseconds (`>= 0`); filter `updatedAt <= N`                            |
-| `minViews`      | number                               | no       | absent  | Non-negative integer (`>= 0`); filter `viewCount >= N`                                        |
-| `sort`          | string enum                          | no       | absent  | One of `relevance`, `updated_desc`, `updated_asc`, `views_desc`, `priority_desc`              |
+| Parameter       | Type                                 | Required | Default  | Constraint                                                                                    |
+| --------------- | ------------------------------------ | -------- | -------- | --------------------------------------------------------------------------------------------- |
+| `q`             | string                               | no       | empty    | Trimmed before use                                                                            |
+| `page`          | number                               | no       | 1        | Minimum 1                                                                                     |
+| `limit`         | number                               | no       | 10       | Minimum 1, maximum 50                                                                         |
+| `category`      | number or number list (CSV/repeated) | no       | absent   | Finite integers, deduplicated, max 20; exact match (single) or `category IN [...]` (multiple) |
+| `authorId`      | number                               | no       | absent   | Exact finite integer filter (`authorId = N`)                                                  |
+| `tags`          | string or string list (CSV/repeated) | no       | absent   | Trimmed non-empty strings, deduplicated, max 10; AND exact match `tags = "<escaped>"` per tag |
+| `updatedAfter`  | number                               | no       | absent   | Finite timestamp in milliseconds (`>= 0`); filter `updatedAt >= N`                            |
+| `updatedBefore` | number                               | no       | absent   | Finite timestamp in milliseconds (`>= 0`); filter `updatedAt <= N`                            |
+| `minViews`      | number                               | no       | absent   | Non-negative integer (`>= 0`); filter `viewCount >= N`                                        |
+| `sort`          | string enum                          | no       | absent   | One of `relevance`, `updated_desc`, `updated_asc`, `views_desc`, `priority_desc`              |
+| `mode`          | string enum                          | no       | `hybrid` | One of `hybrid`, `keyword`                                                                    |
 
 Response data shape:
 
@@ -100,6 +101,14 @@ Postconditions:
 7. Every returned `formatted.summary` string SHALL be at most 260 Unicode code points excluding `<mark>` and `</mark>` tags. If truncation occurs, append `...` after any open mark tag is closed.
 8. Each HTTP hit SHALL include `author: { id, name, color, ccfLevel, xcpcLevel, badge } | null`. Non-null `author` data is read from the current local `user` row, with `badge: string | null`. The router SHALL query the requested page's distinct `authorId` values that are integers in `1..4294967295` in one database query, or make no author query when this set is empty. Invalid IDs and missing rows yield `author: null` for the corresponding hits. A failed author query SHALL be logged and all hits SHALL still be returned with `author: null`.
 9. Author enrichment SHALL NOT make upstream Luogu requests, alter indexed fields (including `authorName` and `formatted.authorName`), reindex documents, or change hit order, totals, or pagination.
+10. Hybrid semantic search preconditions and postconditions:
+    - Hybrid mode SHALL activate when `mode` is absent or `'hybrid'`, trimmed `q` is non-empty, `sort` is absent or `'relevance'`, `(page - 1) * limit < 200`, `config.chroma.enable === true`, and `config.llm.scenarios.embedding.use` is non-empty. Otherwise the search SHALL execute Meilisearch lexical search only.
+    - When hybrid mode is active, `SearchService.searchArticles` SHALL run Meilisearch lexical search with `page=1` and `hitsPerPage = min(200, max(60, page * limit * 2))` in parallel with semantic recall bounded by a `2500 ms` timeout.
+    - Semantic recall SHALL compute the query embedding via `llm.embedding(q)` (cached in memory by exact trimmed `q` up to 200 entries with a 5-minute TTL) and query `EmbeddingService.getNearestArticleCandidates(embedding, min(100, max(40, page * limit)))`.
+    - Semantic candidates SHALL be filtered to `score >= 0.35`. Candidates absent from the lexical pool SHALL be loaded from active (`deleted = false`) database `Article` rows with `author` relation and filtered by all caller filters (`category`, `authorId`, `tags` AND-match, `updatedAfter`, `updatedBefore`, `minViews`).
+    - Lexical and filtered semantic rankings SHALL be fused using Reciprocal Rank Fusion (`score = sum(1 / (60 + rank))` with 1-based ranks). Lexical hits keep their `formatted` highlights; semantic-only hits SHALL omit `content` and truncate `summary` to 220 Unicode code points (appending `...` if truncated).
+    - The fused ranking SHALL be sliced to `[(page - 1) * limit, page * limit]` and `total` SHALL be `max(lexicalTotal, fusedCount)`.
+    - On embedding, Chroma, database loading error, or timeout during semantic recall, the service SHALL log a warning and fall back cleanly to the lexical search result.
 
 ### 5.3 Title Candidate Recall (`SearchService.searchArticleTitleCandidates`)
 
