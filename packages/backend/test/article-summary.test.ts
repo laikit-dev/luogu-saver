@@ -111,6 +111,20 @@ describe('ArticleSummaryService.generate', () => {
         await expect(ArticleSummaryService.generate('锟斤拷烫烫烫')).resolves.toBe('');
     });
 
+    it('truncates input content to 12000 characters before calling llm.chat', async () => {
+        mocks.chat.mockResolvedValue({
+            content: '截断后的长文摘要。'
+        });
+
+        const longBody = 'a'.repeat(12000) + 'TAIL_SHOULD_BE_DROPPED';
+        await expect(ArticleSummaryService.generate(longBody)).resolves.toBe('截断后的长文摘要。');
+
+        const [messages] = mocks.chat.mock.calls[0];
+        const userMessage = messages[1].content;
+        expect(userMessage).toContain('a'.repeat(12000));
+        expect(userMessage).not.toContain('TAIL_SHOULD_BE_DROPPED');
+    });
+
     it('propagates provider errors', async () => {
         mocks.chat.mockRejectedValue(new Error('upstream timeout'));
         await expect(ArticleSummaryService.generate('正文内容')).rejects.toThrow(

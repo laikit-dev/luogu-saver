@@ -37,6 +37,7 @@ const LEADING_LABEL_RE =
     /^(?:\*{1,2}|_{1,2})?(?:文章摘要|内容摘要|正文摘要|摘要|总结|概要|Summary)(?:\*{1,2}|_{1,2})?\s*[:：]\s*/i;
 const DELIMITER_MARKER_RE = /【待浓缩正文(开始|结束)】/g;
 const EMPTY_SUMMARY_SENTINEL_RE = /^__EMPTY_SUMMARY__[.。!！]*$/i;
+const MAX_SUMMARY_INPUT_CHARS = 12000;
 
 /**
  * Strips model-emitted wrapper artifacts (fences, prompt-echo XML tags, boilerplate prefixes)
@@ -86,7 +87,8 @@ export class ArticleSummaryService {
             return '';
         }
 
-        const sanitizedContent = content.replace(DELIMITER_MARKER_RE, '［待浓缩正文$1］');
+        const truncatedContent = content.slice(0, MAX_SUMMARY_INPUT_CHARS);
+        const sanitizedContent = truncatedContent.replace(DELIMITER_MARKER_RE, '［待浓缩正文$1］');
 
         const result = await llm.chat(
             [
