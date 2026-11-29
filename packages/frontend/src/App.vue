@@ -1447,7 +1447,7 @@ const openPaintboardDialog = () => {
     position: relative;
     padding-left: var(--ui-sider-current-width, 220px);
     box-sizing: border-box;
-    transition: padding-left var(--ui-motion-normal) var(--ui-motion-ease);
+    transition: padding-left var(--ui-motion-slow) var(--ui-motion-ease-out);
 }
 
 .route-progress-bar {
@@ -1496,12 +1496,14 @@ const openPaintboardDialog = () => {
     z-index: 1100;
     width: 220px;
     height: 100dvh;
+    overflow: hidden;
     background: var(--ui-card-color);
     border-right: 1px solid var(--ui-border-color);
     box-sizing: border-box;
+    will-change: width;
     transition:
-        width var(--ui-motion-normal) var(--ui-motion-ease),
-        box-shadow var(--ui-motion-normal) var(--ui-motion-ease);
+        width var(--ui-motion-slow) var(--ui-motion-ease-out),
+        box-shadow var(--ui-motion-slow) var(--ui-motion-ease-out);
 }
 
 .desktop-sider.is-collapsed {

@@ -934,17 +934,11 @@ function handleLogoutClick() {
     align-items: center;
     gap: var(--ui-space-2);
     height: 38px;
-    padding: 0 var(--ui-space-3);
+    padding: 0 13px;
     min-width: 0;
     color: inherit;
     text-decoration: none;
     box-sizing: border-box;
-}
-
-.sidebar-surface.is-collapsed .brand-lockup {
-    justify-content: center;
-    width: 40px;
-    padding: 0;
 }
 
 .brand-link {
@@ -1088,6 +1082,7 @@ function handleLogoutClick() {
 
 .nav-group + .nav-group {
     margin-top: var(--ui-space-3);
+    transition: margin-top var(--ui-motion-slow) var(--ui-motion-ease-out);
 }
 
 .sidebar-surface.is-collapsed .nav-group + .nav-group {
@@ -1131,7 +1126,7 @@ function handleLogoutClick() {
     gap: var(--ui-space-3);
     width: 100%;
     height: 38px;
-    padding: 0 var(--ui-space-3);
+    padding: 0 15px;
     border: 0;
     border-radius: var(--ui-button-radius);
     background: transparent;
@@ -1151,14 +1146,7 @@ function handleLogoutClick() {
 
 .sidebar-surface.is-mobile .nav-link {
     height: 44px;
-}
-
-.sidebar-surface.is-collapsed .nav-link {
-    justify-content: center;
-    width: 40px;
-    height: 38px;
-    margin: 0 auto;
-    padding: 0;
+    padding: 0 var(--ui-space-3);
 }
 
 .nav-link.is-active {
@@ -1197,7 +1185,7 @@ function handleLogoutClick() {
 }
 
 .sidebar-surface.is-collapsed .nav-link.is-active::before {
-    left: -10px;
+    left: -8px;
 }
 
 @media (hover: hover) {
@@ -1330,6 +1318,9 @@ function handleLogoutClick() {
     min-width: 0;
     box-sizing: border-box;
     transition:
+        width var(--ui-motion-slow) var(--ui-motion-ease-out),
+        padding var(--ui-motion-slow) var(--ui-motion-ease-out),
+        margin var(--ui-motion-slow) var(--ui-motion-ease-out),
         background-color var(--ui-motion-fast) var(--ui-motion-ease),
         border-color var(--ui-motion-fast) var(--ui-motion-ease),
         color var(--ui-motion-fast) var(--ui-motion-ease),
@@ -1441,6 +1432,9 @@ function handleLogoutClick() {
     cursor: pointer;
     box-sizing: border-box;
     transition:
+        width var(--ui-motion-slow) var(--ui-motion-ease-out),
+        padding var(--ui-motion-slow) var(--ui-motion-ease-out),
+        margin var(--ui-motion-slow) var(--ui-motion-ease-out),
         background-color var(--ui-motion-fast) var(--ui-motion-ease),
         border-color var(--ui-motion-fast) var(--ui-motion-ease),
         color var(--ui-motion-fast) var(--ui-motion-ease),
@@ -1486,6 +1480,9 @@ function handleLogoutClick() {
     cursor: pointer;
     box-sizing: border-box;
     transition:
+        width var(--ui-motion-slow) var(--ui-motion-ease-out),
+        padding var(--ui-motion-slow) var(--ui-motion-ease-out),
+        margin var(--ui-motion-slow) var(--ui-motion-ease-out),
         background-color var(--ui-motion-fast) var(--ui-motion-ease),
         border-color var(--ui-motion-fast) var(--ui-motion-ease);
 }
@@ -1705,5 +1702,27 @@ function handleLogoutClick() {
     height: 1px;
     margin: 4px 0;
     background: var(--ui-border-color);
+}
+
+.sidebar-surface:not(.is-mobile) .brand-text,
+.sidebar-surface:not(.is-mobile) .nav-group-label,
+.sidebar-surface:not(.is-mobile) .nav-label,
+.sidebar-surface:not(.is-mobile) .shortcut-kbd,
+.sidebar-surface:not(.is-mobile) .branch-chevron,
+.sidebar-surface:not(.is-mobile) .utility-label,
+.sidebar-surface:not(.is-mobile) .account-meta,
+.sidebar-surface:not(.is-mobile) .account-chevron {
+    animation: sidebar-label-in var(--ui-motion-slow) var(--ui-motion-ease-out) both;
+}
+
+@keyframes sidebar-label-in {
+    from {
+        opacity: 0;
+        transform: translateX(-6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
 }
 </style>
