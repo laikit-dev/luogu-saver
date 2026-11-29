@@ -523,26 +523,8 @@ function handleLogoutClick() {
             </div>
         </nav>
 
-        <!-- Sticky Footer: Admin, Utilities, Account -->
+        <!-- Sticky Footer: Utilities, Account -->
         <div class="sidebar-footer">
-            <!-- Permission-Gated Admin Entry -->
-            <n-tooltip v-if="canShowAdmin" placement="right" :disabled="!collapsed">
-                <template #trigger>
-                    <router-link
-                        to="/admin"
-                        class="nav-link admin-link"
-                        :class="{ 'is-active': activeKey === 'admin' }"
-                        :aria-label="collapsed ? '管理后台' : undefined"
-                        :aria-current="activeKey === 'admin' ? 'page' : undefined"
-                        @click="emit('navigate')"
-                    >
-                        <n-icon :size="18" :component="ShieldCheck" class="nav-icon" />
-                        <span v-if="!collapsed" class="nav-label">管理后台</span>
-                    </router-link>
-                </template>
-                管理后台
-            </n-tooltip>
-
             <!-- Utility Actions -->
             <n-tooltip v-if="isEntryVisible" placement="right" :disabled="!collapsed">
                 <template #trigger>
@@ -877,6 +859,19 @@ function handleLogoutClick() {
                             />
                             <span>{{ syncingProfile ? '正在同步个人主页…' : '同步个人主页' }}</span>
                         </button>
+
+                        <router-link
+                            v-if="canShowAdmin"
+                            to="/admin"
+                            class="floating-submenu-item"
+                            :class="{ 'is-active': activeKey === 'admin' }"
+                            role="menuitem"
+                            :aria-current="activeKey === 'admin' ? 'page' : undefined"
+                            @click="handleAccountNavigate"
+                        >
+                            <n-icon :size="16" :component="ShieldCheck" class="nav-icon" />
+                            <span>管理后台</span>
+                        </router-link>
 
                         <div class="popover-divider" role="separator"></div>
 
@@ -1296,10 +1291,6 @@ function handleLogoutClick() {
     flex-shrink: 0;
 }
 
-.admin-link {
-    height: 36px;
-}
-
 .utility-group {
     display: grid;
     gap: 6px;
@@ -1698,6 +1689,12 @@ function handleLogoutClick() {
     .floating-submenu-item:hover {
         background: var(--ui-panel-color);
     }
+}
+
+.floating-submenu-item.is-active {
+    background: var(--ui-panel-color);
+    color: var(--ui-primary-color);
+    font-weight: 600;
 }
 
 .floating-submenu-item.is-danger {
