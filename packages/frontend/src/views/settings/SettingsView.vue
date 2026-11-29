@@ -676,9 +676,6 @@ onMounted(() => {
                         <n-button secondary :loading="cdnProbing" @click="handleProbeCdn">
                             节点测速
                         </n-button>
-                        <n-button secondary @click="copyText(API_BASE_URL, 'API 地址已复制')">
-                            复制 API 地址
-                        </n-button>
                     </n-space>
                 </n-space>
             </Card>
