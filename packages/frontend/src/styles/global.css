@@ -874,13 +874,13 @@ html[data-ui-motion='reduce'] *::after {
 .lgs-link-icon--user {
     --lgs-link-icon-color: var(--ui-secondary-text-color);
 }
-.lgs-link-icon--codeforces {
+.lgs-link-icon--codeforces,
+.lgs-link-icon--uoj {
     opacity: 1;
 }
 .lgs-link-icon--atcoder {
     --lgs-link-icon-color: var(--ui-text-color);
 }
-.lgs-link-icon--uoj,
 .lgs-link-icon--qoj,
 .lgs-link-icon--loj,
 .lgs-link-icon--spoj,
