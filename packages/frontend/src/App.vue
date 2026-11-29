@@ -232,7 +232,7 @@ import {
 import { useRoute, useRouter } from 'vue-router';
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
-import { useGrayscaleMode } from '@/composables/useGrayscaleMode';
+import { applyGrayscaleToDocument, useGrayscaleMode } from '@/composables/useGrayscaleMode';
 import {
     createDiscreteApi,
     darkTheme,
@@ -676,9 +676,12 @@ const uiThemeVars = ref<UiThemeVars>(
 );
 const { surfaceStyle } = useSurfaceStyle();
 const { grayscaleEnabled } = useGrayscaleMode();
+const appliedPreset = ref<UiThemePresetName>(uiThemePreset.value);
+const appliedGrayscale = ref(grayscaleEnabled.value);
 const effectiveThemeVars = computed<UiThemeVars>(() => {
-    const base = grayscaleEnabled.value
-        ? resolveMonochromeThemeVars(effectiveColorScheme.value, uiThemeVars.value)
+    const presetBase = resolveThemeBase(appliedPreset.value, uiThemeMode.value);
+    const base = appliedGrayscale.value
+        ? resolveMonochromeThemeVars(effectiveColorScheme.value, presetBase, uiThemeVars.value)
         : uiThemeVars.value;
     if (surfaceStyle.value !== 'flat') {
         return base;
@@ -690,7 +693,7 @@ const effectiveThemeVars = computed<UiThemeVars>(() => {
         bodyGradientEnd: base.cardColor,
         translucentCardColor: base.cardColor,
         cardShadow: 'none',
-        elevatedShadow: grayscaleEnabled.value
+        elevatedShadow: appliedGrayscale.value
             ? '0 2px 8px rgba(0, 0, 0, 0.1)'
             : '0 2px 8px rgba(15, 23, 42, 0.08)',
         cardRadius: '6px'
@@ -698,7 +701,7 @@ const effectiveThemeVars = computed<UiThemeVars>(() => {
 });
 const isDarkTheme = computed(() => effectiveColorScheme.value === 'dark');
 const primaryForeground = computed(() =>
-    grayscaleEnabled.value && isDarkTheme.value ? '#111111' : '#ffffff'
+    appliedGrayscale.value && isDarkTheme.value ? '#111111' : '#ffffff'
 );
 const naiveTheme = computed(() => (isDarkTheme.value ? darkTheme : null));
 provide(uiThemeKey, effectiveThemeVars);
@@ -812,7 +815,7 @@ const applyThemeWithTransition = (update: () => void) => {
                             ]
                         },
                         {
-                            duration: 520,
+                            duration: 820,
                             easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
                             pseudoElement: '::view-transition-new(root)'
                         }
@@ -835,6 +838,7 @@ const applyThemeWithTransition = (update: () => void) => {
 
 watch(uiThemePreset, newPreset => {
     applyThemeWithTransition(() => {
+        appliedPreset.value = newPreset;
         themePresetStorage.value = newPreset;
         themeStorage.value = null;
         uiThemeVars.value = resolveThemeBase(newPreset, uiThemeMode.value);
@@ -846,6 +850,13 @@ watch(uiThemeMode, newMode => {
         themeModeStorage.value = newMode;
         themeStorage.value = null;
         uiThemeVars.value = resolveThemeBase(uiThemePreset.value, newMode);
+    });
+});
+
+watch(grayscaleEnabled, next => {
+    applyThemeWithTransition(() => {
+        appliedGrayscale.value = next;
+        applyGrayscaleToDocument(next);
     });
 });
 

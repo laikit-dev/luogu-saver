@@ -131,21 +131,44 @@ describe('monochrome theme override', () => {
         }
     });
 
-    it('overrides chromatic theme values while preserving cardRadius and pillRadius', () => {
-        const customShape = { cardRadius: '14px', pillRadius: '12px' };
+    it('applies preset surface colors while blocking custom user colors and keeping non-color settings', () => {
+        const userWithColorAndShapeOverrides: UiThemeVars = {
+            ...presets.paper.light,
+            bodyColor: '#123456',
+            primaryColor: '#ff00aa',
+            codeTheme: 'dark',
+            cardShadow: '0 8px 20px rgba(0, 0, 0, 0.2)',
+            cardRadius: '14px',
+            pillRadius: '12px'
+        };
 
-        const light = resolveMonochromeThemeVars('light', customShape);
-        expect(light.primaryColor).toBe(MONOCHROME_LIGHT_VARS.primaryColor);
-        expect(light.codeTheme).toBe('light');
-        expect(light.cardRadius).toBe('14px');
-        expect(light.pillRadius).toBe('12px');
-        expect(light.primaryColor).not.toBe(presets.default.light.primaryColor);
+        const lightPaper = resolveMonochromeThemeVars(
+            'light',
+            presets.paper.light,
+            userWithColorAndShapeOverrides
+        );
+        expect(lightPaper.bodyColor).toBe(presets.paper.light.bodyColor);
+        expect(lightPaper.cardColor).toBe(presets.paper.light.cardColor);
+        expect(lightPaper.primaryColor).toBe(MONOCHROME_LIGHT_VARS.primaryColor);
+        expect(lightPaper.textColor).toBe(MONOCHROME_LIGHT_VARS.textColor);
+        expect(lightPaper.infoColor).toBe(MONOCHROME_LIGHT_VARS.infoColor);
+        expect(lightPaper.bodyColor).not.toBe('#123456');
+        expect(lightPaper.primaryColor).not.toBe('#ff00aa');
+        expect(lightPaper.codeTheme).toBe('dark');
+        expect(lightPaper.cardShadow).toBe('0 8px 20px rgba(0, 0, 0, 0.2)');
+        expect(lightPaper.cardRadius).toBe('14px');
+        expect(lightPaper.pillRadius).toBe('12px');
 
-        const dark = resolveMonochromeThemeVars('dark', customShape);
-        expect(dark.primaryColor).toBe(MONOCHROME_DARK_VARS.primaryColor);
-        expect(dark.codeTheme).toBe('dark');
-        expect(dark.cardRadius).toBe('14px');
-        expect(dark.pillRadius).toBe('12px');
-        expect(dark.primaryColor).not.toBe(presets.default.dark.primaryColor);
+        const darkPaper = resolveMonochromeThemeVars('dark', presets.paper.dark, {
+            ...presets.paper.dark,
+            cardRadius: '14px',
+            pillRadius: '12px'
+        });
+        expect(darkPaper.bodyColor).toBe(presets.paper.dark.bodyColor);
+        expect(darkPaper.cardColor).toBe(presets.paper.dark.cardColor);
+        expect(darkPaper.primaryColor).toBe(MONOCHROME_DARK_VARS.primaryColor);
+        expect(darkPaper.codeTheme).toBe('dark');
+        expect(darkPaper.cardRadius).toBe('14px');
+        expect(darkPaper.pillRadius).toBe('12px');
     });
 });

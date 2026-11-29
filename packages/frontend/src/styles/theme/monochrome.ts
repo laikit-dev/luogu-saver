@@ -4,10 +4,10 @@ export const MONOCHROME_LIGHT_VARS: UiThemeVars = {
     bodyColor: '#f5f5f5',
     bodyGradientStart: '#f7f7f7',
     bodyGradientEnd: '#f0f0f0',
-    primaryColor: '#171717',
-    primaryColorHover: '#333333',
-    primaryColorPressed: '#000000',
-    primaryColorSuppl: '#525252',
+    primaryColor: '#454545',
+    primaryColorHover: '#595959',
+    primaryColorPressed: '#333333',
+    primaryColorSuppl: '#737373',
     cardColor: '#ffffff',
     translucentCardColor: 'rgba(255, 255, 255, 0.86)',
     cardTitleColor: '#0a0a0a',
@@ -23,18 +23,18 @@ export const MONOCHROME_LIGHT_VARS: UiThemeVars = {
     controlPlaceholderColor: '#8c8c8c',
     controlBorderColor: 'rgba(0, 0, 0, 0.16)',
     controlBorderHoverColor: 'rgba(0, 0, 0, 0.36)',
-    controlBorderFocusColor: '#171717',
+    controlBorderFocusColor: '#525252',
     controlTagColor: 'rgba(0, 0, 0, 0.07)',
     controlTagTextColor: '#171717',
     sliderRailColor: 'rgba(0, 0, 0, 0.12)',
     sliderRailHoverColor: 'rgba(0, 0, 0, 0.2)',
-    sliderFillColor: '#171717',
-    sliderFillHoverColor: '#333333',
+    sliderFillColor: '#454545',
+    sliderFillHoverColor: '#595959',
     sliderHandleColor: '#ffffff',
     backTopColor: 'rgba(255, 255, 255, 0.94)',
     backTopHoverColor: '#ffffff',
-    backTopIconColor: '#171717',
-    backTopIconHoverColor: '#404040',
+    backTopIconColor: '#454545',
+    backTopIconHoverColor: '#262626',
     codeBackgroundColor: '#f5f5f5',
     codeTextColor: '#171717',
     codeTheme: 'light',
@@ -47,8 +47,8 @@ export const MONOCHROME_LIGHT_VARS: UiThemeVars = {
     copyButtonBackgroundColor: 'rgba(255, 255, 255, 0.86)',
     copyButtonTextColor: '#171717',
     footerTextColor: '#262626',
-    linkColor: '#171717',
-    linkHoverColor: '#525252',
+    linkColor: '#3d3d3d',
+    linkHoverColor: '#1f1f1f',
     infoColor: '#4e6d8e',
     successColor: '#477357',
     warningColor: '#8a6d3b',
@@ -65,7 +65,7 @@ export const MONOCHROME_LIGHT_VARS: UiThemeVars = {
     focusRingShadow: '0 0 0 3px rgba(0, 0, 0, 0.16)',
     cardRadius: '10px',
     pillRadius: '999px',
-    iconColor: '#262626',
+    iconColor: '#4a4a4a',
     userRedColor: '#e74c3c',
     userOrangeColor: '#e67e22',
     userPurpleColor: '#8e44ad',
@@ -91,10 +91,10 @@ export const MONOCHROME_DARK_VARS: UiThemeVars = {
     bodyColor: '#0c0c0c',
     bodyGradientStart: '#0e0e0e',
     bodyGradientEnd: '#0a0a0a',
-    primaryColor: '#e5e5e5',
-    primaryColorHover: '#ffffff',
-    primaryColorPressed: '#cccccc',
-    primaryColorSuppl: '#a3a3a3',
+    primaryColor: '#b8b8b8',
+    primaryColorHover: '#cccccc',
+    primaryColorPressed: '#a3a3a3',
+    primaryColorSuppl: '#8c8c8c',
     cardColor: '#161616',
     translucentCardColor: 'rgba(22, 22, 22, 0.88)',
     cardTitleColor: '#f5f5f5',
@@ -110,18 +110,18 @@ export const MONOCHROME_DARK_VARS: UiThemeVars = {
     controlPlaceholderColor: '#6e6e6e',
     controlBorderColor: 'rgba(255, 255, 255, 0.18)',
     controlBorderHoverColor: 'rgba(255, 255, 255, 0.34)',
-    controlBorderFocusColor: '#e5e5e5',
+    controlBorderFocusColor: '#a3a3a3',
     controlTagColor: 'rgba(255, 255, 255, 0.1)',
     controlTagTextColor: '#e5e5e5',
     sliderRailColor: 'rgba(255, 255, 255, 0.16)',
     sliderRailHoverColor: 'rgba(255, 255, 255, 0.26)',
-    sliderFillColor: '#e5e5e5',
-    sliderFillHoverColor: '#ffffff',
+    sliderFillColor: '#b8b8b8',
+    sliderFillHoverColor: '#cccccc',
     sliderHandleColor: '#f5f5f5',
     backTopColor: 'rgba(24, 24, 24, 0.94)',
     backTopHoverColor: '#242424',
-    backTopIconColor: '#e5e5e5',
-    backTopIconHoverColor: '#ffffff',
+    backTopIconColor: '#c4c4c4',
+    backTopIconHoverColor: '#e0e0e0',
     codeBackgroundColor: '#111111',
     codeTextColor: '#e5e5e5',
     codeTheme: 'dark',
@@ -134,8 +134,8 @@ export const MONOCHROME_DARK_VARS: UiThemeVars = {
     copyButtonBackgroundColor: 'rgba(24, 24, 24, 0.88)',
     copyButtonTextColor: '#e5e5e5',
     footerTextColor: '#a3a3a3',
-    linkColor: '#e5e5e5',
-    linkHoverColor: '#ffffff',
+    linkColor: '#cccccc',
+    linkHoverColor: '#e5e5e5',
     infoColor: '#8ca8c7',
     successColor: '#84ad92',
     warningColor: '#c4a872',
@@ -152,7 +152,7 @@ export const MONOCHROME_DARK_VARS: UiThemeVars = {
     focusRingShadow: '0 0 0 3px rgba(255, 255, 255, 0.24)',
     cardRadius: '10px',
     pillRadius: '999px',
-    iconColor: '#d4d4d4',
+    iconColor: '#b8b8b8',
     userRedColor: '#e74c3c',
     userOrangeColor: '#e67e22',
     userPurpleColor: '#8e44ad',
@@ -174,17 +174,53 @@ export const MONOCHROME_DARK_VARS: UiThemeVars = {
     categoryUnknownColor: '#949494'
 };
 
+const PRESET_SURFACE_KEYS = [
+    'bodyColor',
+    'bodyGradientStart',
+    'bodyGradientEnd',
+    'cardColor',
+    'translucentCardColor',
+    'controlColor',
+    'controlColorFocus',
+    'controlColorDisabled',
+    'tableHeaderColor',
+    'codeBackgroundColor',
+    'inlineCodeBackgroundColor',
+    'scrollbarTrackColor',
+    'backTopColor',
+    'backTopHoverColor',
+    'copyButtonBackgroundColor',
+    'sliderHandleColor'
+] as const satisfies readonly (keyof UiThemeVars)[];
+
+export type PresetSurfaceVars = Pick<UiThemeVars, (typeof PRESET_SURFACE_KEYS)[number]>;
+export type MonochromeNonColorVars = Pick<
+    UiThemeVars,
+    'codeTheme' | 'cardShadow' | 'elevatedShadow' | 'focusRingShadow' | 'cardRadius' | 'pillRadius'
+>;
+
 /**
- * Returns the black/white/gray three-tone palette for the active scheme while preserving shape radii.
+ * Returns the low-saturation palette for the active scheme while preserving the selected
+ * preset's background/surface palette and user non-color settings.
  */
 export function resolveMonochromeThemeVars(
     scheme: UiThemeColorScheme,
-    base: Pick<UiThemeVars, 'cardRadius' | 'pillRadius'>
+    presetBase: PresetSurfaceVars,
+    userNonColorVars: MonochromeNonColorVars
 ): UiThemeVars {
     const palette = scheme === 'dark' ? MONOCHROME_DARK_VARS : MONOCHROME_LIGHT_VARS;
+    const surfaceOverrides: Partial<PresetSurfaceVars> = {};
+    for (const key of PRESET_SURFACE_KEYS) {
+        surfaceOverrides[key] = presetBase[key];
+    }
     return {
         ...palette,
-        cardRadius: base.cardRadius,
-        pillRadius: base.pillRadius
+        ...surfaceOverrides,
+        codeTheme: userNonColorVars.codeTheme,
+        cardShadow: userNonColorVars.cardShadow,
+        elevatedShadow: userNonColorVars.elevatedShadow,
+        focusRingShadow: userNonColorVars.focusRingShadow,
+        cardRadius: userNonColorVars.cardRadius,
+        pillRadius: userNonColorVars.pillRadius
     };
 }

@@ -349,17 +349,15 @@ const handleResetToPreset = () => {
                     </div>
                     <n-alert
                         v-if="grayscaleEnabled"
-                        type="warning"
+                        type="info"
                         :bordered="false"
                         class="grayscale-alert"
                     >
-                        启用低饱和度模式后自定义颜色配置将失效
+                        启用低饱和度模式后，主题预设仅生效背景色系，自定义颜色配置将失效并已禁用。
                     </n-alert>
 
                     <div class="section-heading">主题预设</div>
-                    <div :class="{ 'is-grayscale-overridden': grayscaleEnabled }">
-                        <ThemePresetGrid v-model="preset" :mode="mode" layout="compact" />
-                    </div>
+                    <ThemePresetGrid v-model="preset" :mode="mode" layout="compact" />
                 </section>
 
                 <section class="editor-section code-preset-section" aria-label="代码主题">
@@ -472,7 +470,7 @@ const handleResetToPreset = () => {
                                     :bordered="false"
                                     class="grayscale-alert"
                                 >
-                                    当前已开启低饱和度模式，以下颜色配置暂不生效，关闭低饱和度模式后将自动恢复。
+                                    低饱和度模式下所有颜色配置已禁用，其他代码排版与阴影圆角设置仍可生效。
                                 </n-alert>
                                 <n-collapse>
                                     <n-collapse-item title="主要" name="main">
@@ -484,6 +482,7 @@ const handleResetToPreset = () => {
                                         >
                                             <n-color-picker
                                                 v-model:value="uiTheme[item.key]"
+                                                :disabled="grayscaleEnabled"
                                                 show-alpha
                                             />
                                         </n-form-item>
@@ -509,6 +508,7 @@ const handleResetToPreset = () => {
                                         >
                                             <n-color-picker
                                                 v-model:value="uiTheme[item.key]"
+                                                :disabled="grayscaleEnabled"
                                                 show-alpha
                                             />
                                         </n-form-item>
@@ -638,11 +638,6 @@ const handleResetToPreset = () => {
 
 .grayscale-alert {
     margin-bottom: var(--ui-space-2);
-}
-
-.is-grayscale-overridden {
-    opacity: 0.55;
-    transition: opacity var(--ui-motion-fast) var(--ui-motion-ease);
 }
 
 .preset-tile {

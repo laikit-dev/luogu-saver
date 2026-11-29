@@ -1,4 +1,4 @@
-import { computed, effectScope, watch, type Ref } from 'vue';
+import { computed, type Ref } from 'vue';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 import { GRAYSCALE_MODE_STORAGE_KEY } from '@/utils/constants.ts';
 
@@ -16,13 +16,15 @@ export const GRAYSCALE_MODE_OPTIONS: readonly UiGrayscaleModeOption[] = [
 
 let grayscaleStorage: Ref<boolean | null> | null = null;
 let initialized = false;
-const syncScope = effectScope(true);
 
 function normalizeGrayscale(value: unknown): boolean {
     return value === true;
 }
 
-function applyGrayscaleToDocument(enabled: boolean) {
+/**
+ * Applies the active grayscale state to `html[data-ui-grayscale]`.
+ */
+export function applyGrayscaleToDocument(enabled: boolean) {
     if (typeof document !== 'undefined') {
         document.documentElement.dataset.uiGrayscale = enabled ? 'on' : 'off';
     }
@@ -34,27 +36,17 @@ function getGrayscaleStorage(): Ref<boolean | null> {
 }
 
 /**
- * Initializes reactive synchronization between the persisted grayscale preference
- * and `html[data-ui-grayscale]` before initial app mount.
+ * Synchronizes the persisted grayscale preference to `html[data-ui-grayscale]` before mount.
  */
 export function initGrayscaleMode() {
     const storage = getGrayscaleStorage();
     if (initialized) return;
     initialized = true;
-
-    syncScope.run(() => {
-        watch(
-            storage,
-            value => {
-                applyGrayscaleToDocument(normalizeGrayscale(value));
-            },
-            { immediate: true, flush: 'sync' }
-        );
-    });
+    applyGrayscaleToDocument(normalizeGrayscale(storage.value));
 }
 
 /**
- * Returns the reactive site-wide monochrome (black/white/gray) override state.
+ * Returns the reactive site-wide low-saturation (black/white/gray chrome) override state.
  */
 export function useGrayscaleMode() {
     initGrayscaleMode();

@@ -377,21 +377,19 @@ onMounted(() => {
                         </div>
                         <n-alert
                             v-if="grayscaleEnabled"
-                            type="warning"
+                            type="info"
                             :bordered="false"
                             class="grayscale-override-alert"
                         >
-                            已开启低饱和度模式：所选主题预设及自定义颜色配置已彻底失效，关闭低饱和度模式后将自动恢复。
+                            低饱和度模式下切换主题预设仅生效背景色系，强调色与自定义颜色配置不生效。
                         </n-alert>
-                        <div :class="{ 'is-grayscale-overridden': grayscaleEnabled }">
-                            <ThemePresetGrid
-                                v-model="uiThemePreset"
-                                :mode="uiThemeMode"
-                                layout="wide"
-                                aria-labelledby="theme-preset-setting-title"
-                                aria-describedby="theme-preset-setting-desc"
-                            />
-                        </div>
+                        <ThemePresetGrid
+                            v-model="uiThemePreset"
+                            :mode="uiThemeMode"
+                            layout="wide"
+                            aria-labelledby="theme-preset-setting-title"
+                            aria-describedby="theme-preset-setting-desc"
+                        />
                     </div>
 
                     <div class="setting-row">
@@ -440,7 +438,7 @@ onMounted(() => {
                                 低饱和度模式
                             </div>
                             <div id="grayscale-mode-setting-desc" class="setting-desc">
-                                将全站配色切换为黑白灰三色系（保留用户名及等级认证配色）；开启后所选主题预设及自定义颜色配置将彻底失效。
+                                将全站强调色与界面元素切换为低饱和度黑白灰（保留所选主题背景色、用户名及认证配色），高级设置中的自定义颜色配置将失效。
                             </div>
                         </div>
                         <n-radio-group
@@ -729,11 +727,6 @@ onMounted(() => {
 .source-select {
     width: 180px;
     flex: 0 0 auto;
-}
-
-.is-grayscale-overridden {
-    opacity: 0.55;
-    transition: opacity var(--ui-motion-fast) var(--ui-motion-ease);
 }
 
 @media (max-width: 768px) {
