@@ -662,6 +662,7 @@ onUnmounted(() => {
 
 .plaza-page.is-flat .reason-tag :deep(.n-tag__content) {
     min-width: 0;
+    line-height: 1.45;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
