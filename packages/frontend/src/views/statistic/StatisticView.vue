@@ -1509,7 +1509,7 @@ onUnmounted(() => {
 }
 
 .rank-index.is-top {
-    color: #fff;
+    color: var(--ui-primary-foreground, #ffffff);
     background: var(--ui-primary-color);
 }
 

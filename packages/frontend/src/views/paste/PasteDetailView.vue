@@ -743,6 +743,10 @@ const handleRestore = () => {
         min-width: 0;
     }
 
+    .paste-layout:not(.is-focus-mode) .sidebar-right {
+        display: none;
+    }
+
     .sidebar-left,
     .focus-sidebar-right {
         position: static;

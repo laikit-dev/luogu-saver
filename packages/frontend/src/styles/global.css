@@ -463,7 +463,7 @@ html[data-ui-surface='flat'] .n-tag.persona-tag .n-tag__content {
 
 .n-pagination .n-pagination-item--active {
     background-color: var(--ui-primary-color) !important;
-    color: #ffffff !important;
+    color: var(--ui-primary-foreground, #ffffff) !important;
     border-color: var(--ui-primary-color) !important;
 }
 
@@ -1049,4 +1049,8 @@ html[data-ui-motion='reduce'] *::after {
 /* Dark-mode monochrome checkmark contrast; code blocks & OJ brand icons keep full color */
 html[data-ui-grayscale='on'] .preset-check {
     color: var(--ui-primary-foreground, #ffffff) !important;
+}
+
+html[data-ui-grayscale='on'][data-ui-color-scheme='dark'] .utility-badge {
+    color: var(--ui-primary-foreground, #111111);
 }

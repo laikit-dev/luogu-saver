@@ -291,6 +291,7 @@ import {
     type UiThemePresetName,
     type UiThemeVars
 } from '@/styles/theme/themeKeys.ts';
+import { mixThemeColor } from '@/styles/theme/colorUtils.ts';
 import { resolveMonochromeThemeVars } from '@/styles/theme/monochrome.ts';
 import {
     resolveEffectiveColorScheme,
@@ -957,10 +958,6 @@ watch(systemPrefersDark, () => {
     });
 });
 
-const mixThemeColor = (color: string, colorRatio: number, base: string) => {
-    return `color-mix(in srgb, ${color} ${colorRatio}%, ${base})`;
-};
-
 const themeOverrides = computed<GlobalThemeOverrides>(() => {
     const vars = effectiveThemeVars.value;
 
@@ -1173,12 +1170,32 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
             borderWarning: `1px solid ${vars.warningColor}`,
             borderError: `1px solid ${vars.errorColor}`,
             titleTextColor: vars.cardTitleColor,
+            titleTextColorInfo: vars.cardTitleColor,
+            titleTextColorSuccess: vars.cardTitleColor,
+            titleTextColorWarning: vars.cardTitleColor,
+            titleTextColorError: vars.cardTitleColor,
             contentTextColor: vars.textColor,
+            contentTextColorInfo: vars.textColor,
+            contentTextColorSuccess: vars.textColor,
+            contentTextColorWarning: vars.textColor,
+            contentTextColorError: vars.textColor,
+            closeIconColor: vars.iconColor,
+            closeIconColorInfo: vars.iconColor,
+            closeIconColorSuccess: vars.iconColor,
+            closeIconColorWarning: vars.iconColor,
+            closeIconColorError: vars.iconColor,
             iconColor: vars.primaryColor,
             iconColorInfo: vars.infoColor,
             iconColorSuccess: vars.successColor,
             iconColorWarning: vars.warningColor,
             iconColorError: vars.errorColor
+        },
+        Radio: {
+            buttonTextColor: vars.secondaryTextColor,
+            buttonTextColorHover: vars.textColor,
+            buttonTextColorActive: primaryForeground.value,
+            buttonColorActive: vars.primaryColor,
+            buttonBorderColorActive: vars.primaryColor
         },
         Dialog: {
             color: vars.cardColor,
