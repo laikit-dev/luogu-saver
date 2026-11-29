@@ -56,6 +56,48 @@ jobs:
             - name: Build Markdown Renderer
               run: npm run build -w @luogu-saver-next/markdown-renderer
 
+            - name: Build Overseas Frontend (R2)
+              if: ${{ secrets.R2_DOMAIN != '' && secrets.R2_BUCKET != '' && secrets.R2_ENDPOINT != '' && secrets.R2_KEY_ID != '' && secrets.R2_KEY_SECRET != '' }}
+              run: |
+                  npm run build:app -w @luogu-saver-next/frontend
+                  rm -rf /tmp/frontend-dist-global
+                  mv packages/frontend/dist /tmp/frontend-dist-global
+              env:
+                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  VITE_CDN_URL: ${{ secrets.R2_DOMAIN }}/luogu-saver/
+
+            - name: Sync Overseas Assets to Cloudflare R2
+              if: ${{ secrets.R2_DOMAIN != '' && secrets.R2_BUCKET != '' && secrets.R2_ENDPOINT != '' && secrets.R2_KEY_ID != '' && secrets.R2_KEY_SECRET != '' }}
+              env:
+                  AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_KEY_SECRET }}
+                  AWS_DEFAULT_REGION: auto
+                  AWS_MAX_ATTEMPTS: '8'
+                  AWS_RETRY_MODE: adaptive
+                  R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+                  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+              run: |
+                  set -euo pipefail
+
+                  if ! command -v aws >/dev/null 2>&1 || ! aws --version 2>&1 | grep -q '^aws-cli/2\.'; then
+                    TMP_DIR=$(mktemp -d)
+                    trap 'rm -rf "$TMP_DIR"' EXIT
+                    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "$TMP_DIR/awscliv2.zip"
+                    unzip -q "$TMP_DIR/awscliv2.zip" -d "$TMP_DIR"
+                    sudo "$TMP_DIR/aws/install" --update
+                  fi
+
+                  aws s3 sync /tmp/frontend-dist-global/assets "s3://$R2_BUCKET/luogu-saver/assets/" \
+                    --endpoint-url "$R2_ENDPOINT" \
+                    --cache-control "public, max-age=31536000, immutable" \
+                    --size-only
+
+                  aws s3 sync /tmp/frontend-dist-global "s3://$R2_BUCKET/luogu-saver/" \
+                    --endpoint-url "$R2_ENDPOINT" \
+                    --exclude "assets/*" \
+                    --exclude "index.html" \
+                    --size-only
+
             - name: Build Frontend
               run: npm run build:app -w @luogu-saver-next/frontend
               env:
@@ -212,6 +254,13 @@ jobs:
                   rm -rf "$NEXT_DIR"
                   REMOTE_SCRIPT
                   } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" 'bash -s'
+
+                  if [ -f /tmp/frontend-dist-global/index.html ]; then
+                    echo "Uploading overseas index.html over multiplexed SSH..."
+                    ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" \
+                      'set -eu; mkdir -p /opt/luogu-saver-frontend/global && cat > /opt/luogu-saver-frontend/global/.index.html.tmp && mv -f /opt/luogu-saver-frontend/global/.index.html.tmp /opt/luogu-saver-frontend/global/index.html' \
+                      < /tmp/frontend-dist-global/index.html
+                  fi
 
             - name: Deploy Backend
               timeout-minutes: 10
