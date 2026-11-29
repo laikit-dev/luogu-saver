@@ -58,6 +58,7 @@ import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
 import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
 import { useAutoPangu } from '@/composables/useAutoPangu.ts';
 import { useWhatsNew } from '@/composables/useWhatsNew.ts';
+import { useCdnRegion, type CdnRegionPreference } from '@/composables/useCdnRegion.ts';
 import { uiThemeModeKey, uiThemePresetKey } from '@/styles/theme/themeKeys.ts';
 import { THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
 
@@ -81,6 +82,15 @@ const { surfaceStyle, surfaceStyleOptions } = useSurfaceStyle();
 const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMode();
 const { autoPanguEnabled } = useAutoPangu();
 const { isFeatureNew, markFeatureSeen, recordAreaOpened } = useWhatsNew();
+const { cdnRegion, cdnRegionOptions, activeCdnLabel, setCdnRegion } = useCdnRegion();
+
+function handleCdnRegionChange(next: CdnRegionPreference) {
+    setCdnRegion(next);
+    message.info('正在切换静态资源线路…');
+    window.setTimeout(() => {
+        window.location.reload();
+    }, 150);
+}
 
 watch(surfaceStyle, () => {
     markFeatureSeen('flat-surface');
@@ -601,10 +611,33 @@ onMounted(() => {
                         />
                     </div>
 
+                    <div class="setting-row">
+                        <div>
+                            <div id="cdn-region-setting-title" class="setting-title">
+                                静态资源 CDN
+                            </div>
+                            <div id="cdn-region-setting-desc" class="setting-desc">
+                                默认按访问地区自动分配，也可手动固定为国内或海外节点，切换后将刷新页面生效。
+                            </div>
+                        </div>
+                        <n-select
+                            :value="cdnRegion"
+                            :options="cdnRegionOptions"
+                            class="source-select"
+                            aria-labelledby="cdn-region-setting-title"
+                            aria-describedby="cdn-region-setting-desc"
+                            @update:value="handleCdnRegionChange"
+                        />
+                    </div>
+
                     <div class="detail-list">
                         <div class="detail-row">
                             <span class="detail-label">原站地址</span>
                             <span class="detail-value mono-text">{{ sourceBaseUrl }}</span>
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">当前资源线路</span>
+                            <span class="detail-value">{{ activeCdnLabel }}</span>
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">API 地址</span>
