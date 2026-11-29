@@ -37,6 +37,12 @@ export interface PeerFeedPage {
 
 export class PeerCursorError extends Error {}
 
+function takedownKey(value: string): { kind: 'article' | 'paste'; id: string } {
+    const match = /^(article|paste):([A-Za-z0-9]{1,8})$/.exec(value);
+    if (!match) throw new PeerCursorError('Malformed takedown key');
+    return { kind: match[1] === 'article' ? 'article' : 'paste', id: match[2] };
+}
+
 interface Candidate {
     k: string | number;
     t: string;
@@ -474,6 +480,47 @@ function candidateParams(
 
 export class PeerExportService {
     private static clockCheckedAt = 0;
+
+    static async buildTakedownPage(after: string, target?: string): Promise<PeerFeedPage> {
+        if (target !== undefined) {
+            const { kind, id } = takedownKey(target);
+            await this.assertClockAlignment();
+            return AppDataSource.transaction('REPEATABLE READ', async manager => {
+                const [row] = await select<{ id: string }>(
+                    manager,
+                    `SELECT id FROM ${kind} WHERE id = ? AND deleted = 0`,
+                    [id]
+                );
+                const stream = kind === 'article' ? STREAMS.articles : STREAMS.pastes;
+                const items = row?.id === id ? await stream.load(manager, [id], []) : [];
+                return { items, next: '', more: false };
+            });
+        }
+
+        const cursor = after === '' ? null : takedownKey(after);
+        await this.assertClockAlignment();
+        return AppDataSource.transaction('REPEATABLE READ', async manager => {
+            const items: ReturnType<typeof takedownKey>[] = [];
+            for (const kind of ['article', 'paste'] as const) {
+                if (cursor?.kind === 'paste' && kind === 'article') continue;
+                const index =
+                    kind === 'article' ? 'idx_articles_deleted_updated_at_id' : 'idx_paste_deleted';
+                const rows = await select<{ id: string }>(
+                    manager,
+                    `SELECT id FROM ${kind} FORCE INDEX (${index})
+                     WHERE deleted = 1 AND id > ? AND id REGEXP '^[A-Za-z0-9]{1,8}$'
+                     ORDER BY id LIMIT ?`,
+                    [cursor?.kind === kind ? cursor.id : '', PAGE_ITEM_LIMIT + 1 - items.length]
+                );
+                items.push(...rows.map(({ id }) => ({ kind, id })));
+                if (items.length > PAGE_ITEM_LIMIT) break;
+            }
+            const more = items.length > PAGE_ITEM_LIMIT;
+            if (more) items.pop();
+            const last = items.at(-1);
+            return { items, next: last ? `${last.kind}:${last.id}` : after, more };
+        });
+    }
 
     /** True iff export is enabled and `authorization` carries the configured export token. */
     static isAuthorized(authorization: string | undefined): boolean {
