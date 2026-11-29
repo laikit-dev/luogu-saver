@@ -8,13 +8,14 @@ pulls the other peer's feed on a fixed interval. A peer writes only to its own d
 endpoint accepts writes.
 
 Sections 2–7 restate Peering Protocol v1, the contract shared with lgzip, in terms of luogu-saver's
-tables. Sections 8–13 define how luogu-saver implements it. The wire format of Sections 3–6 SHALL NOT
-change without a new protocol version agreed with lgzip.
+tables. Sections 8–13 define how luogu-saver implements it. Section 6.8 defines an optional
+extension served by luogu-saver. The seven existing streams retain their wire format.
 
 Exchanged: Luogu users and their profile versions, articles with their versions and comments,
-pastes, and judgement records. Not exchanged: registered accounts, tokens, summaries, embeddings,
-view counts, tags, priorities, censorship results, deletion requests, takedowns (`deleted`,
-`delete_reason`), profile-history recording preferences, and every other site-specific datum.
+pastes, and judgement records. Luogu-saver also supplies article and paste takedown IDs and confirms
+restoration to lgzip. Registered accounts, tokens, summaries, embeddings, view counts, tags,
+priorities, censorship results, deletion requests, takedown reasons and profile-history recording
+preferences are site-local.
 
 Each peer trusts the instants the other peer reports.
 
@@ -65,8 +66,7 @@ Each peer trusts the instants the other peer reports.
    byte length of the page's text fields reaches 4 MiB (4194304 bytes). A page SHALL hold at least
    one item while any item is servable.
 4. Exclusion: content taken down on the serving side SHALL NOT be served, nor items attached to it
-   (versions and comments of a taken-down article). Taking content down after it was served sends
-   nothing.
+   (versions and comments of a taken-down article). Section 6.8 provides separate moderation reads.
 5. Instants: `Instant` per Section 2.
 6. Unknown fields in items SHALL be ignored by clients; servers MAY add fields.
 
@@ -188,6 +188,27 @@ Item: `{uid: Uid, name: string, reason: string | null, revokedPermission: intege
   `JSON.stringify([uid, unixSeconds(time), reason ?? "", revokedPermission, addedPermission])`. The
   record is inserted when its key is absent; existing records stay unchanged. The receiver fills its
   own bookkeeping columns.
+
+### 6.8 `takedowns` (luogu-saver only)
+
+`GET /peer/v1/takedowns?after={cursor}` returns the current takedowns as
+`{kind: "article" | "paste", id: string}` items with the envelope and authentication of Section 3.
+IDs match `^[A-Za-z0-9]{1,8}$`. Items are ordered by `(kind, id)`, with `article` before `paste` and
+IDs ordered by the table's database collation. Pages contain at most 1000 items and use a keyset
+cursor. This stream has no settle window. The cursor is `kind:id` on the server, and remains opaque
+to the client. An empty `after` starts a new scan. An empty page returns its input cursor.
+
+`GET /peer/v1/takedowns?target={kind}:{id}` checks one target. The `target` parameter occurs once
+and is mutually exclusive with `after`. If the row exists and `deleted = 0`, the response has one
+item in the format of Section 6.3 or 6.6, as appropriate. Otherwise `items` is empty. `next` is
+empty and `more` is `false`. The check and load run within one repeatable-read transaction.
+
+lgzip scans this stream from the start before pulling content streams. It hides each takedown
+received. After a successful full scan, it checks locally recorded takedowns absent from the scan
+using `target`. It clears the peer takedown only when the response contains matching active content,
+which it merges using the corresponding content rules. A failure or missing upstream row cannot
+restore content. A 404 on the initial scan allows normal content sync against an older peer without
+changing moderation state. Local takedowns at lgzip remain independent.
 
 ## 7. Version Merge
 
@@ -335,9 +356,10 @@ order:
    case-insensitively), or `{token}` differs from `config.peer.exportToken`: status 401, empty body.
    The comparison SHALL compute SHA-256 of both strings and compare the digests with
    `crypto.timingSafeEqual`.
-3. If `:stream` is not one of the seven stream names: status 404, body `Not Found`.
+3. If `:stream` is neither a content stream nor `takedowns`: status 404, body `Not Found`.
 4. If the query parameter `after` occurs more than once or is not a cursor issued by this server
    (Section 11.2): status 400, empty body.
+   A malformed `target` or a combination disallowed in Section 6.8 also returns 400.
 5. If the time-zone check of Section 10.3 fails, or building the page throws: status 500, empty body,
    one error log.
 6. Otherwise status 200 with the envelope of Section 3.4, `Content-Type: application/json`,

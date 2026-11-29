@@ -31,13 +31,17 @@ router.get('/:stream', async ctx => {
         return;
     }
     const stream = ctx.params.stream;
-    if (!isPeerStream(stream)) {
+    if (stream !== 'takedowns' && !isPeerStream(stream)) {
         ctx.status = 404;
         ctx.body = 'Not Found';
         return;
     }
-    const after = ctx.query.after;
-    if (Array.isArray(after)) {
+    const { after, target } = ctx.query;
+    if (
+        Array.isArray(after) ||
+        (stream === 'takedowns' &&
+            (Array.isArray(target) || (target !== undefined && after !== undefined)))
+    ) {
         ctx.status = 400;
         ctx.body = '';
         return;
@@ -45,7 +49,13 @@ router.get('/:stream', async ctx => {
 
     let page;
     try {
-        page = await PeerExportService.buildPage(stream, after ?? '');
+        page =
+            stream === 'takedowns'
+                ? await PeerExportService.buildTakedownPage(
+                      after ?? '',
+                      typeof target === 'string' ? target : undefined
+                  )
+                : await PeerExportService.buildPage(stream, after ?? '');
     } catch (error) {
         if (error instanceof PeerCursorError) {
             ctx.status = 400;
