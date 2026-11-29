@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
     NAlert,
     NButton,
@@ -30,6 +30,7 @@ import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
 import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
 import { useAutoPangu } from '@/composables/useAutoPangu.ts';
+import { useWhatsNew } from '@/composables/useWhatsNew.ts';
 import {
     uiThemeKey,
     uiThemeRawKey,
@@ -133,6 +134,25 @@ const modeOptions = [...THEME_MODE_OPTIONS];
 const { surfaceStyle, surfaceStyleOptions } = useSurfaceStyle();
 const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMode();
 const { autoPanguEnabled } = useAutoPangu();
+const { isFeatureNew, markFeatureSeen, recordAreaOpened } = useWhatsNew();
+
+watch(
+    showDrawer,
+    opened => {
+        if (opened) recordAreaOpened('theme');
+    },
+    { immediate: true }
+);
+
+watch(surfaceStyle, () => {
+    if (showDrawer.value) markFeatureSeen('flat-surface');
+});
+watch(grayscaleMode, () => {
+    if (showDrawer.value) markFeatureSeen('low-saturation-mode');
+});
+watch(autoPanguEnabled, () => {
+    if (showDrawer.value) markFeatureSeen('auto-pangu');
+});
 
 const { readingFont, readingFontSelectOptions } = useReadingFont();
 const { codeFont, customCodeFont, codeFontOptions } = useCodeFont();
@@ -315,7 +335,12 @@ const handleResetToPreset = () => {
                     </div>
 
                     <div class="mode-row">
-                        <span class="section-heading">界面风格</span>
+                        <span class="section-heading section-heading-with-badge">
+                            <span>界面风格</span>
+                            <span v-if="isFeatureNew('flat-surface')" class="feature-new-tag">
+                                新
+                            </span>
+                        </span>
                         <n-radio-group
                             v-model:value="surfaceStyle"
                             size="small"
@@ -332,7 +357,15 @@ const handleResetToPreset = () => {
                     </div>
 
                     <div class="mode-row">
-                        <span class="section-heading">低饱和度模式</span>
+                        <span class="section-heading section-heading-with-badge">
+                            <span>低饱和度模式</span>
+                            <span
+                                v-if="isFeatureNew('low-saturation-mode')"
+                                class="feature-new-tag"
+                            >
+                                新
+                            </span>
+                        </span>
                         <n-radio-group
                             v-model:value="grayscaleMode"
                             size="small"
@@ -447,7 +480,12 @@ const handleResetToPreset = () => {
                     </n-form>
 
                     <div class="switch-row">
-                        <span>文章自动排版</span>
+                        <span class="section-heading-with-badge">
+                            <span>文章自动排版</span>
+                            <span v-if="isFeatureNew('auto-pangu')" class="feature-new-tag">
+                                新
+                            </span>
+                        </span>
                         <n-switch v-model:value="autoPanguEnabled" aria-label="文章自动排版" />
                     </div>
 
@@ -634,6 +672,27 @@ const handleResetToPreset = () => {
     font-size: 13px;
     font-weight: 600;
     color: var(--ui-card-title-color);
+}
+
+.section-heading-with-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.feature-new-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: var(--ui-pill-radius);
+    background: var(--ui-panel-color);
+    border: 1px solid var(--ui-border-color);
+    color: var(--ui-primary-color);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
 }
 
 .grayscale-alert {

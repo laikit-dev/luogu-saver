@@ -40,6 +40,7 @@
                             :sidebar-logo-nav-enabled="sidebarLogoNavEnabled"
                             @toggle-collapse="handleDesktopToggle"
                             @open-theme="openThemeEditor"
+                            @open-whats-new="openWhatsNewDrawer"
                             @open-bookmarks="openBookmarksDrawer"
                             @open-notifications="openNotifications"
                             @open-paintboard-dialog="openPaintboardDialog"
@@ -83,6 +84,7 @@
                                 :sidebar-logo-nav-enabled="sidebarLogoNavEnabled"
                                 @close-mobile="mobileDrawerOpen = false"
                                 @open-theme="openThemeEditor"
+                                @open-whats-new="openWhatsNewDrawer"
                                 @open-bookmarks="openBookmarksDrawer"
                                 @open-notifications="openNotifications"
                                 @open-paintboard-dialog="openPaintboardDialog"
@@ -205,11 +207,21 @@
                     </n-layout>
 
                     <ThemeEditor v-if="themeEditorMounted" v-model:show="themeEditorOpen" />
+                    <WhatsNewDrawer
+                        v-if="whatsNewDrawerMounted"
+                        v-model:show="whatsNewDrawerOpen"
+                        @open-theme="openThemeEditor"
+                    />
                     <BookmarkCenterDrawer
                         v-if="bookmarksDrawerMounted"
                         v-model:show="bookmarksDrawerOpen"
                     />
-                    <StarPrompt :blocked="trackingConsentBlocking" />
+                    <WhatsNewPrompt
+                        :blocked="whatsNewPromptBlocked"
+                        @open="openWhatsNewDrawer"
+                        @update:visible="whatsNewPromptVisible = $event"
+                    />
+                    <StarPrompt :blocked="starPromptBlocked" />
                     <TrackingConsent @update:blocking="trackingConsentBlocking = $event" />
                     <LuoguLinkOpenModal />
                 </n-layout>
@@ -233,6 +245,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
 import { applyGrayscaleToDocument, useGrayscaleMode } from '@/composables/useGrayscaleMode';
+import { useWhatsNew } from '@/composables/useWhatsNew';
 import {
     createDiscreteApi,
     darkTheme,
@@ -286,13 +299,14 @@ import AppSidebarContent from '@/components/AppSidebarContent.vue';
 import MobileTopBar from '@/components/MobileTopBar.vue';
 import TrackingConsent from '@/components/TrackingConsent.vue';
 import StarPrompt from '@/components/StarPrompt.vue';
+import WhatsNewPrompt from '@/components/WhatsNewPrompt.vue';
 import LuoguLinkOpenModal from '@/components/LuoguLinkOpenModal.vue';
 import SiteNotificationCenter from '@/components/SiteNotificationCenter.vue';
 import UserNotificationCenter from '@/components/UserNotificationCenter.vue';
 import SiteUptime from '@/components/SiteUptime.vue';
-import { authToken, currentRole } from '@/utils/auth.ts';
+import { authToken, currentAuth, currentRole, isAuthenticated } from '@/utils/auth.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
-import { ensureCurrentAuth } from '@/api/auth.ts';
+import { dismissWhatsNewRelease, ensureCurrentAuth } from '@/api/auth.ts';
 import {
     SIDEBAR_COLLAPSED_STORAGE_KEY,
     SIDEBAR_LOGO_NAV_STORAGE_KEY,
@@ -303,6 +317,7 @@ import {
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 
 const ThemeEditor = defineAsyncComponent(() => import('@/components/ThemeEditor.vue'));
+const WhatsNewDrawer = defineAsyncComponent(() => import('@/components/WhatsNewDrawer.vue'));
 const BookmarkCenterDrawer = defineAsyncComponent(
     () => import('@/components/BookmarkCenterDrawer.vue')
 );
@@ -341,6 +356,8 @@ const mobileDrawerOpen = ref(false);
 const appMainRef = ref<LayoutInst | null>(null);
 const themeEditorMounted = ref(false);
 const themeEditorOpen = ref(false);
+const whatsNewDrawerMounted = ref(false);
+const whatsNewDrawerOpen = ref(false);
 const bookmarksDrawerMounted = ref(false);
 const bookmarksDrawerOpen = ref(false);
 const unreadNotificationCount = ref(0);
@@ -430,6 +447,58 @@ onBeforeUnmount(() => {
     removeErrorHandler();
 });
 const trackingConsentBlocking = ref(true);
+const {
+    release: whatsNewRelease,
+    state: whatsNewState,
+    canShowCornerPill,
+    syncRemoteDismissedReleaseId
+} = useWhatsNew();
+const whatsNewPromptVisible = ref(false);
+let syncingWhatsNewDismissal = false;
+watch(
+    [
+        () => currentAuth.value?.registeredUser?.dismissedWhatsNewReleaseId ?? null,
+        () => isAuthenticated.value
+    ],
+    ([remoteDismissedId, authed]) => {
+        syncRemoteDismissedReleaseId(remoteDismissedId);
+        if (
+            authed &&
+            !syncingWhatsNewDismissal &&
+            whatsNewState.value.dismissedEntryReleaseId === whatsNewRelease.id &&
+            remoteDismissedId !== whatsNewRelease.id &&
+            currentAuth.value?.registeredUser
+        ) {
+            syncingWhatsNewDismissal = true;
+            void dismissWhatsNewRelease(whatsNewRelease.id)
+                .then(res => {
+                    if (res.code === 200 && currentAuth.value?.registeredUser) {
+                        currentAuth.value.registeredUser.dismissedWhatsNewReleaseId =
+                            whatsNewRelease.id;
+                        syncRemoteDismissedReleaseId(whatsNewRelease.id);
+                    }
+                })
+                .catch(() => {})
+                .finally(() => {
+                    syncingWhatsNewDismissal = false;
+                });
+        }
+    },
+    { immediate: true }
+);
+const whatsNewPromptBlocked = computed(
+    () =>
+        trackingConsentBlocking.value ||
+        isMobile.value ||
+        themeEditorOpen.value ||
+        whatsNewDrawerOpen.value
+);
+const starPromptBlocked = computed(
+    () =>
+        trackingConsentBlocking.value ||
+        whatsNewPromptVisible.value ||
+        (canShowCornerPill.value && !whatsNewPromptBlocked.value)
+);
 const sidebarLogoNavEnabledStorage = useLocalStorage<boolean>(SIDEBAR_LOGO_NAV_STORAGE_KEY, true);
 const sidebarLogoNavEnabled = computed(() => sidebarLogoNavEnabledStorage.value ?? true);
 provide('sidebarLogoNavEnabled', sidebarLogoNavEnabledStorage);
@@ -563,6 +632,11 @@ const handleMobileNavigate = () => {
 const openThemeEditor = () => {
     themeEditorMounted.value = true;
     themeEditorOpen.value = true;
+};
+
+const openWhatsNewDrawer = () => {
+    whatsNewDrawerMounted.value = true;
+    whatsNewDrawerOpen.value = true;
 };
 
 const openBookmarksDrawer = () => {

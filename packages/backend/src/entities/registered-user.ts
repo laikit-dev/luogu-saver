@@ -32,6 +32,14 @@ export class RegisteredUser extends BaseEntity {
     @Column({ type: 'int' })
     role: number;
 
+    @Column({
+        name: 'dismissed_whats_new_release_id',
+        type: 'varchar',
+        length: 64,
+        nullable: true
+    })
+    dismissedWhatsNewReleaseId: string | null;
+
     @CreateDateColumn({ name: 'created_at' })
     createdAt: Date;
 

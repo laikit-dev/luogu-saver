@@ -176,4 +176,21 @@ router.post('/logout', async (ctx: Context) => {
     ctx.success({ loggedOut: true });
 });
 
+router.post('/whats-new/dismiss', async (ctx: Context) => {
+    if (!ctx.user || ctx.user.id === undefined) {
+        ctx.fail(401, 'Unauthorized');
+        return;
+    }
+
+    const body = (ctx.request.body || {}) as { releaseId?: unknown };
+    const releaseId = typeof body.releaseId === 'string' ? body.releaseId.trim() : '';
+    if (!releaseId || releaseId.length > 64) {
+        ctx.fail(400, 'Invalid releaseId');
+        return;
+    }
+
+    await RegisteredUserService.updateDismissedWhatsNewReleaseId(ctx.user.id, releaseId);
+    ctx.success({ dismissedWhatsNewReleaseId: releaseId });
+});
+
 export default router;

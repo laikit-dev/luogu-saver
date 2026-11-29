@@ -1,0 +1,307 @@
+<script setup lang="ts">
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { NButton, NDrawer, NDrawerContent, NIcon } from 'naive-ui';
+import { Palette, Settings, Sparkles } from 'lucide-vue-next';
+import { dismissWhatsNewRelease } from '@/api/auth.ts';
+import { type WhatsNewFeatureItem } from '@/config/whats-new.ts';
+import { useAutoPangu } from '@/composables/useAutoPangu.ts';
+import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
+import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
+import { useWhatsNew } from '@/composables/useWhatsNew.ts';
+import { uiThemeKey } from '@/styles/theme/themeKeys.ts';
+import { currentAuth, isAuthenticated } from '@/utils/auth.ts';
+
+const emit = defineEmits<{
+    'open-theme': [];
+}>();
+
+const showDrawer = defineModel<boolean>('show', { default: false });
+const drawerReady = ref(false);
+// Gate initial reveal until NDrawer finishes mounting so lazy first-open plays its slide transition.
+const drawerShow = computed({
+    get: () => drawerReady.value && showDrawer.value,
+    set: value => {
+        showDrawer.value = value;
+    }
+});
+
+const uiTheme = inject(uiThemeKey);
+const router = useRouter();
+const { surfaceStyle } = useSurfaceStyle();
+const { grayscaleEnabled } = useGrayscaleMode();
+const { autoPanguEnabled } = useAutoPangu();
+const { release, markReleaseSeen, markFeatureSeen, dismissEntryForCurrentRelease } = useWhatsNew();
+
+onMounted(() => {
+    void nextTick(() => {
+        drawerReady.value = true;
+    });
+});
+
+watch(
+    showDrawer,
+    visible => {
+        if (visible) {
+            markReleaseSeen();
+        }
+    },
+    { immediate: true }
+);
+
+function isFeatureActive(item: WhatsNewFeatureItem): boolean {
+    switch (item.actionType) {
+        case 'toggle-surface-flat':
+            return surfaceStyle.value === 'flat';
+        case 'toggle-grayscale':
+            return grayscaleEnabled.value;
+        case 'toggle-auto-pangu':
+            return autoPanguEnabled.value;
+    }
+}
+
+function getActionLabel(item: WhatsNewFeatureItem): string {
+    const active = isFeatureActive(item);
+    switch (item.actionType) {
+        case 'toggle-surface-flat':
+            return active ? '已开启 · 切回卡片式' : '立即试用';
+        case 'toggle-grayscale':
+            return active ? '已开启 · 点击关闭' : '立即试用';
+        case 'toggle-auto-pangu':
+            return active ? '已开启' : '立即开启';
+    }
+}
+
+function handleFeatureAction(item: WhatsNewFeatureItem) {
+    markFeatureSeen(item.id);
+    switch (item.actionType) {
+        case 'toggle-surface-flat':
+            surfaceStyle.value = surfaceStyle.value === 'flat' ? 'card' : 'flat';
+            break;
+        case 'toggle-grayscale':
+            grayscaleEnabled.value = !grayscaleEnabled.value;
+            break;
+        case 'toggle-auto-pangu':
+            autoPanguEnabled.value = !autoPanguEnabled.value;
+            break;
+    }
+}
+
+function handleOpenThemeEditor() {
+    showDrawer.value = false;
+    emit('open-theme');
+}
+
+function handleOpenSettings() {
+    showDrawer.value = false;
+    void router.push('/settings');
+}
+
+function handleDismissEntry() {
+    dismissEntryForCurrentRelease(
+        isAuthenticated.value
+            ? {
+                  persistRemote: async releaseId => {
+                      const res = await dismissWhatsNewRelease(releaseId);
+                      if (res.code === 200 && currentAuth.value?.registeredUser) {
+                          currentAuth.value.registeredUser.dismissedWhatsNewReleaseId = releaseId;
+                      }
+                  }
+              }
+            : undefined
+    );
+    showDrawer.value = false;
+}
+</script>
+
+<template>
+    <n-drawer
+        v-model:show="drawerShow"
+        placement="right"
+        :width="'min(420px, 92vw)'"
+        :auto-focus="true"
+    >
+        <n-drawer-content title="更新速览" closable :style="{ '--n-color': uiTheme?.cardColor }">
+            <div class="whats-new-body">
+                <header class="release-header">
+                    <div class="release-meta">
+                        <span class="release-badge">
+                            <n-icon :size="13" :component="Sparkles" />
+                            近期更新
+                        </span>
+                        <time class="release-date" :datetime="release.publishedAt">
+                            {{ release.publishedAt }}
+                        </time>
+                    </div>
+                    <h3 class="release-headline">{{ release.headline }}</h3>
+                    <p class="release-hint">
+                        可直接点击下方按钮实时预览效果，所有选项也可在「主题编辑器」与「设置」中随时调整。
+                    </p>
+                </header>
+
+                <ul class="feature-list">
+                    <li v-for="item in release.features" :key="item.id" class="feature-item">
+                        <div class="feature-copy">
+                            <div class="feature-title-row">
+                                <strong class="feature-title">{{ item.title }}</strong>
+                            </div>
+                            <p class="feature-summary">{{ item.summary }}</p>
+                        </div>
+                        <div class="feature-actions">
+                            <n-button
+                                size="small"
+                                :type="isFeatureActive(item) ? 'default' : 'primary'"
+                                :secondary="isFeatureActive(item)"
+                                @click="handleFeatureAction(item)"
+                            >
+                                {{ getActionLabel(item) }}
+                            </n-button>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+
+            <template #footer>
+                <div class="drawer-footer-actions">
+                    <n-button size="small" quaternary @click="handleDismissEntry">
+                        本次不再显示
+                    </n-button>
+                    <div class="drawer-footer-links">
+                        <n-button size="small" secondary @click="handleOpenThemeEditor">
+                            <template #icon>
+                                <n-icon :component="Palette" />
+                            </template>
+                            打开主题编辑器
+                        </n-button>
+                        <n-button size="small" secondary @click="handleOpenSettings">
+                            <template #icon>
+                                <n-icon :component="Settings" />
+                            </template>
+                            前往设置
+                        </n-button>
+                    </div>
+                </div>
+            </template>
+        </n-drawer-content>
+    </n-drawer>
+</template>
+
+<style scoped>
+.whats-new-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-4);
+}
+
+.release-header {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.release-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-2);
+}
+
+.release-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--ui-pill-radius);
+    background: var(--ui-panel-color);
+    border: 1px solid var(--ui-border-color);
+    color: var(--ui-primary-color);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.release-date {
+    color: var(--ui-muted-text-color);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.release-headline {
+    margin: 2px 0 0;
+    color: var(--ui-card-title-color);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.release-hint {
+    margin: 0;
+    color: var(--ui-muted-text-color);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.feature-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.feature-item {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: var(--ui-space-3);
+    border: 1px solid var(--ui-border-color);
+    border-radius: var(--ui-card-radius);
+    background: var(--ui-panel-color);
+}
+
+.feature-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.feature-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.feature-title {
+    color: var(--ui-card-title-color);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.feature-summary {
+    margin: 0;
+    color: var(--ui-secondary-text-color);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.feature-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.drawer-footer-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-2);
+    flex-wrap: wrap;
+}
+
+.drawer-footer-links {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    flex-wrap: wrap;
+}
+</style>

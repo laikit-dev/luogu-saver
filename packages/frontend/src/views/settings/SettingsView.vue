@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, type Ref } from 'vue';
+import { computed, inject, onMounted, watch, type Ref } from 'vue';
 import {
     NAlert,
     NButton,
@@ -57,6 +57,7 @@ import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
 import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
 import { useAutoPangu } from '@/composables/useAutoPangu.ts';
+import { useWhatsNew } from '@/composables/useWhatsNew.ts';
 import { uiThemeModeKey, uiThemePresetKey } from '@/styles/theme/themeKeys.ts';
 import { THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
 
@@ -79,6 +80,17 @@ const { motionPreference, motionPreferenceOptions } = useMotionPreference();
 const { surfaceStyle, surfaceStyleOptions } = useSurfaceStyle();
 const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMode();
 const { autoPanguEnabled } = useAutoPangu();
+const { isFeatureNew, markFeatureSeen, recordAreaOpened } = useWhatsNew();
+
+watch(surfaceStyle, () => {
+    markFeatureSeen('flat-surface');
+});
+watch(grayscaleMode, () => {
+    markFeatureSeen('low-saturation-mode');
+});
+watch(autoPanguEnabled, () => {
+    markFeatureSeen('auto-pangu');
+});
 const { readingFont, readingFontSelectOptions, readingFontLoading } = useReadingFont();
 const { codeFont, customCodeFont, codeFontOptions } = useCodeFont();
 
@@ -159,6 +171,7 @@ async function copyText(text: string, successText: string) {
 }
 
 onMounted(() => {
+    recordAreaOpened('settings');
     void ensureCurrentAuth();
 });
 </script>
@@ -410,8 +423,14 @@ onMounted(() => {
 
                     <div class="setting-row">
                         <div>
-                            <div id="surface-style-setting-title" class="setting-title">
-                                界面风格
+                            <div
+                                id="surface-style-setting-title"
+                                class="setting-title setting-title-with-badge"
+                            >
+                                <span>界面风格</span>
+                                <span v-if="isFeatureNew('flat-surface')" class="feature-new-tag">
+                                    新
+                                </span>
                             </div>
                             <div id="surface-style-setting-desc" class="setting-desc">
                                 切换卡片式投影分层或无卡片扁平风格，可与任意配色自由组合。
@@ -434,8 +453,17 @@ onMounted(() => {
 
                     <div class="setting-row">
                         <div>
-                            <div id="grayscale-mode-setting-title" class="setting-title">
-                                低饱和度模式
+                            <div
+                                id="grayscale-mode-setting-title"
+                                class="setting-title setting-title-with-badge"
+                            >
+                                <span>低饱和度模式</span>
+                                <span
+                                    v-if="isFeatureNew('low-saturation-mode')"
+                                    class="feature-new-tag"
+                                >
+                                    新
+                                </span>
                             </div>
                             <div id="grayscale-mode-setting-desc" class="setting-desc">
                                 将全站强调色与界面元素切换为低饱和度黑白灰（保留所选主题背景色、用户名及认证配色），高级设置中的自定义颜色配置将失效。
@@ -477,8 +505,14 @@ onMounted(() => {
 
                     <div class="setting-row">
                         <div>
-                            <div id="auto-pangu-setting-title" class="setting-title">
-                                文章自动排版
+                            <div
+                                id="auto-pangu-setting-title"
+                                class="setting-title setting-title-with-badge"
+                            >
+                                <span>文章自动排版</span>
+                                <span v-if="isFeatureNew('auto-pangu')" class="feature-new-tag">
+                                    新
+                                </span>
                             </div>
                             <div id="auto-pangu-setting-desc" class="setting-desc">
                                 阅读文章时自动在中英文、数字、行内代码与行内公式之间添加空格（基于
@@ -707,6 +741,27 @@ onMounted(() => {
     font-size: 15px;
     font-weight: 600;
     color: var(--ui-card-title-color);
+}
+
+.setting-title-with-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.feature-new-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: var(--ui-pill-radius);
+    background: var(--ui-panel-color);
+    border: 1px solid var(--ui-border-color);
+    color: var(--ui-primary-color);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
 }
 
 .account-meta,

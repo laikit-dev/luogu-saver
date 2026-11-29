@@ -58,17 +58,18 @@ Table name: `registered_user`
 
 This table stores users that can log in to Luogu Saver.
 
-| Column         | Type         | Constraints      | Description                |
-| -------------- | ------------ | ---------------- | -------------------------- |
-| `id`           | INT UNSIGNED | PRIMARY KEY      | Local registered user ID   |
-| `cp_oauth_sub` | VARCHAR(128) | UNIQUE, NOT NULL | CP OAuth subject claim     |
-| `luogu_uid`    | INT UNSIGNED | UNIQUE, NOT NULL | Linked Luogu user ID       |
-| `name`         | VARCHAR      | NOT NULL         | Display name from CP OAuth |
-| `avatar_url`   | VARCHAR      | NULL             | Avatar URL from CP OAuth   |
-| `token`        | VARCHAR(32)  | UNIQUE, NULL     | Bearer token for API auth  |
-| `role`         | INT          | NOT NULL         | Permission bitmask         |
-| `created_at`   | DATETIME     | NOT NULL         | Record creation timestamp  |
-| `updated_at`   | DATETIME     | NOT NULL         | Record update timestamp    |
+| Column                           | Type         | Constraints      | Description                                                       |
+| -------------------------------- | ------------ | ---------------- | ----------------------------------------------------------------- |
+| `id`                             | INT UNSIGNED | PRIMARY KEY      | Local registered user ID                                          |
+| `cp_oauth_sub`                   | VARCHAR(128) | UNIQUE, NOT NULL | CP OAuth subject claim                                            |
+| `luogu_uid`                      | INT UNSIGNED | UNIQUE, NOT NULL | Linked Luogu user ID                                              |
+| `name`                           | VARCHAR      | NOT NULL         | Display name from CP OAuth                                        |
+| `avatar_url`                     | VARCHAR      | NULL             | Avatar URL from CP OAuth                                          |
+| `token`                          | VARCHAR(32)  | UNIQUE, NULL     | Bearer token for API auth                                         |
+| `role`                           | INT          | NOT NULL         | Permission bitmask                                                |
+| `dismissed_whats_new_release_id` | VARCHAR(64)  | NULL             | Last release ID for which the user dismissed the What's New entry |
+| `created_at`                     | DATETIME     | NOT NULL         | Record creation timestamp                                         |
+| `updated_at`                     | DATETIME     | NOT NULL         | Record update timestamp                                           |
 
 ### 5.1 CP OAuth Registered User Upsert
 
@@ -199,7 +200,7 @@ Return the authenticated local user.
 **Response:**
 
 - 200: `{ uid, role, registeredUser }` when `ctx.user` exists, where `role` is normalized via
-  `normalizeUserRole` and `registeredUser` omits `token`.
+  `normalizeUserRole` and `registeredUser` omits `token` and includes `dismissedWhatsNewReleaseId: string | null`.
 - 401: `Unauthorized` when `ctx.user` does not exist.
 
 ### 6.5 POST /auth/cp/exchange
@@ -216,7 +217,7 @@ Exchange a single-use OAuth callback code for the local bearer token and user se
 2. Atomically read and delete Redis key `auth:cp:exchange:{code}` via `GETDEL`.
 3. If no entry exists, return application error code 400.
 4. If the request carries an `Origin` header, require `Origin === stored.frontendOrigin`; otherwise return application error code 403.
-5. Load `registeredUser` via `RegisteredUserService.getById(stored.uid)` and return application code 200 with `{ token, uid, role, registeredUser }`, where `role` is normalized via `normalizeUserRole` and `registeredUser` omits `token`.
+5. Load `registeredUser` via `RegisteredUserService.getById(stored.uid)` and return application code 200 with `{ token, uid, role, registeredUser }`, where `role` is normalized via `normalizeUserRole` and `registeredUser` omits `token` and includes `dismissedWhatsNewReleaseId: string | null`.
 
 ### 6.6 POST /auth/logout
 
@@ -227,6 +228,21 @@ Revoke the authenticated caller's bearer token server-side.
 1. If `ctx.user` or `ctx.user.id` is absent, return application error code 401 (`Unauthorized`).
 2. Set `registered_user.token = NULL` for `id = ctx.user.id` so the previously issued bearer token is immediately rejected on subsequent requests.
 3. Return application code 200 with `{ loggedOut: true }`.
+
+### 6.7 POST /auth/whats-new/dismiss
+
+Persist the authenticated caller's dismissal of the What's New discovery entry for a release ID.
+
+**Request:**
+
+- JSON body: `{ releaseId: string }`
+
+**Behavior:**
+
+1. If `ctx.user` or `ctx.user.id` is absent, return application error code 401 (`Unauthorized`).
+2. Trim `body.releaseId`; if it is not a string, is empty, or exceeds 64 characters, return application error code 400 (`Invalid releaseId`).
+3. Set `registered_user.dismissed_whats_new_release_id = releaseId` where `id = ctx.user.id`.
+4. Return application code 200 with `{ dismissedWhatsNewReleaseId: releaseId }`.
 
 ## 7. Authorization States
 

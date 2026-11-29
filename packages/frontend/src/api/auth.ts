@@ -8,6 +8,7 @@ export interface RegisteredUser {
     luoguUid: number;
     name: string;
     avatarUrl: string | null;
+    dismissedWhatsNewReleaseId?: string | null;
     createdAt: string;
     updatedAt: string;
 }
@@ -37,6 +38,13 @@ export async function logoutCurrentSession() {
     return (await apiFetch('/auth/logout', {
         method: 'POST'
     })) as ApiResponse<{ loggedOut: boolean }>;
+}
+
+export async function dismissWhatsNewRelease(releaseId: string) {
+    return (await apiFetch('/auth/whats-new/dismiss', {
+        method: 'POST',
+        data: { releaseId }
+    })) as ApiResponse<{ dismissedWhatsNewReleaseId: string }>;
 }
 
 let pendingAuth: { token: string; promise: Promise<void> } | null = null;

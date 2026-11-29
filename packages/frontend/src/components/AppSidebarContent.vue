@@ -20,6 +20,7 @@ import {
     RefreshCw,
     Settings,
     ShieldCheck,
+    Sparkles,
     Sun,
     User,
     X
@@ -41,6 +42,7 @@ import {
 import { logoutCurrentSession } from '@/api/auth.ts';
 import { refreshUserProfile } from '@/api/user';
 import { setPendingProfileSyncTask } from '@/composables/useProfileSyncTask.ts';
+import { useWhatsNew } from '@/composables/useWhatsNew.ts';
 import { uiThemeModeKey, type UiThemeMode } from '@/styles/theme/themeKeys.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
 
@@ -66,6 +68,7 @@ const emit = defineEmits<{
     'toggle-collapse': [];
     'close-mobile': [];
     'open-theme': [];
+    'open-whats-new': [];
     'open-bookmarks': [];
     'open-notifications': [];
     'open-paintboard-dialog': [];
@@ -78,6 +81,9 @@ const dialog = useDialog();
 const message = useMessage();
 const uiThemeMode = inject(uiThemeModeKey, null);
 const syncingProfile = ref(false);
+const { isEntryVisible, hasUnreadRelease, hasUnreadAreaEntry } = useWhatsNew();
+const hasThemeUpdates = computed(() => hasUnreadAreaEntry('theme'));
+const hasSettingsUpdates = computed(() => hasUnreadAreaEntry('settings'));
 
 const quickThemeModes: Array<{ value: UiThemeMode; label: string; icon: typeof Sun }> = [
     { value: 'auto', label: '自动', icon: Monitor },
@@ -153,6 +159,11 @@ function handleExternalClick(parentBranchKey?: string) {
 
 function handleOpenTheme() {
     emit('open-theme');
+    if (props.mode === 'mobile') emit('close-mobile');
+}
+
+function handleOpenWhatsNew() {
+    emit('open-whats-new');
     if (props.mode === 'mobile') emit('close-mobile');
 }
 
@@ -533,6 +544,31 @@ function handleLogoutClick() {
             </n-tooltip>
 
             <!-- Utility Actions -->
+            <n-tooltip v-if="isEntryVisible" placement="right" :disabled="!collapsed">
+                <template #trigger>
+                    <button
+                        type="button"
+                        class="utility-btn whats-new-btn"
+                        :class="{ 'is-collapsed': collapsed }"
+                        :aria-label="hasUnreadRelease ? '更新速览（有新功能）' : '更新速览'"
+                        @click="handleOpenWhatsNew"
+                    >
+                        <n-icon
+                            :size="collapsed ? 17 : 15"
+                            :component="Sparkles"
+                            class="utility-icon"
+                        />
+                        <span v-if="!collapsed" class="utility-label">更新速览</span>
+                        <span
+                            v-if="hasUnreadRelease"
+                            class="utility-new-dot"
+                            aria-hidden="true"
+                        ></span>
+                    </button>
+                </template>
+                {{ hasUnreadRelease ? '更新速览（有新功能）' : '更新速览' }}
+            </n-tooltip>
+
             <div
                 class="utility-group"
                 :class="{
@@ -591,7 +627,7 @@ function handleLogoutClick() {
                         <button
                             type="button"
                             class="utility-btn"
-                            aria-label="主题编辑器"
+                            :aria-label="hasThemeUpdates ? '主题编辑器（有新特性）' : '主题编辑器'"
                             @click="handleOpenTheme"
                         >
                             <n-icon
@@ -600,9 +636,14 @@ function handleLogoutClick() {
                                 class="utility-icon"
                             />
                             <span v-if="!collapsed" class="utility-label">主题</span>
+                            <span
+                                v-if="hasThemeUpdates"
+                                class="utility-new-dot"
+                                aria-hidden="true"
+                            ></span>
                         </button>
                     </template>
-                    主题编辑器
+                    {{ hasThemeUpdates ? '主题编辑器（有新特性）' : '主题编辑器' }}
                 </n-tooltip>
 
                 <n-tooltip placement="right" :disabled="!collapsed">
@@ -611,7 +652,13 @@ function handleLogoutClick() {
                             to="/settings"
                             class="utility-btn"
                             :class="{ 'is-active': activeKey === 'settings' }"
-                            :aria-label="collapsed ? '设置' : undefined"
+                            :aria-label="
+                                collapsed
+                                    ? hasSettingsUpdates
+                                        ? '设置（有新特性）'
+                                        : '设置'
+                                    : undefined
+                            "
                             :aria-current="activeKey === 'settings' ? 'page' : undefined"
                             @click="emit('navigate')"
                         >
@@ -621,9 +668,14 @@ function handleLogoutClick() {
                                 class="utility-icon"
                             />
                             <span v-if="!collapsed" class="utility-label">设置</span>
+                            <span
+                                v-if="hasSettingsUpdates"
+                                class="utility-new-dot"
+                                aria-hidden="true"
+                            ></span>
                         </router-link>
                     </template>
-                    设置
+                    {{ hasSettingsUpdates ? '设置（有新特性）' : '设置' }}
                 </n-tooltip>
 
                 <n-tooltip placement="right" :disabled="!collapsed">
@@ -1269,6 +1321,7 @@ function handleLogoutClick() {
 }
 
 .utility-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1290,6 +1343,30 @@ function handleLogoutClick() {
         border-color var(--ui-motion-fast) var(--ui-motion-ease),
         color var(--ui-motion-fast) var(--ui-motion-ease),
         transform var(--ui-motion-instant) var(--ui-motion-ease-out);
+}
+
+.whats-new-btn {
+    width: 100%;
+    height: 32px;
+}
+
+.whats-new-btn.is-collapsed {
+    width: 40px;
+    height: 36px;
+    margin: 0 auto;
+    padding: 0;
+    border-color: transparent;
+}
+
+.utility-new-dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ui-primary-color);
+    pointer-events: none;
 }
 
 .utility-btn:active {

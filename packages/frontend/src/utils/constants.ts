@@ -57,3 +57,4 @@ export const MOTION_PREFERENCE_STORAGE_KEY = 'ui_motion_preference';
 export const SURFACE_STYLE_STORAGE_KEY = 'ui_surface_style';
 export const GRAYSCALE_MODE_STORAGE_KEY = 'ui_grayscale_mode';
 export const AUTO_PANGU_STORAGE_KEY = 'ui_auto_pangu';
+export const WHATS_NEW_STORAGE_KEY = 'ui_whats_new_state';

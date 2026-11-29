@@ -407,7 +407,13 @@ onUnmounted(() => {
                     </template>
                     更多筛选{{ advancedFilterCount > 0 ? ` (${advancedFilterCount})` : '' }}
                 </n-button>
-                <n-button type="primary" class="search-submit-btn" @click="handleSearch">
+                <n-button
+                    type="primary"
+                    class="search-submit-btn"
+                    :loading="loading"
+                    :aria-busy="loading"
+                    @click="handleSearch"
+                >
                     <template #icon>
                         <n-icon :component="Search" />
                     </template>

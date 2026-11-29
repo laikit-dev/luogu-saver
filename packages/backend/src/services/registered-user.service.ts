@@ -16,6 +16,7 @@ export interface PublicRegisteredUser {
     name: string;
     avatarUrl: string | null;
     role: UserRole;
+    dismissedWhatsNewReleaseId: string | null;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -98,6 +99,7 @@ export class RegisteredUserService {
             name: user.name,
             avatarUrl: user.avatarUrl,
             role: normalizeUserRole(user.role),
+            dismissedWhatsNewReleaseId: user.dismissedWhatsNewReleaseId ?? null,
             createdAt: user.createdAt,
             updatedAt: user.updatedAt
         };
@@ -127,5 +129,9 @@ export class RegisteredUserService {
 
     static async revokeToken(id: number): Promise<void> {
         await RegisteredUser.update({ id }, { token: null });
+    }
+
+    static async updateDismissedWhatsNewReleaseId(id: number, releaseId: string): Promise<void> {
+        await RegisteredUser.update({ id }, { dismissedWhatsNewReleaseId: releaseId });
     }
 }
