@@ -159,6 +159,21 @@ function handleDismissEntry() {
                         </div>
                     </li>
                 </ul>
+
+                <div class="quick-links">
+                    <n-button size="small" secondary block @click="handleOpenThemeEditor">
+                        <template #icon>
+                            <n-icon :component="Palette" />
+                        </template>
+                        打开主题编辑器
+                    </n-button>
+                    <n-button size="small" secondary block @click="handleOpenSettings">
+                        <template #icon>
+                            <n-icon :component="Settings" />
+                        </template>
+                        前往设置
+                    </n-button>
+                </div>
             </div>
 
             <template #footer>
@@ -166,20 +181,9 @@ function handleDismissEntry() {
                     <n-button size="small" quaternary @click="handleDismissEntry">
                         本次不再显示
                     </n-button>
-                    <div class="drawer-footer-links">
-                        <n-button size="small" secondary @click="handleOpenThemeEditor">
-                            <template #icon>
-                                <n-icon :component="Palette" />
-                            </template>
-                            打开主题编辑器
-                        </n-button>
-                        <n-button size="small" secondary @click="handleOpenSettings">
-                            <template #icon>
-                                <n-icon :component="Settings" />
-                            </template>
-                            前往设置
-                        </n-button>
-                    </div>
+                    <n-button size="small" type="primary" @click="showDrawer = false">
+                        知道了
+                    </n-button>
                 </div>
             </template>
         </n-drawer-content>
@@ -290,18 +294,39 @@ function handleDismissEntry() {
     justify-content: flex-end;
 }
 
+.quick-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ui-space-2);
+    padding-top: var(--ui-space-2);
+    border-top: 1px solid var(--ui-border-color);
+}
+
 .drawer-footer-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    width: 100%;
     gap: var(--ui-space-2);
-    flex-wrap: wrap;
 }
 
-.drawer-footer-links {
-    display: flex;
-    align-items: center;
-    gap: var(--ui-space-2);
-    flex-wrap: wrap;
+:global(html[data-ui-surface='flat']) .feature-list {
+    gap: 0;
+}
+
+:global(html[data-ui-surface='flat']) .feature-item {
+    padding: var(--ui-space-3) 0;
+    border: 0;
+    border-bottom: 1px solid var(--ui-border-color);
+    border-radius: 0;
+    background: transparent;
+}
+
+:global(html[data-ui-surface='flat']) .feature-item:last-child {
+    border-bottom: 0;
+}
+
+:global(html[data-ui-surface='flat']) .quick-links {
+    padding-top: var(--ui-space-3);
 }
 </style>
