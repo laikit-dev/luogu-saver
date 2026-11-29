@@ -246,7 +246,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <div class="plaza-page">
+    <div class="plaza-page" :class="{ 'is-flat': isFlat }">
         <CardTitle title="文章广场" :icon="Globe2" class="feed-header">
             <template #extra>
                 <n-button size="small" secondary @click="openProfileDrawer">
@@ -651,16 +651,16 @@ onUnmounted(() => {
     margin-top: var(--ui-space-3);
 }
 
-:global(html[data-ui-surface='flat']) .article-item :deep(.card-title-wrapper) {
+.plaza-page.is-flat .article-item :deep(.card-title-wrapper) {
     flex-wrap: wrap;
 }
 
-:global(html[data-ui-surface='flat']) .reason-tag {
+.plaza-page.is-flat .reason-tag {
     max-width: min(320px, 100%);
     min-width: 0;
 }
 
-:global(html[data-ui-surface='flat']) .reason-tag :deep(.n-tag__content) {
+.plaza-page.is-flat .reason-tag :deep(.n-tag__content) {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

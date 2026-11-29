@@ -29,6 +29,7 @@ const drawerShow = computed({
 const uiTheme = inject(uiThemeKey);
 const router = useRouter();
 const { surfaceStyle } = useSurfaceStyle();
+const isFlat = computed(() => surfaceStyle.value === 'flat');
 const { grayscaleEnabled } = useGrayscaleMode();
 const { autoPanguEnabled } = useAutoPangu();
 const { release, markReleaseSeen, markFeatureSeen, dismissEntryForCurrentRelease } = useWhatsNew();
@@ -122,7 +123,7 @@ function handleDismissEntry() {
         :auto-focus="true"
     >
         <n-drawer-content title="更新速览" closable :style="{ '--n-color': uiTheme?.cardColor }">
-            <div class="whats-new-body">
+            <div class="whats-new-body" :class="{ 'is-flat': isFlat }">
                 <header class="release-header">
                     <div class="release-meta">
                         <span class="release-badge">
@@ -310,11 +311,11 @@ function handleDismissEntry() {
     gap: var(--ui-space-2);
 }
 
-:global(html[data-ui-surface='flat']) .feature-list {
+.whats-new-body.is-flat .feature-list {
     gap: 0;
 }
 
-:global(html[data-ui-surface='flat']) .feature-item {
+.whats-new-body.is-flat .feature-item {
     padding: var(--ui-space-3) 0;
     border: 0;
     border-bottom: 1px solid var(--ui-border-color);
@@ -322,11 +323,11 @@ function handleDismissEntry() {
     background: transparent;
 }
 
-:global(html[data-ui-surface='flat']) .feature-item:last-child {
+.whats-new-body.is-flat .feature-item:last-child {
     border-bottom: 0;
 }
 
-:global(html[data-ui-surface='flat']) .quick-links {
+.whats-new-body.is-flat .quick-links {
     padding-top: var(--ui-space-3);
 }
 </style>
