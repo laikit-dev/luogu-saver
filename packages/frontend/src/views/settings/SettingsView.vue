@@ -466,7 +466,7 @@ onMounted(() => {
                                 </span>
                             </div>
                             <div id="grayscale-mode-setting-desc" class="setting-desc">
-                                将全站强调色与界面元素切换为低饱和度黑白灰（保留所选主题背景色、用户名及认证配色），高级设置中的自定义颜色配置将失效。
+                                将全站强调色与界面元素切换为低饱和度色系，高级设置中的自定义颜色配置将失效。
                             </div>
                         </div>
                         <n-radio-group
