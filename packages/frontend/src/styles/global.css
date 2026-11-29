@@ -350,6 +350,44 @@ time {
     border-color: var(--article-tag-color) !important;
 }
 
+html[data-ui-surface='flat'] .n-tag.article-color-tag,
+html[data-ui-surface='flat'] .n-tag.article-color-tag.n-tag--icon {
+    background-color: color-mix(in srgb, var(--article-tag-color) 8%, transparent) !important;
+    border-color: transparent !important;
+}
+
+html[data-ui-surface='flat'] .n-tag.article-color-tag .n-tag__border,
+html[data-ui-surface='flat'] .n-tag.persona-tag .n-tag__border {
+    border: 0 !important;
+}
+
+html[data-ui-surface='flat'] .n-tag.article-color-tag.category-tag,
+html[data-ui-surface='flat'] .n-tag.article-color-tag.category-tag.n-tag--icon {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    padding: 0 !important;
+    height: auto !important;
+    line-height: 1.4 !important;
+    color: var(--ui-muted-text-color) !important;
+}
+
+html[data-ui-surface='flat'] .n-tag.article-color-tag.category-tag .n-tag__content,
+html[data-ui-surface='flat'] .n-tag.article-color-tag.category-tag .n-tag__icon,
+html[data-ui-surface='flat'] .n-tag.article-color-tag.category-tag .n-icon {
+    color: var(--ui-muted-text-color) !important;
+}
+
+html[data-ui-surface='flat'] .n-tag.persona-tag,
+html[data-ui-surface='flat'] .n-tag.persona-tag.n-tag--icon {
+    background-color: var(--ui-panel-color) !important;
+    color: var(--ui-secondary-text-color) !important;
+    border-color: transparent !important;
+}
+
+html[data-ui-surface='flat'] .n-tag.persona-tag .n-tag__content {
+    color: var(--ui-secondary-text-color) !important;
+}
+
 .n-space {
     color: inherit;
 }

@@ -20,6 +20,7 @@ export type RecommendationArticleRow = {
     updatedAt: Date;
     tags: string[];
     summary?: string | null;
+    viewCount?: number;
     author?: User;
 };
 
@@ -371,6 +372,7 @@ export class ArticleService {
                 'article.updatedAt',
                 'article.tags',
                 'article.summary',
+                'article.viewCount',
                 'article.authorId',
                 'author'
             ])
@@ -387,6 +389,7 @@ export class ArticleService {
                 updatedAt: article.updatedAt,
                 tags: article.tags,
                 summary: article.summary,
+                viewCount: article.viewCount ?? 0,
                 author: article.author
             });
         }

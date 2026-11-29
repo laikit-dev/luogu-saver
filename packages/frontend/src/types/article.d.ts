@@ -34,6 +34,7 @@ export interface PlazaArticle {
         id: string;
         title: string;
     };
+    viewCount?: number;
 }
 
 export interface TocItem {

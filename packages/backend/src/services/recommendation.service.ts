@@ -32,6 +32,7 @@ export type RecommendationCard = {
     tags: string[];
     reason: string;
     reasonSource?: RecommendationReasonSource;
+    viewCount: number;
 };
 
 export type InterestProfile = {
@@ -367,7 +368,8 @@ export class RecommendationService {
             updatedAt: row.updatedAt,
             category: row.category,
             tags: row.tags,
-            reason
+            reason,
+            viewCount: row.viewCount ?? 0
         };
     }
 

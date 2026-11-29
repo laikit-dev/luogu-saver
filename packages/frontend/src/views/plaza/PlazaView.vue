@@ -26,6 +26,7 @@ import UserLink from '@/components/UserLink.vue';
 import InterestProfileDrawer from './InterestProfileDrawer.vue';
 import { navigateWithArticleCurtain } from '@/composables/useArticleTransition';
 import { useReducedMotion } from '@/composables/useReducedMotion';
+import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
 import {
     getCategoryIcon,
     getCategoryLabel,
@@ -38,6 +39,26 @@ import { trackingAllowed } from '@/utils/tracking-consent.ts';
 
 const router = useRouter();
 const reducedMotion = useReducedMotion();
+const { surfaceStyle } = useSurfaceStyle();
+const isFlat = computed(() => surfaceStyle.value === 'flat');
+
+function getHotTooltipText(article: PlazaArticle): string {
+    return article.viewCount && article.viewCount > 0
+        ? `近期热门，已有 ${article.viewCount.toLocaleString('zh-CN')} 人看过`
+        : '近期热门文章';
+}
+
+function getHotFlatText(article: PlazaArticle): string {
+    return article.viewCount && article.viewCount > 0
+        ? `热门 · ${article.viewCount.toLocaleString('zh-CN')} 人看过`
+        : '热门';
+}
+
+function getVectorReasonText(article: PlazaArticle): string {
+    return article.reasonSource
+        ? `因为你看过《${article.reasonSource.title}》`
+        : '根据你的近期阅读推荐';
+}
 
 const MAX_EXCLUDED_ARTICLES = 200;
 const PERSONA_TONE_COLORS: Record<PersonaTagTone, string> = {
@@ -252,6 +273,7 @@ onUnmounted(() => {
                         >
                             <template #trigger>
                                 <n-tag
+                                    class="persona-tag"
                                     size="small"
                                     :style="getTagStyle(PERSONA_TONE_COLORS[tag.tone])"
                                 >
@@ -298,18 +320,30 @@ onUnmounted(() => {
                         hoverable
                     >
                         <template #title-extra>
-                            <n-tag
+                            <n-tooltip
                                 v-if="article.reason === 'hot'"
-                                class="article-color-tag"
-                                :style="getTagStyle('var(--ui-orange-color)')"
-                                size="small"
+                                :delay="120"
+                                :disabled="isFlat"
                             >
-                                <template #icon>
-                                    <n-icon :component="Flame" />
+                                <template #trigger>
+                                    <n-tag
+                                        class="article-color-tag reason-tag"
+                                        :style="getTagStyle('var(--ui-orange-color)')"
+                                        size="small"
+                                    >
+                                        <template #icon>
+                                            <n-icon :component="Flame" />
+                                        </template>
+                                        {{ isFlat ? getHotFlatText(article) : '热门' }}
+                                    </n-tag>
                                 </template>
-                                热门
-                            </n-tag>
-                            <n-tooltip v-else-if="article.reason === 'vector'" :delay="120">
+                                {{ getHotTooltipText(article) }}
+                            </n-tooltip>
+                            <n-tooltip
+                                v-else-if="article.reason === 'vector'"
+                                :delay="120"
+                                :disabled="isFlat && !article.reasonSource"
+                            >
                                 <template #trigger>
                                     <n-tag
                                         class="article-color-tag reason-tag"
@@ -319,14 +353,10 @@ onUnmounted(() => {
                                         <template #icon>
                                             <n-icon :component="Sparkles" />
                                         </template>
-                                        猜你想看
+                                        {{ isFlat ? getVectorReasonText(article) : '猜你想看' }}
                                     </n-tag>
                                 </template>
-                                {{
-                                    article.reasonSource
-                                        ? `因为你看过《${article.reasonSource.title}》`
-                                        : '根据你的近期阅读推荐'
-                                }}
+                                {{ getVectorReasonText(article) }}
                             </n-tooltip>
                         </template>
                         <div class="article-card-body">
@@ -341,7 +371,7 @@ onUnmounted(() => {
                                     <div class="left">
                                         <UserLink :user="article.author" show-avatar />
                                         <n-tag
-                                            class="article-color-tag"
+                                            class="article-color-tag category-tag"
                                             :style="getCategoryTagStyle(article.category)"
                                             size="small"
                                         >
@@ -540,7 +570,8 @@ onUnmounted(() => {
 }
 
 .article-meta :deep(.user-link-container),
-.read-more {
+.read-more,
+.reason-tag {
     position: relative;
     z-index: 1;
 }
@@ -618,6 +649,22 @@ onUnmounted(() => {
 
 .error-actions {
     margin-top: var(--ui-space-3);
+}
+
+:global(html[data-ui-surface='flat']) .article-item :deep(.card-title-wrapper) {
+    flex-wrap: wrap;
+}
+
+:global(html[data-ui-surface='flat']) .reason-tag {
+    max-width: min(320px, 100%);
+    min-width: 0;
+}
+
+:global(html[data-ui-surface='flat']) .reason-tag :deep(.n-tag__content) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 @media (max-width: 900px) {

@@ -950,7 +950,7 @@ onMounted(() => {
                                     <div class="article-meta">
                                         <UserLink :user="it.author" show-avatar />
                                         <n-tag
-                                            class="article-color-tag"
+                                            class="article-color-tag category-tag"
                                             :style="getCategoryTagStyle(it.category)"
                                             size="small"
                                         >

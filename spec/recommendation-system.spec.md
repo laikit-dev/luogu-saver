@@ -246,6 +246,7 @@ Get personalized recommendations for the plaza page.
 | `tags`         | string[]                         | Article tags                                                                                                                  |
 | `reason`       | string                           | Recommendation source                                                                                                         |
 | `reasonSource` | `{ id: string; title: string }`? | Optional viewed source article that best explains a `vector` recommendation                                                   |
+| `viewCount`    | number                           | Article view count (`article.view_count`, defaulting to `0` when absent)                                                      |
 
 **Reason Values:**
 

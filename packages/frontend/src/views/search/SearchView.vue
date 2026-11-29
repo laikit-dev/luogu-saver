@@ -775,7 +775,7 @@ onUnmounted(() => {
                                 @click.stop="applyCategoryFilter(item.category)"
                             >
                                 <n-tag
-                                    class="article-color-tag"
+                                    class="article-color-tag category-tag"
                                     size="small"
                                     :style="getCategoryTagStyle(item.category)"
                                 >
