@@ -57,27 +57,39 @@ jobs:
               run: npm run build -w @luogu-saver-next/markdown-renderer
 
             - name: Build Overseas Frontend (R2)
-              if: ${{ secrets.R2_DOMAIN != '' && secrets.R2_BUCKET != '' && secrets.R2_ENDPOINT != '' && secrets.R2_KEY_ID != '' && secrets.R2_KEY_SECRET != '' }}
-              run: |
-                  npm run build:app -w @luogu-saver-next/frontend
-                  rm -rf /tmp/frontend-dist-global
-                  mv packages/frontend/dist /tmp/frontend-dist-global
               env:
                   VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
-                  VITE_CDN_URL: ${{ secrets.R2_DOMAIN }}/luogu-saver/
+                  R2_DOMAIN: ${{ secrets.R2_DOMAIN }}
+                  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+                  R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+                  R2_KEY_ID: ${{ secrets.R2_KEY_ID }}
+                  R2_KEY_SECRET: ${{ secrets.R2_KEY_SECRET }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${R2_DOMAIN:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${R2_KEY_ID:-}" ] || [ -z "${R2_KEY_SECRET:-}" ]; then
+                    echo "R2 secrets not configured; skipping overseas frontend build."
+                    exit 0
+                  fi
+                  VITE_CDN_URL="${R2_DOMAIN}/luogu-saver/" npm run build:app -w @luogu-saver-next/frontend
+                  rm -rf /tmp/frontend-dist-global
+                  mv packages/frontend/dist /tmp/frontend-dist-global
 
             - name: Sync Overseas Assets to Cloudflare R2
-              if: ${{ secrets.R2_DOMAIN != '' && secrets.R2_BUCKET != '' && secrets.R2_ENDPOINT != '' && secrets.R2_KEY_ID != '' && secrets.R2_KEY_SECRET != '' }}
               env:
                   AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY_ID }}
                   AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_KEY_SECRET }}
                   AWS_DEFAULT_REGION: auto
                   AWS_MAX_ATTEMPTS: '8'
                   AWS_RETRY_MODE: adaptive
+                  R2_DOMAIN: ${{ secrets.R2_DOMAIN }}
                   R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
                   R2_BUCKET: ${{ secrets.R2_BUCKET }}
               run: |
                   set -euo pipefail
+                  if [ ! -d /tmp/frontend-dist-global ]; then
+                    echo "No overseas frontend bundle; skipping R2 sync."
+                    exit 0
+                  fi
 
                   if ! command -v aws >/dev/null 2>&1 || ! aws --version 2>&1 | grep -q '^aws-cli/2\.'; then
                     TMP_DIR=$(mktemp -d)
