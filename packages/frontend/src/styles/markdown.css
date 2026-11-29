@@ -65,6 +65,19 @@
     color: var(--ui-error-color);
 }
 
+html[data-ui-grayscale='on'] .md-block.info {
+    border-left-color: color-mix(in srgb, var(--ui-info-color) 65%, var(--ui-card-color));
+}
+html[data-ui-grayscale='on'] .md-block.warning {
+    border-left-color: color-mix(in srgb, var(--ui-warning-color) 65%, var(--ui-card-color));
+}
+html[data-ui-grayscale='on'] .md-block.success {
+    border-left-color: color-mix(in srgb, var(--ui-success-color) 65%, var(--ui-card-color));
+}
+html[data-ui-grayscale='on'] .md-block.error {
+    border-left-color: color-mix(in srgb, var(--ui-error-color) 65%, var(--ui-card-color));
+}
+
 .md-block > .md-block-title {
     position: relative;
 }

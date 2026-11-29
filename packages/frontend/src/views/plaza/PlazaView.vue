@@ -330,7 +330,7 @@ onUnmounted(() => {
                             </n-tooltip>
                         </template>
                         <div class="article-card-body">
-                            <div class="article-summary">
+                            <div class="article-summary" :class="{ 'is-empty': !article.summary }">
                                 {{ article.summary || '暂无摘要' }}
                             </div>
 
@@ -567,6 +567,12 @@ onUnmounted(() => {
     margin-bottom: 6px;
     overflow-wrap: anywhere;
     word-break: break-word;
+}
+
+.article-summary.is-empty {
+    color: var(--ui-muted-text-color);
+    font-size: 13px;
+    opacity: 0.78;
 }
 
 .article-meta {

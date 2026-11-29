@@ -101,5 +101,6 @@ export interface UiThemeVars {
 }
 
 export const uiThemeKey = Symbol() as InjectionKey<Ref<UiThemeVars>>;
+export const uiThemeRawKey = Symbol() as InjectionKey<Ref<UiThemeVars>>;
 export const uiThemeModeKey = Symbol() as InjectionKey<Ref<UiThemeMode>>;
 export const uiThemePresetKey = Symbol() as InjectionKey<Ref<UiThemePresetName>>;

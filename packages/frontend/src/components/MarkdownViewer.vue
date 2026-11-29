@@ -16,8 +16,10 @@ import {
     scanAndApplyInitialLinkEnhancements
 } from '@/utils/enhanced-links-dom';
 import { useReducedMotion } from '@/composables/useReducedMotion';
+import { useAutoPangu } from '@/composables/useAutoPangu';
 import { openLuoguContentLink } from '@/composables/useLuoguLinkOpenPreference';
 import { handleInPageHashClick } from '@/utils/navigation-history';
+import { applyPanguToElement } from '@/utils/pangu-dom';
 const props = defineProps<{
     content?: string;
     loading?: boolean;
@@ -31,6 +33,7 @@ const emit = defineEmits<{
 const router = useRouter();
 const message = useMessage();
 const reducedMotion = useReducedMotion();
+const { autoPanguEnabled } = useAutoPangu();
 const { lightShikiTheme, darkShikiTheme } = useCodeTheme();
 const contentRef = ref<HTMLElement | null>(null);
 const renderedContent = ref('');
@@ -209,6 +212,9 @@ const processContent = async () => {
     addCopyButtons();
     if (contentRef.value) {
         const scanned = scanAndApplyInitialLinkEnhancements(contentRef.value);
+        if (autoPanguEnabled.value) {
+            applyPanguToElement(contentRef.value);
+        }
         emit('rendered', extractTocFromElement(contentRef.value));
         if (
             scanned.userIds.length > 0 ||
@@ -241,7 +247,13 @@ const processContent = async () => {
 };
 
 watch(
-    [() => props.content, () => props.headingOffset, lightShikiTheme, darkShikiTheme],
+    [
+        () => props.content,
+        () => props.headingOffset,
+        lightShikiTheme,
+        darkShikiTheme,
+        autoPanguEnabled
+    ],
     () => void processContent()
 );
 

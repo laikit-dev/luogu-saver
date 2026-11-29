@@ -232,6 +232,7 @@ import {
 import { useRoute, useRouter } from 'vue-router';
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
+import { useGrayscaleMode } from '@/composables/useGrayscaleMode';
 import {
     createDiscreteApi,
     darkTheme,
@@ -266,12 +267,14 @@ import {
 
 import {
     uiThemeKey,
+    uiThemeRawKey,
     uiThemeModeKey,
     uiThemePresetKey,
     type UiThemeMode,
     type UiThemePresetName,
     type UiThemeVars
 } from '@/styles/theme/themeKeys.ts';
+import { resolveMonochromeThemeVars } from '@/styles/theme/monochrome.ts';
 import {
     resolveEffectiveColorScheme,
     resolvePresetThemeVars,
@@ -672,26 +675,34 @@ const uiThemeVars = ref<UiThemeVars>(
     applyUserOverrides(resolveThemeBase(uiThemePreset.value, uiThemeMode.value), themeStorage.value)
 );
 const { surfaceStyle } = useSurfaceStyle();
+const { grayscaleEnabled } = useGrayscaleMode();
 const effectiveThemeVars = computed<UiThemeVars>(() => {
-    const vars = uiThemeVars.value;
+    const base = grayscaleEnabled.value
+        ? resolveMonochromeThemeVars(effectiveColorScheme.value, uiThemeVars.value)
+        : uiThemeVars.value;
     if (surfaceStyle.value !== 'flat') {
-        return vars;
+        return base;
     }
 
     return {
-        ...vars,
-        bodyColor: vars.cardColor,
-        bodyGradientStart: vars.cardColor,
-        bodyGradientEnd: vars.cardColor,
-        translucentCardColor: vars.cardColor,
+        ...base,
+        bodyGradientStart: base.cardColor,
+        bodyGradientEnd: base.cardColor,
+        translucentCardColor: base.cardColor,
         cardShadow: 'none',
-        elevatedShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
+        elevatedShadow: grayscaleEnabled.value
+            ? '0 2px 8px rgba(0, 0, 0, 0.1)'
+            : '0 2px 8px rgba(15, 23, 42, 0.08)',
         cardRadius: '6px'
     };
 });
 const isDarkTheme = computed(() => effectiveColorScheme.value === 'dark');
+const primaryForeground = computed(() =>
+    grayscaleEnabled.value && isDarkTheme.value ? '#111111' : '#ffffff'
+);
 const naiveTheme = computed(() => (isDarkTheme.value ? darkTheme : null));
-provide(uiThemeKey, uiThemeVars);
+provide(uiThemeKey, effectiveThemeVars);
+provide(uiThemeRawKey, uiThemeVars);
 provide(uiThemeModeKey, uiThemeMode);
 provide(uiThemePresetKey, uiThemePreset);
 watch(authToken, () => void ensureCurrentAuth(), { immediate: true });
@@ -1030,10 +1041,10 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
             colorHoverPrimary: vars.primaryColorHover,
             colorPressedPrimary: vars.primaryColorPressed,
             colorFocusPrimary: vars.primaryColorHover,
-            textColorPrimary: '#ffffff',
-            textColorHoverPrimary: '#ffffff',
-            textColorPressedPrimary: '#ffffff',
-            textColorFocusPrimary: '#ffffff',
+            textColorPrimary: primaryForeground.value,
+            textColorHoverPrimary: primaryForeground.value,
+            textColorPressedPrimary: primaryForeground.value,
+            textColorFocusPrimary: primaryForeground.value,
             borderPrimary: `1px solid ${vars.primaryColor}`,
             borderHoverPrimary: `1px solid ${vars.primaryColorHover}`,
             borderPressedPrimary: `1px solid ${vars.primaryColorPressed}`,
@@ -1094,7 +1105,7 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
             itemTextColor: vars.controlTextColor,
             itemTextColorHover: vars.primaryColorHover,
             itemTextColorPressed: vars.primaryColorPressed,
-            itemTextColorActive: '#ffffff',
+            itemTextColorActive: primaryForeground.value,
             itemTextColorDisabled: vars.mutedTextColor,
             itemBorder: `1px solid ${vars.controlBorderColor}`,
             itemBorderHover: `1px solid ${vars.controlBorderHoverColor}`,
@@ -1198,6 +1209,7 @@ const themeCssVars = computed(() => {
         '--ui-primary-color-hover': vars.primaryColorHover,
         '--ui-primary-color-pressed': vars.primaryColorPressed,
         '--ui-primary-color-suppl': vars.primaryColorSuppl,
+        '--ui-primary-foreground': primaryForeground.value,
         '--ui-card-color': vars.cardColor,
         '--ui-translucent-card-color': vars.translucentCardColor,
         '--ui-card-title-color': vars.cardTitleColor,
@@ -1289,7 +1301,8 @@ watch(
         Object.entries(vars).forEach(([key, value]) => {
             document.documentElement.style.setProperty(key, value);
         });
-        document.documentElement.dataset.uiCodeTheme = uiThemeVars.value.codeTheme;
+        document.documentElement.dataset.uiCodeTheme = effectiveThemeVars.value.codeTheme;
+        document.documentElement.dataset.uiColorScheme = dark ? 'dark' : 'light';
         document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     },
     { immediate: true }

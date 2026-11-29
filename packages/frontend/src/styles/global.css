@@ -493,6 +493,62 @@ time {
     background: var(--ui-muted-accent-color, currentColor);
 }
 
+/* Slim, trackless, hover-revealed scrollbars for sidebars, ToC & version history */
+:is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    overscroll-behavior: contain;
+}
+
+:is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer):hover,
+:is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer):focus-within {
+    scrollbar-color: color-mix(in srgb, var(--ui-text-color) 24%, transparent) transparent;
+}
+
+:is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer)::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+}
+
+:is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer)::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+:is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer)::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: 999px;
+}
+
+:is(
+        .sidebar-widget .widget-content,
+        .sidebar-nav,
+        .focus-sidebar-drawer
+    ):hover::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--ui-text-color) 22%, transparent);
+}
+
+:is(
+        .sidebar-widget .widget-content,
+        .sidebar-nav,
+        .focus-sidebar-drawer
+    )::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--ui-text-color) 38%, transparent);
+}
+
+@media (hover: none) {
+    :is(.sidebar-widget .widget-content, .sidebar-nav, .focus-sidebar-drawer) {
+        scrollbar-color: color-mix(in srgb, var(--ui-text-color) 18%, transparent) transparent;
+    }
+
+    :is(
+        .sidebar-widget .widget-content,
+        .sidebar-nav,
+        .focus-sidebar-drawer
+    )::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--ui-text-color) 18%, transparent);
+    }
+}
+
 :root {
     --shiki-light: initial;
     --shiki-dark: initial;
@@ -946,4 +1002,9 @@ html[data-ui-motion='reduce'] *::after {
     font-weight: 600;
     line-height: 17px;
     vertical-align: middle;
+}
+
+/* Dark-mode monochrome checkmark contrast; code blocks & OJ brand icons keep full color */
+html[data-ui-grayscale='on'] .preset-check {
+    color: var(--ui-primary-foreground, #ffffff) !important;
 }

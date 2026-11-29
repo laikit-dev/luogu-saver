@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import {
+    NAlert,
     NButton,
     NCollapse,
     NCollapseItem,
@@ -27,21 +28,25 @@ import { useCodeFont } from '@/composables/useCodeFont.ts';
 import { useCodeTheme, type CodeThemePreset } from '@/composables/useCodeTheme.ts';
 import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
+import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
+import { useAutoPangu } from '@/composables/useAutoPangu.ts';
 import {
     uiThemeKey,
+    uiThemeRawKey,
     uiThemeModeKey,
     uiThemePresetKey,
     type UiThemeVars
 } from '@/styles/theme/themeKeys.ts';
 import { resolvePresetThemeVars, THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
 
-const uiTheme = inject(uiThemeKey);
+const effectiveTheme = inject(uiThemeKey);
+const uiTheme = inject(uiThemeRawKey);
 const mode = inject(uiThemeModeKey);
 const preset = inject(uiThemePresetKey);
 const message = useMessage();
 const dialog = useDialog();
 
-if (!uiTheme || !mode || !preset) {
+if (!uiTheme || !effectiveTheme || !mode || !preset) {
     throw new Error('ThemeEditor 必须在 provider 内部使用');
 }
 
@@ -126,6 +131,8 @@ const codeThemeOptions = [
 
 const modeOptions = [...THEME_MODE_OPTIONS];
 const { surfaceStyle, surfaceStyleOptions } = useSurfaceStyle();
+const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMode();
+const { autoPanguEnabled } = useAutoPangu();
 
 const { readingFont, readingFontSelectOptions } = useReadingFont();
 const { codeFont, customCodeFont, codeFontOptions } = useCodeFont();
@@ -145,7 +152,7 @@ const {
 } = useCodeTheme();
 
 const getCodePreviewPalette = (item: CodeThemePreset) =>
-    item.preview[uiTheme.value.codeTheme === 'dark' ? 'dark' : 'light'];
+    item.preview[effectiveTheme.value.codeTheme === 'dark' ? 'dark' : 'light'];
 
 const mainColorItems = [
     { key: 'bodyColor', label: '页面背景色' },
@@ -277,15 +284,21 @@ const handleResetToPreset = () => {
         width="min(420px, calc(100vw - 24px))"
         placement="right"
         :theme-overrides="{
-            color: uiTheme?.cardColor,
-            borderRadius: surfaceStyle === 'flat' ? '0px' : uiTheme?.cardRadius,
+            color: effectiveTheme?.cardColor,
+            borderRadius: surfaceStyle === 'flat' ? '0px' : effectiveTheme?.cardRadius,
             boxShadow:
-                surfaceStyle === 'flat' ? '0 2px 8px rgba(15, 23, 42, 0.08)' : uiTheme?.cardShadow,
-            titleTextColor: uiTheme?.cardTitleColor,
-            textColor: uiTheme?.textColor
+                surfaceStyle === 'flat'
+                    ? '0 2px 8px rgba(15, 23, 42, 0.08)'
+                    : effectiveTheme?.cardShadow,
+            titleTextColor: effectiveTheme?.cardTitleColor,
+            textColor: effectiveTheme?.textColor
         }"
     >
-        <n-drawer-content title="主题编辑器" closable :style="{ '--n-color': uiTheme?.cardColor }">
+        <n-drawer-content
+            title="主题编辑器"
+            closable
+            :style="{ '--n-color': effectiveTheme?.cardColor }"
+        >
             <div class="editor-sections">
                 <section class="editor-section" aria-label="配色模式与主题预设">
                     <div class="mode-row">
@@ -318,8 +331,35 @@ const handleResetToPreset = () => {
                         </n-radio-group>
                     </div>
 
+                    <div class="mode-row">
+                        <span class="section-heading">低饱和度模式</span>
+                        <n-radio-group
+                            v-model:value="grayscaleMode"
+                            size="small"
+                            aria-label="低饱和度模式"
+                        >
+                            <n-radio-button
+                                v-for="option in grayscaleModeOptions"
+                                :key="option.value"
+                                :value="option.value"
+                            >
+                                {{ option.label }}
+                            </n-radio-button>
+                        </n-radio-group>
+                    </div>
+                    <n-alert
+                        v-if="grayscaleEnabled"
+                        type="warning"
+                        :bordered="false"
+                        class="grayscale-alert"
+                    >
+                        启用低饱和度模式后自定义颜色配置将失效
+                    </n-alert>
+
                     <div class="section-heading">主题预设</div>
-                    <ThemePresetGrid v-model="preset" :mode="mode" layout="compact" />
+                    <div :class="{ 'is-grayscale-overridden': grayscaleEnabled }">
+                        <ThemePresetGrid v-model="preset" :mode="mode" layout="compact" />
+                    </div>
                 </section>
 
                 <section class="editor-section code-preset-section" aria-label="代码主题">
@@ -347,7 +387,7 @@ const handleResetToPreset = () => {
                                 <span
                                     v-if="activeCodeThemePreset === item.id"
                                     class="preset-check"
-                                    :style="{ backgroundColor: uiTheme.primaryColor }"
+                                    :style="{ backgroundColor: effectiveTheme.primaryColor }"
                                     aria-hidden="true"
                                 >
                                     <n-icon :component="Check" :size="11" />
@@ -408,6 +448,11 @@ const handleResetToPreset = () => {
                         </n-form-item>
                     </n-form>
 
+                    <div class="switch-row">
+                        <span>文章自动排版</span>
+                        <n-switch v-model:value="autoPanguEnabled" aria-label="文章自动排版" />
+                    </div>
+
                     <TypographyPreviewCard />
                 </section>
 
@@ -421,6 +466,14 @@ const handleResetToPreset = () => {
                                 label-width="auto"
                                 :model="uiTheme"
                             >
+                                <n-alert
+                                    v-if="grayscaleEnabled"
+                                    type="warning"
+                                    :bordered="false"
+                                    class="grayscale-alert"
+                                >
+                                    当前已开启低饱和度模式，以下颜色配置暂不生效，关闭低饱和度模式后将自动恢复。
+                                </n-alert>
                                 <n-collapse>
                                     <n-collapse-item title="主要" name="main">
                                         <n-form-item
@@ -581,6 +634,15 @@ const handleResetToPreset = () => {
     font-size: 13px;
     font-weight: 600;
     color: var(--ui-card-title-color);
+}
+
+.grayscale-alert {
+    margin-bottom: var(--ui-space-2);
+}
+
+.is-grayscale-overridden {
+    opacity: 0.55;
+    transition: opacity var(--ui-motion-fast) var(--ui-motion-ease);
 }
 
 .preset-tile {

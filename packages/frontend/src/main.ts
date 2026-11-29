@@ -12,6 +12,7 @@ import { initCodeTheme } from './composables/useCodeTheme.ts';
 import { initMotionPreference } from './composables/useMotionPreference.ts';
 import { initReadingFont } from './composables/useReadingFont.ts';
 import { initSurfaceStyle } from './composables/useSurfaceStyle.ts';
+import { initGrayscaleMode } from './composables/useGrayscaleMode.ts';
 
 import router from './routers';
 
@@ -20,6 +21,7 @@ initCodeTheme();
 initMotionPreference();
 initReadingFont();
 initSurfaceStyle();
+initGrayscaleMode();
 
 const app = createApp(App);
 app.use(router);

@@ -55,6 +55,8 @@ import { useCodeFont } from '@/composables/useCodeFont.ts';
 import { useMotionPreference } from '@/composables/useMotionPreference.ts';
 import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
+import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
+import { useAutoPangu } from '@/composables/useAutoPangu.ts';
 import { uiThemeModeKey, uiThemePresetKey } from '@/styles/theme/themeKeys.ts';
 import { THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
 
@@ -75,6 +77,8 @@ const { mode: luoguLinkOpenMode, modeOptions: luoguLinkOpenModeOptions } =
     useLuoguLinkOpenPreference();
 const { motionPreference, motionPreferenceOptions } = useMotionPreference();
 const { surfaceStyle, surfaceStyleOptions } = useSurfaceStyle();
+const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMode();
+const { autoPanguEnabled } = useAutoPangu();
 const { readingFont, readingFontSelectOptions, readingFontLoading } = useReadingFont();
 const { codeFont, customCodeFont, codeFontOptions } = useCodeFont();
 
@@ -371,13 +375,23 @@ onMounted(() => {
                                 选择站点整体配色风格，支持与浅色或深色模式组合使用。
                             </div>
                         </div>
-                        <ThemePresetGrid
-                            v-model="uiThemePreset"
-                            :mode="uiThemeMode"
-                            layout="wide"
-                            aria-labelledby="theme-preset-setting-title"
-                            aria-describedby="theme-preset-setting-desc"
-                        />
+                        <n-alert
+                            v-if="grayscaleEnabled"
+                            type="warning"
+                            :bordered="false"
+                            class="grayscale-override-alert"
+                        >
+                            已开启低饱和度模式：所选主题预设及自定义颜色配置已彻底失效，关闭低饱和度模式后将自动恢复。
+                        </n-alert>
+                        <div :class="{ 'is-grayscale-overridden': grayscaleEnabled }">
+                            <ThemePresetGrid
+                                v-model="uiThemePreset"
+                                :mode="uiThemeMode"
+                                layout="wide"
+                                aria-labelledby="theme-preset-setting-title"
+                                aria-describedby="theme-preset-setting-desc"
+                            />
+                        </div>
                     </div>
 
                     <div class="setting-row">
@@ -422,6 +436,30 @@ onMounted(() => {
 
                     <div class="setting-row">
                         <div>
+                            <div id="grayscale-mode-setting-title" class="setting-title">
+                                低饱和度模式
+                            </div>
+                            <div id="grayscale-mode-setting-desc" class="setting-desc">
+                                将全站配色切换为黑白灰三色系（保留用户名及等级认证配色）；开启后所选主题预设及自定义颜色配置将彻底失效。
+                            </div>
+                        </div>
+                        <n-radio-group
+                            v-model:value="grayscaleMode"
+                            aria-labelledby="grayscale-mode-setting-title"
+                            aria-describedby="grayscale-mode-setting-desc"
+                        >
+                            <n-radio-button
+                                v-for="option in grayscaleModeOptions"
+                                :key="option.value"
+                                :value="option.value"
+                            >
+                                {{ option.label }}
+                            </n-radio-button>
+                        </n-radio-group>
+                    </div>
+
+                    <div class="setting-row">
+                        <div>
                             <div id="reading-font-setting-title" class="setting-title">
                                 文章阅读字体
                             </div>
@@ -436,6 +474,23 @@ onMounted(() => {
                             class="source-select"
                             aria-labelledby="reading-font-setting-title"
                             aria-describedby="reading-font-setting-desc"
+                        />
+                    </div>
+
+                    <div class="setting-row">
+                        <div>
+                            <div id="auto-pangu-setting-title" class="setting-title">
+                                文章自动排版
+                            </div>
+                            <div id="auto-pangu-setting-desc" class="setting-desc">
+                                阅读文章时自动在中英文、数字、行内代码与行内公式之间添加空格（基于
+                                pangu.js），不修改代码块与公式内部内容。
+                            </div>
+                        </div>
+                        <n-switch
+                            v-model:value="autoPanguEnabled"
+                            aria-labelledby="auto-pangu-setting-title"
+                            aria-describedby="auto-pangu-setting-desc"
                         />
                     </div>
 
@@ -674,6 +729,11 @@ onMounted(() => {
 .source-select {
     width: 180px;
     flex: 0 0 auto;
+}
+
+.is-grayscale-overridden {
+    opacity: 0.55;
+    transition: opacity var(--ui-motion-fast) var(--ui-motion-ease);
 }
 
 @media (max-width: 768px) {
