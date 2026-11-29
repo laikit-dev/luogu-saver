@@ -5,6 +5,7 @@ import { User } from 'lucide-vue-next';
 import UserLink from '@/components/UserLink.vue';
 import MarkedText from '@/components/MarkedText.vue';
 import type { ArticleSearchHit } from '@/api/search';
+import { isSuspendedUsername } from '@/utils/user';
 const props = defineProps<{
     hit: ArticleSearchHit;
 }>();
@@ -20,6 +21,7 @@ const user = computed(() => {
 });
 
 const markedName = computed(() => {
+    if (isSuspendedUsername(user.value.name)) return undefined;
     const { author, authorName, formatted } = props.hit;
     return !author || author.name === authorName ? formatted?.authorName : undefined;
 });

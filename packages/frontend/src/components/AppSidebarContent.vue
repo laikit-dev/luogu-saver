@@ -308,6 +308,11 @@ function handleLogoutClick() {
                                 trigger="click"
                                 placement="right-start"
                                 :show-arrow="false"
+                                :style="{
+                                    background: 'transparent',
+                                    boxShadow: 'none',
+                                    borderRadius: 'var(--ui-card-radius)'
+                                }"
                                 raw
                             >
                                 <template #trigger>
@@ -701,6 +706,11 @@ function handleLogoutClick() {
                     trigger="click"
                     :placement="collapsed ? 'right-end' : 'top-start'"
                     :show-arrow="false"
+                    :style="{
+                        background: 'transparent',
+                        boxShadow: 'none',
+                        borderRadius: 'var(--ui-card-radius)'
+                    }"
                     raw
                 >
                     <template #trigger>

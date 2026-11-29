@@ -13,6 +13,7 @@ import {
 } from '@/utils/judgement.ts';
 import { useLuoguSource } from '@/utils/luogu-source.ts';
 import { formatDate } from '@/utils/render.ts';
+import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
 
 const props = defineProps<{
     items: JudgementItem[];
@@ -22,11 +23,16 @@ const { buildLuoguUrl } = useLuoguSource();
 
 function renderUser(row: JudgementItem) {
     const color = judgementUserColors[row.user.color?.toLowerCase() ?? ''];
+    const suspended = isSuspendedUsername(row.name);
     const children = [
         h(
             RouterLink,
-            { class: 'user-name', to: `/user/${row.uid}`, style: { color } },
-            { default: () => row.name }
+            {
+                class: suspended ? 'user-name is-suspended' : 'user-name',
+                to: `/user/${row.uid}`,
+                style: suspended ? { color, textDecoration: 'line-through' } : { color }
+            },
+            { default: () => formatLuoguUsername(row.name, String(row.uid)) }
         )
     ];
     if (

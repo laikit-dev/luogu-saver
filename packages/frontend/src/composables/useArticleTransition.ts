@@ -1,5 +1,6 @@
 import { nextTick } from 'vue';
 import type { RouteLocationRaw, Router } from 'vue-router';
+import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user';
 
 const PENDING_TITLE_TTL_MS = 2000;
 const ARTICLE_ROUTE_RE = /^\/article\/([^/?#]+)/;
@@ -125,12 +126,14 @@ function createAuthorElement(authorInput?: ArticleCurtainAuthor | string): HTMLE
         maxWidth: '100%'
     });
 
+    const suspended = isSuspendedUsername(cleanedName);
     const nameEl = document.createElement('span');
-    nameEl.textContent = cleanedName;
+    nameEl.textContent = formatLuoguUsername(cleanedName);
     Object.assign(nameEl.style, {
         color: 'inherit',
         fontWeight: '600',
-        overflowWrap: 'anywhere'
+        overflowWrap: 'anywhere',
+        ...(suspended ? { textDecoration: 'line-through' } : {})
     });
     container.appendChild(nameEl);
 

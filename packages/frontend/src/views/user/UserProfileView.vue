@@ -59,6 +59,7 @@ import { goBackIgnoringHash } from '@/utils/navigation-history';
 import { formatDate } from '@/utils/render.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
 import { authToken, currentAuth } from '@/utils/auth.ts';
+import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
 
 const USER_COLOR_LABELS: Record<string, string> = {
     Purple: '紫名',
@@ -157,7 +158,7 @@ const currentLocation = computed(() => ({
 const compareOptions = computed<CompareVersionOption[]>(() =>
     versions.value.map((item, index) => ({
         value: item.version,
-        label: `v${item.version}${index === 0 ? '（最新）' : ''} · ${formatDate(item.observedAt)} · ${item.name}`
+        label: `v${item.version}${index === 0 ? '（最新）' : ''} · ${formatDate(item.observedAt)} · ${formatLuoguUsername(item.name)}`
     }))
 );
 
@@ -169,7 +170,11 @@ function toCompareContent(
     const colorLabel = USER_COLOR_LABELS[data.color] ?? data.color;
     return {
         fields: [
-            { label: '用户名', before: data.name, after: data.name },
+            {
+                label: '用户名',
+                before: formatLuoguUsername(data.name),
+                after: formatLuoguUsername(data.name)
+            },
             { label: '名字颜色', before: colorLabel, after: colorLabel },
             { label: 'OI 等级', before: `${data.ccfLevel} 级`, after: `${data.ccfLevel} 级` },
             {
@@ -436,7 +441,7 @@ async function reload(silent = false) {
             profileError.value = res.message || '用户主页加载失败';
         } else {
             profile.value = res.data;
-            document.title = `${res.data.name} 的用户归档 - 洛谷保存站`;
+            document.title = `${formatLuoguUsername(res.data.name)} 的用户归档 - 洛谷保存站`;
             stopSaving();
             if (!activeProfileTaskId.value) {
                 if (res.data.profileRefreshTaskId) {
@@ -735,7 +740,15 @@ onUnmounted(() => {
                                 />
                                 <div class="identity-heading">
                                     <h1 class="identity-name" :class="colorClass">
-                                        <span>{{ profile.name }}</span>
+                                        <span
+                                            :class="{
+                                                'is-suspended-name': isSuspendedUsername(
+                                                    profile.name
+                                                )
+                                            }"
+                                        >
+                                            {{ formatLuoguUsername(profile.name) }}
+                                        </span>
                                         <UserPrizeBadge
                                             v-if="profile.ccfLevel > 0 || profile.xcpcLevel > 0"
                                             :ccf-level="profile.ccfLevel"
@@ -927,7 +940,14 @@ onUnmounted(() => {
                                             class="version-active-icon"
                                         />
                                     </span>
-                                    <span class="version-item-title">{{ ver.name }}</span>
+                                    <span
+                                        class="version-item-title"
+                                        :class="{
+                                            'is-suspended-name': isSuspendedUsername(ver.name)
+                                        }"
+                                    >
+                                        {{ formatLuoguUsername(ver.name) }}
+                                    </span>
                                     <time class="version-item-time" :datetime="ver.observedAt">
                                         {{ formatDate(ver.observedAt) }}
                                     </time>
@@ -1438,6 +1458,10 @@ onUnmounted(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.is-suspended-name {
+    text-decoration: line-through;
 }
 
 .version-item-time {

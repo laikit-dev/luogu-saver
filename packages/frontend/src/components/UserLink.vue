@@ -1,13 +1,18 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { NAvatar } from 'naive-ui';
 import type { UserIdentity } from '@/types/user';
+import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user';
 import UserBadge from './UserBadge.vue';
 import UserPrizeBadge from './UserPrizeBadge.vue';
 
-defineProps<{
+const props = defineProps<{
     user?: UserIdentity;
     showAvatar?: boolean;
 }>();
+
+const suspended = computed(() => isSuspendedUsername(props.user?.name));
+const displayName = computed(() => formatLuoguUsername(props.user?.name));
 </script>
 
 <template>
@@ -19,11 +24,19 @@ defineProps<{
             size="small"
             :src="`https://cdn.luogu.com.cn/upload/usericon/${user?.id || 3}.png`"
         />
-        <router-link v-if="user?.id" :to="`/user/${user.id}`" class="user-name" @click.stop>
-            <slot name="name">{{ user.name || '未知用户' }}</slot>
+        <router-link
+            v-if="user?.id"
+            :to="`/user/${user.id}`"
+            class="user-name"
+            :class="{ 'is-suspended': suspended }"
+            @click.stop
+        >
+            <template v-if="suspended">{{ displayName }}</template>
+            <slot v-else name="name">{{ displayName }}</slot>
         </router-link>
-        <span v-else class="user-name">
-            <slot name="name">{{ user?.name || '未知用户' }}</slot>
+        <span v-else class="user-name" :class="{ 'is-suspended': suspended }">
+            <template v-if="suspended">{{ displayName }}</template>
+            <slot v-else name="name">{{ displayName }}</slot>
         </span>
         <UserPrizeBadge
             v-if="user && ((user.ccfLevel ?? 0) > 0 || (user.xcpcLevel ?? 0) > 0)"
@@ -53,6 +66,9 @@ defineProps<{
     text-decoration: none;
     font-weight: 600;
     transition: opacity 0.2s;
+}
+.user-name.is-suspended {
+    text-decoration: line-through;
 }
 .user-name:hover {
     opacity: 0.8;

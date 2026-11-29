@@ -982,6 +982,10 @@ html[data-ui-motion='reduce'] *::after {
     overflow-wrap: anywhere;
 }
 
+.lgs-link-user-name.is-suspended {
+    text-decoration: line-through;
+}
+
 .lgs-link-prize-icon {
     display: inline-block;
     flex: none;

@@ -7,6 +7,7 @@ import {
     type ParsedEnhancedLink
 } from '@/utils/enhanced-links';
 import { LINK_ICON_DEFS } from '@/utils/link-icons';
+import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -83,9 +84,13 @@ function buildUserIdentitySpan(user: ResolvedLinkUser, labelOverride?: string): 
     const wrapper = document.createElement('span');
     wrapper.className = `lgs-link-user-inline user-${colorClass}`;
 
+    const suspended = isSuspendedUsername(user.name);
     const nameSpan = document.createElement('span');
-    nameSpan.className = 'lgs-link-user-name';
-    nameSpan.textContent = labelOverride || user.name || '未知用户';
+    nameSpan.className = suspended ? 'lgs-link-user-name is-suspended' : 'lgs-link-user-name';
+    nameSpan.textContent =
+        labelOverride && !isSuspendedUsername(labelOverride)
+            ? labelOverride
+            : formatLuoguUsername(user.name);
     wrapper.appendChild(nameSpan);
 
     const oiColor = prizeLevelColor(user.ccfLevel ?? 0);
@@ -223,7 +228,7 @@ export function scanAndApplyInitialLinkEnhancements(container: HTMLElement): {
 
 export function applyResolvedUserLink(item: PendingMarkdownLink, user: ResolvedLinkUser): void {
     const { anchor, originalText, hasImage, bareUrl } = item;
-    anchor.title = `${user.name} (UID ${user.id})`;
+    anchor.title = `${formatLuoguUsername(user.name)} (UID ${user.id})`;
     if (hasImage) return;
 
     const trimmedOrig = originalText.trim();

@@ -14,6 +14,7 @@ import {
 } from '@/utils/judgement.ts';
 import { useLuoguSource } from '@/utils/luogu-source.ts';
 import { formatDate } from '@/utils/render.ts';
+import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
 
 const props = defineProps<{
     item: JudgementItem;
@@ -105,10 +106,11 @@ const status = computed(() => {
                 <div class="user-cell">
                     <RouterLink
                         class="user-name"
+                        :class="{ 'is-suspended': isSuspendedUsername(user.name) }"
                         :to="`/user/${user.uid}`"
                         :style="{ color: user.color }"
                     >
-                        {{ user.name }}
+                        {{ formatLuoguUsername(user.name, String(user.uid)) }}
                     </RouterLink>
                     <UserPrizeBadge
                         v-if="
@@ -208,6 +210,10 @@ const status = computed(() => {
 }
 .user-name:hover {
     text-decoration: none;
+}
+.user-name.is-suspended,
+.user-name.is-suspended:hover {
+    text-decoration: line-through;
 }
 .user-avatar-link {
     position: relative;
