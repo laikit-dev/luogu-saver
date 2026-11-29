@@ -221,6 +221,10 @@
                         @open="openWhatsNewDrawer"
                         @update:visible="whatsNewPromptVisible = $event"
                     />
+                    <CdnSwitchPrompt
+                        :blocked="cdnSwitchPromptBlocked"
+                        @update:visible="cdnSwitchPromptVisible = $event"
+                    />
                     <StarPrompt :blocked="starPromptBlocked" />
                     <TrackingConsent @update:blocking="trackingConsentBlocking = $event" />
                     <LuoguLinkOpenModal />
@@ -300,6 +304,7 @@ import MobileTopBar from '@/components/MobileTopBar.vue';
 import TrackingConsent from '@/components/TrackingConsent.vue';
 import StarPrompt from '@/components/StarPrompt.vue';
 import WhatsNewPrompt from '@/components/WhatsNewPrompt.vue';
+import CdnSwitchPrompt from '@/components/CdnSwitchPrompt.vue';
 import LuoguLinkOpenModal from '@/components/LuoguLinkOpenModal.vue';
 import SiteNotificationCenter from '@/components/SiteNotificationCenter.vue';
 import UserNotificationCenter from '@/components/UserNotificationCenter.vue';
@@ -454,6 +459,7 @@ const {
     syncRemoteDismissedReleaseId
 } = useWhatsNew();
 const whatsNewPromptVisible = ref(false);
+const cdnSwitchPromptVisible = ref(false);
 let syncingWhatsNewDismissal = false;
 watch(
     [
@@ -493,10 +499,19 @@ const whatsNewPromptBlocked = computed(
         themeEditorOpen.value ||
         whatsNewDrawerOpen.value
 );
+const cdnSwitchPromptBlocked = computed(
+    () =>
+        trackingConsentBlocking.value ||
+        whatsNewPromptVisible.value ||
+        (canShowCornerPill.value && !whatsNewPromptBlocked.value) ||
+        themeEditorOpen.value ||
+        whatsNewDrawerOpen.value
+);
 const starPromptBlocked = computed(
     () =>
         trackingConsentBlocking.value ||
         whatsNewPromptVisible.value ||
+        cdnSwitchPromptVisible.value ||
         (canShowCornerPill.value && !whatsNewPromptBlocked.value)
 );
 const sidebarLogoNavEnabledStorage = useLocalStorage<boolean>(SIDEBAR_LOGO_NAV_STORAGE_KEY, true);

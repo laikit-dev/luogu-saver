@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, watch, type Ref } from 'vue';
+import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';
 import {
     NAlert,
     NButton,
@@ -58,7 +58,12 @@ import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
 import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
 import { useAutoPangu } from '@/composables/useAutoPangu.ts';
 import { useWhatsNew } from '@/composables/useWhatsNew.ts';
-import { useCdnRegion, type CdnRegionPreference } from '@/composables/useCdnRegion.ts';
+import {
+    probeCdnLatencies,
+    useCdnRegion,
+    type CdnProbeLatencyResult,
+    type CdnRegionPreference
+} from '@/composables/useCdnRegion.ts';
 import { uiThemeModeKey, uiThemePresetKey } from '@/styles/theme/themeKeys.ts';
 import { THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
 
@@ -83,6 +88,14 @@ const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMo
 const { autoPanguEnabled } = useAutoPangu();
 const { isFeatureNew, markFeatureSeen, recordAreaOpened } = useWhatsNew();
 const { cdnRegion, cdnRegionOptions, activeCdnLabel, setCdnRegion } = useCdnRegion();
+const cdnProbing = ref(false);
+const cdnProbeResult = ref<CdnProbeLatencyResult | null>(null);
+
+const cdnProbeSummary = computed(() => {
+    if (!cdnProbeResult.value) return '';
+    const formatMs = (ms: number | null) => (ms === null ? '超时' : `${ms}ms`);
+    return `国内 ${formatMs(cdnProbeResult.value.cnMs)} · 海外 ${formatMs(cdnProbeResult.value.globalMs)}`;
+});
 
 function handleCdnRegionChange(next: CdnRegionPreference) {
     setCdnRegion(next);
@@ -90,6 +103,16 @@ function handleCdnRegionChange(next: CdnRegionPreference) {
     window.setTimeout(() => {
         window.location.reload();
     }, 150);
+}
+
+async function handleProbeCdn() {
+    if (cdnProbing.value) return;
+    cdnProbing.value = true;
+    try {
+        cdnProbeResult.value = await probeCdnLatencies();
+    } finally {
+        cdnProbing.value = false;
+    }
 }
 
 watch(surfaceStyle, () => {
@@ -639,6 +662,10 @@ onMounted(() => {
                             <span class="detail-label">当前资源线路</span>
                             <span class="detail-value">{{ activeCdnLabel }}</span>
                         </div>
+                        <div v-if="cdnProbeSummary" class="detail-row">
+                            <span class="detail-label">测速结果</span>
+                            <span class="detail-value mono-text">{{ cdnProbeSummary }}</span>
+                        </div>
                         <div class="detail-row">
                             <span class="detail-label">API 地址</span>
                             <span class="detail-value mono-text">{{ API_BASE_URL }}</span>
@@ -646,6 +673,9 @@ onMounted(() => {
                     </div>
 
                     <n-space>
+                        <n-button secondary :loading="cdnProbing" @click="handleProbeCdn">
+                            节点测速
+                        </n-button>
                         <n-button secondary @click="copyText(API_BASE_URL, 'API 地址已复制')">
                             复制 API 地址
                         </n-button>

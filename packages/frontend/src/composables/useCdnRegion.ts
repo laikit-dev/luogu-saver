@@ -1,11 +1,39 @@
 import { computed, ref } from 'vue';
-import { CDN_REGION_COOKIE_NAME } from '@/utils/constants.ts';
+import { CDN_PROBE_STORAGE_KEY, CDN_REGION_COOKIE_NAME } from '@/utils/constants.ts';
 
-export type CdnRegionPreference = 'auto' | 'cn' | 'global';
+export type CdnNodeId = 'cn' | 'global';
+export type CdnRegionPreference = 'auto' | CdnNodeId;
 
 export type CdnRegionOption = {
     label: string;
     value: CdnRegionPreference;
+};
+
+export interface CdnProbeLatencyResult {
+    cnMs: number | null;
+    globalMs: number | null;
+    probedAt: number;
+}
+
+export interface CdnProbeStoredState {
+    lastProbedAt: number | null;
+    dismissedUntil: number | null;
+}
+
+export interface CdnSwitchRecommendation {
+    current: CdnNodeId;
+    recommended: CdnNodeId;
+    currentMs: number | null;
+    recommendedMs: number;
+}
+
+export const CDN_PROBE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const CDN_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_PROBE_TIMEOUT_MS = 4000;
+
+export const CDN_PROBE_ENDPOINTS: Record<CdnNodeId, string> = {
+    cn: 'https://lgs-cdn.cn-nb1.rains3.com/luogu-saver/favicon.svg',
+    global: 'https://assets-global.luogu.me/luogu-saver/favicon.svg'
 };
 
 export const CDN_REGION_OPTIONS: readonly CdnRegionOption[] = [
@@ -24,16 +52,23 @@ export function parseCdnRegionCookie(cookieString: string): CdnRegionPreference 
         new RegExp(`(?:^|;\\s*)${escapeRegExp(CDN_REGION_COOKIE_NAME)}=(cn|global)(?:;|$)`)
     );
     if (!match?.[1]) return 'auto';
-    return match[1] as 'cn' | 'global';
+    return match[1] as CdnNodeId;
+}
+
+export function detectActiveCdnNode(urls: readonly string[]): CdnNodeId | null {
+    if (urls.some(url => url.includes('assets-global.luogu.me'))) {
+        return 'global';
+    }
+    if (urls.some(url => url.includes('rains3.com'))) {
+        return 'cn';
+    }
+    return null;
 }
 
 export function detectActiveCdnLabel(urls: readonly string[]): string {
-    if (urls.some(url => url.includes('assets-global.luogu.me'))) {
-        return '海外（Cloudflare R2）';
-    }
-    if (urls.some(url => url.includes('rains3.com'))) {
-        return '国内（雨云 ROS）';
-    }
+    const node = detectActiveCdnNode(urls);
+    if (node === 'global') return '海外（Cloudflare R2）';
+    if (node === 'cn') return '国内（雨云 ROS）';
     return '当前源站';
 }
 
@@ -60,11 +95,151 @@ export function writeCdnRegionCookie(value: CdnRegionPreference) {
     document.cookie = `${CDN_REGION_COOKIE_NAME}=${value}; Path=/; Max-Age=31536000; SameSite=Lax${secureFlag}`;
 }
 
+export function readCdnProbeState(): CdnProbeStoredState {
+    if (typeof localStorage === 'undefined') {
+        return { lastProbedAt: null, dismissedUntil: null };
+    }
+    try {
+        const raw = localStorage.getItem(CDN_PROBE_STORAGE_KEY);
+        if (!raw) return { lastProbedAt: null, dismissedUntil: null };
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') {
+            return { lastProbedAt: null, dismissedUntil: null };
+        }
+        const candidate = parsed as Record<string, unknown>;
+        return {
+            lastProbedAt:
+                typeof candidate.lastProbedAt === 'number' &&
+                Number.isFinite(candidate.lastProbedAt)
+                    ? candidate.lastProbedAt
+                    : null,
+            dismissedUntil:
+                typeof candidate.dismissedUntil === 'number' &&
+                Number.isFinite(candidate.dismissedUntil)
+                    ? candidate.dismissedUntil
+                    : null
+        };
+    } catch {
+        return { lastProbedAt: null, dismissedUntil: null };
+    }
+}
+
+function writeCdnProbeState(state: CdnProbeStoredState) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        localStorage.setItem(CDN_PROBE_STORAGE_KEY, JSON.stringify(state));
+    } catch {
+        // Ignore storage write errors (e.g. private browsing quota).
+    }
+}
+
+export function recordCdnProbeRun(now: number = Date.now()): CdnProbeStoredState {
+    const next: CdnProbeStoredState = {
+        ...readCdnProbeState(),
+        lastProbedAt: now
+    };
+    writeCdnProbeState(next);
+    return next;
+}
+
+export function dismissCdnSuggestion(now: number = Date.now()): CdnProbeStoredState {
+    const next: CdnProbeStoredState = {
+        lastProbedAt: readCdnProbeState().lastProbedAt ?? now,
+        dismissedUntil: now + CDN_DISMISS_COOLDOWN_MS
+    };
+    writeCdnProbeState(next);
+    return next;
+}
+
+export function shouldRunSilentCdnProbe(
+    state: CdnProbeStoredState,
+    now: number = Date.now()
+): boolean {
+    if (state.dismissedUntil !== null && now < state.dismissedUntil) {
+        return false;
+    }
+    if (state.lastProbedAt !== null && now - state.lastProbedAt < CDN_PROBE_COOLDOWN_MS) {
+        return false;
+    }
+    return true;
+}
+
+export function evaluateCdnSwitchRecommendation(
+    current: CdnNodeId,
+    result: { cnMs: number | null; globalMs: number | null }
+): CdnSwitchRecommendation | null {
+    const recommended: CdnNodeId = current === 'cn' ? 'global' : 'cn';
+    const currentMs = current === 'cn' ? result.cnMs : result.globalMs;
+    const alternateMs = recommended === 'cn' ? result.cnMs : result.globalMs;
+
+    if (alternateMs === null) return null;
+
+    if (currentMs === null) {
+        return alternateMs < 1500
+            ? { current, recommended, currentMs: null, recommendedMs: alternateMs }
+            : null;
+    }
+
+    if (currentMs >= 180 && currentMs - alternateMs >= 120 && alternateMs <= currentMs * 0.65) {
+        return { current, recommended, currentMs, recommendedMs: alternateMs };
+    }
+
+    return null;
+}
+
+async function measureEndpointRtt(url: string, timeoutMs: number): Promise<number | null> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const sep = url.includes('?') ? '&' : '?';
+    const probeUrl = `${url}${sep}probe=${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const start = performance.now();
+    try {
+        await fetch(probeUrl, {
+            method: 'GET',
+            mode: 'no-cors',
+            cache: 'no-store',
+            credentials: 'omit',
+            signal: controller.signal
+        });
+        return Math.max(1, Math.round(performance.now() - start));
+    } catch {
+        return null;
+    } finally {
+        window.clearTimeout(timer);
+    }
+}
+
+/**
+ * Runs a two-pass latency check (warm-up TCP/TLS connection first, then parallel RTT measurement)
+ * against both CDN endpoints using tiny 608-byte `favicon.svg` payloads.
+ */
+export async function probeCdnLatencies(options?: {
+    timeoutMs?: number;
+}): Promise<CdnProbeLatencyResult> {
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
+    await Promise.all([
+        measureEndpointRtt(CDN_PROBE_ENDPOINTS.cn, timeoutMs),
+        measureEndpointRtt(CDN_PROBE_ENDPOINTS.global, timeoutMs)
+    ]);
+
+    const [cnMs, globalMs] = await Promise.all([
+        measureEndpointRtt(CDN_PROBE_ENDPOINTS.cn, timeoutMs),
+        measureEndpointRtt(CDN_PROBE_ENDPOINTS.global, timeoutMs)
+    ]);
+
+    return {
+        cnMs,
+        globalMs,
+        probedAt: Date.now()
+    };
+}
+
 export function useCdnRegion() {
     const cdnRegion = ref<CdnRegionPreference>(
         typeof document !== 'undefined' ? parseCdnRegionCookie(document.cookie) : 'auto'
     );
 
+    const activeCdnNode = computed(() => detectActiveCdnNode(collectLoadedDocumentUrls()));
     const activeCdnLabel = computed(() => detectActiveCdnLabel(collectLoadedDocumentUrls()));
 
     const setCdnRegion = (next: CdnRegionPreference) => {
@@ -75,6 +250,7 @@ export function useCdnRegion() {
     return {
         cdnRegion,
         cdnRegionOptions: [...CDN_REGION_OPTIONS],
+        activeCdnNode,
         activeCdnLabel,
         setCdnRegion
     };
