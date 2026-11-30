@@ -151,7 +151,12 @@ export class EmbeddingService {
         }
     }
 
-    static async getNearestVectors(embedding: number[], n: number, where?: ChromaWhere) {
+    static async getNearestVectors(
+        embedding: number[],
+        n: number,
+        where?: ChromaWhere,
+        includeDocuments: boolean = true
+    ) {
         if (!config.chroma.enable) return { ids: [[]], distances: [[]] };
         try {
             if (!embedding || embedding.length === 0) {
@@ -162,7 +167,9 @@ export class EmbeddingService {
                 queryEmbeddings: [embedding],
                 nResults: n,
                 where: where ? { $and: [{ deleted: false }, where] } : { deleted: false },
-                include: ['distances', 'documents', 'metadatas']
+                include: includeDocuments
+                    ? ['distances', 'documents', 'metadatas']
+                    : ['distances', 'metadatas']
             });
         } catch (error) {
             logger.error({ error }, 'Failed to get nearest vectors');
@@ -279,32 +286,39 @@ export class EmbeddingService {
     }
 
     static async upsertArticleEmbeddings(article: Article, summary?: string): Promise<number> {
-        const currentArticle =
-            (await ArticleService.getArticleByIdWithoutCache(article.id)) || article;
+        const preStates = await ArticleService.getArticleDeletionStates([article.id]);
+        const currentDeleted = preStates.has(article.id)
+            ? Boolean(preStates.get(article.id))
+            : Boolean(article.deleted);
+        const currentArticle = { ...article, deleted: currentDeleted } as Article;
+
         const summaryDocument =
             summary?.trim() || currentArticle.summary?.trim() || currentArticle.content;
         const chunks = this.splitArticleContent(currentArticle.content || '');
         const summaryEmbedding = (await llm.embedding(summaryDocument)).embedding;
-        const chunkEmbeddings = await Promise.all(
-            chunks.map(async chunk => ({
+        const chunkEmbeddings: Array<{ chunk: ArticleChunk; embedding: number[] }> = new Array(
+            chunks.length
+        );
+        // Bound per-article chunk concurrency so multi-article rebuilds do not flood the provider.
+        await runWithConcurrency(chunks, 4, async (chunk, index) => {
+            chunkEmbeddings[index] = {
                 chunk,
                 embedding: (await llm.embedding(chunk.text)).embedding
-            }))
-        );
+            };
+        });
 
         await this.deleteArticleChunkVectors(currentArticle.id);
-        await this.upsertVector(
-            currentArticle.id,
-            this.buildArticleMetadata(currentArticle, {
-                articleId: currentArticle.id,
-                kind: 'summary'
-            }),
-            summaryDocument,
-            summaryEmbedding
-        );
-
-        await this.upsertVectors(
-            chunkEmbeddings.map(({ chunk, embedding }) => ({
+        const vectorRecords = [
+            {
+                id: currentArticle.id,
+                metadata: this.buildArticleMetadata(currentArticle, {
+                    articleId: currentArticle.id,
+                    kind: 'summary'
+                }),
+                document: summaryDocument,
+                embedding: summaryEmbedding
+            },
+            ...chunkEmbeddings.map(({ chunk, embedding }) => ({
                 id: this.getChunkVectorId(currentArticle.id, chunk.index),
                 metadata: this.buildArticleMetadata(currentArticle, {
                     articleId: currentArticle.id,
@@ -316,14 +330,18 @@ export class EmbeddingService {
                 document: chunk.text,
                 embedding
             }))
-        );
+        ];
+        await this.upsertVectors(vectorRecords);
 
-        const latestArticle = await ArticleService.getArticleByIdWithoutCache(currentArticle.id);
-        if (latestArticle && latestArticle.deleted !== currentArticle.deleted) {
-            await this.updateArticleDeletionState(latestArticle.id, Boolean(latestArticle.deleted));
+        const postStates = await ArticleService.getArticleDeletionStates([currentArticle.id]);
+        if (postStates.has(currentArticle.id)) {
+            const latestDeleted = Boolean(postStates.get(currentArticle.id));
+            if (latestDeleted !== currentDeleted) {
+                await this.updateArticleDeletionState(currentArticle.id, latestDeleted);
+            }
         }
 
-        const vectorCount = 1 + chunkEmbeddings.length;
+        const vectorCount = vectorRecords.length;
         logger.info(
             { articleId: currentArticle.id, vectorCount, chunkCount: chunkEmbeddings.length },
             'Rebuilt article embeddings'
@@ -336,8 +354,12 @@ export class EmbeddingService {
         article: Article,
         records: TaskEmbeddingRecord[]
     ): Promise<number> {
-        const currentArticle =
-            (await ArticleService.getArticleByIdWithoutCache(article.id)) || article;
+        const preStates = await ArticleService.getArticleDeletionStates([article.id]);
+        const currentDeleted = preStates.has(article.id)
+            ? Boolean(preStates.get(article.id))
+            : Boolean(article.deleted);
+        const currentArticle = { ...article, deleted: currentDeleted } as Article;
+
         const validRecords = records.filter(
             record =>
                 record.document && Array.isArray(record.embedding) && record.embedding.length > 0
@@ -380,9 +402,12 @@ export class EmbeddingService {
         ];
 
         await this.upsertVectors(vectorRecords);
-        const latestArticle = await ArticleService.getArticleByIdWithoutCache(currentArticle.id);
-        if (latestArticle && latestArticle.deleted !== currentArticle.deleted) {
-            await this.updateArticleDeletionState(latestArticle.id, Boolean(latestArticle.deleted));
+        const postStates = await ArticleService.getArticleDeletionStates([currentArticle.id]);
+        if (postStates.has(currentArticle.id)) {
+            const latestDeleted = Boolean(postStates.get(currentArticle.id));
+            if (latestDeleted !== currentDeleted) {
+                await this.updateArticleDeletionState(currentArticle.id, latestDeleted);
+            }
         }
         logger.info(
             {
@@ -513,9 +538,15 @@ export class EmbeddingService {
     static async getNearestArticleCandidates(
         embedding: number[],
         distinctArticleLimit: number = config.chroma.candidateArticleLimit,
-        rawVectorLimit: number = config.chroma.rawVectorResultLimit
+        rawVectorLimit: number = config.chroma.rawVectorResultLimit,
+        includeDocuments: boolean = true
     ): Promise<ArticleVectorCandidate[]> {
-        const result = await this.getNearestVectors(embedding, rawVectorLimit);
+        const result = await this.getNearestVectors(
+            embedding,
+            rawVectorLimit,
+            undefined,
+            includeDocuments
+        );
         const ids = result.ids?.[0] || [];
         const distances = result.distances?.[0] || [];
         const metadatas = 'metadatas' in result ? result.metadatas?.[0] || [] : [];

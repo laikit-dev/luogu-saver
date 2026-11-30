@@ -48,6 +48,26 @@ const TARGET_ROUTES: Record<
 };
 
 const activeTasksByTarget = new Map<string, Map<string, number>>();
+const GLOBAL_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const GLOBAL_SWEEP_MIN_TARGETS = 64;
+let lastGlobalSweepAt = 0;
+
+function maybeSweepExpiredTargets(now: number, excludeKey?: string): void {
+    if (
+        activeTasksByTarget.size < GLOBAL_SWEEP_MIN_TARGETS ||
+        now - lastGlobalSweepAt < GLOBAL_SWEEP_INTERVAL_MS
+    ) {
+        return;
+    }
+    lastGlobalSweepAt = now;
+    for (const [key, tasks] of activeTasksByTarget) {
+        if (key === excludeKey) continue;
+        pruneExpired(tasks, now);
+        if (tasks.size === 0) {
+            activeTasksByTarget.delete(key);
+        }
+    }
+}
 
 function resolveDescriptor(
     type: unknown,
@@ -97,6 +117,8 @@ export class ContentRefreshStateService {
         if (!normalizedTaskId) return;
         const descriptor = resolveDescriptor(type, payload);
         if (!descriptor) return;
+
+        maybeSweepExpiredTargets(now, descriptor.key);
 
         let tasks = activeTasksByTarget.get(descriptor.key);
         if (!tasks) {
@@ -202,5 +224,6 @@ export class ContentRefreshStateService {
 
     static reset() {
         activeTasksByTarget.clear();
+        lastGlobalSweepAt = 0;
     }
 }

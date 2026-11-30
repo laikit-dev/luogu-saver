@@ -3,7 +3,7 @@ import { Context, DefaultState } from 'koa';
 
 const router = new Router<DefaultState, Context>({ prefix: '/article' });
 
-import { ArticleService } from '@/services/article.service';
+import { ArticleService, type ArticleAccessMeta } from '@/services/article.service';
 import { truncateUtf8 } from '@/utils/string';
 import { TrackingEvent } from '@/shared/event';
 import { RecommendationService } from '@/services/recommendation.service';
@@ -20,12 +20,39 @@ async function getViewableArticle(
     articleId: string,
     allowDeletedForAdmin: boolean = false
 ): Promise<Article | null> {
-    const article = await ArticleService.getArticleByIdWithoutCache(articleId);
+    // Check authoritative deletion state on MariaDB (PK metadata only, no content/author) before
+    // serving the cached article body so soft-deleted articles can never leak via stale cache.
+    const meta = await ArticleService.getArticleAccessMeta(articleId);
+    if (!meta) {
+        ctx.fail(404, 'Article not found');
+        return null;
+    }
+    if (meta.deleted && !(allowDeletedForAdmin && hasRole(ctx.user?.role, UserRole.MODERATOR))) {
+        ctx.fail(403, meta.deleteReason || 'Article has been deleted');
+        return null;
+    }
+
+    const article = await ArticleService.getArticleById(articleId);
     if (!article) {
         ctx.fail(404, 'Article not found');
         return null;
     }
-    if (article.deleted && !(allowDeletedForAdmin && hasRole(ctx.user?.role, UserRole.MODERATOR))) {
+    article.deleted = meta.deleted;
+    article.deleteReason = meta.deleteReason;
+    article.commentsFetchedAt = meta.commentsFetchedAt;
+    return article;
+}
+
+async function getViewableArticleMeta(
+    ctx: Context,
+    articleId: string
+): Promise<ArticleAccessMeta | null> {
+    const article = await ArticleService.getArticleAccessMeta(articleId);
+    if (!article) {
+        ctx.fail(404, 'Article not found');
+        return null;
+    }
+    if (article.deleted) {
         ctx.fail(403, article.deleteReason || 'Article has been deleted');
         return null;
     }
@@ -65,10 +92,12 @@ router.get('/query/:id', async (ctx: Context) => {
 
 router.get('/relevant/:id', async (ctx: Context) => {
     try {
-        const article = await getViewableArticle(ctx, ctx.params.id);
+        const article = await getViewableArticleMeta(ctx, ctx.params.id);
         if (!article) return;
 
-        ctx.success(await RecommendationService.getRelevantArticle(ctx.params.id, 5, article));
+        ctx.success(
+            await RecommendationService.getRelevantArticle(ctx.params.id, 5, article as Article)
+        );
     } catch (error) {
         logger.error({ error, articleId: ctx.params.id }, 'Failed to retrieve relevant articles');
         ctx.fail(500, 'Failed to retrieve relevant articles');
@@ -77,7 +106,7 @@ router.get('/relevant/:id', async (ctx: Context) => {
 
 router.get('/history/:id', async (ctx: Context) => {
     try {
-        if (!(await getViewableArticle(ctx, ctx.params.id))) return;
+        if (!(await getViewableArticleMeta(ctx, ctx.params.id))) return;
 
         const history = await ArticleHistoryService.getHistoryByArticleId(ctx.params.id);
         ctx.success(history);
@@ -136,7 +165,7 @@ router.get('/comments/:id', async (ctx: Context) => {
     }
 
     try {
-        const article = await getViewableArticle(ctx, lid);
+        const article = await getViewableArticleMeta(ctx, lid);
         if (!article) return;
 
         const stale = CommentService.isCommentsStale(article);
@@ -174,7 +203,7 @@ router.post('/comments/:id/refresh', async (ctx: Context) => {
         return;
     }
     try {
-        if (!(await getViewableArticle(ctx, lid))) return;
+        if (!(await getViewableArticleMeta(ctx, lid))) return;
 
         const taskId = await dispatchCommentsRefresh(lid);
         if (!taskId) {

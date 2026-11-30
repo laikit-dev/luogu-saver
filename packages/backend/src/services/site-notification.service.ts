@@ -1,8 +1,24 @@
 import { In } from 'typeorm';
+import { evictCache } from '@/decorators/cache-evict';
+import { redisClient } from '@/lib/redis';
+import { logger } from '@/lib/logger';
 import { SiteNotification, type SiteNotificationChannel } from '@/entities/site-notification';
 import { NotificationReadState } from '@/entities/notification-read-state';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { sanitizeSiteHtml } from '@/utils/html-sanitizer';
+
+const ENABLED_NOTIFICATIONS_CACHE_KEY = 'site_notification:enabled';
+const ENABLED_NOTIFICATIONS_CACHE_TTL_SECONDS = 300;
+
+type CachedNotificationItem = {
+    id: number;
+    channel: NotificationChannel;
+    title: string;
+    content: string;
+    loginOnly: boolean;
+    sortOrder: number;
+    updatedAt: Date;
+};
 export type NotificationChannel = SiteNotificationChannel;
 
 type SiteNotificationInput = {
@@ -100,6 +116,7 @@ export class SiteNotificationService {
             }
         });
 
+        await evictCache(ENABLED_NOTIFICATIONS_CACHE_KEY);
         return await this.getAdminNotifications();
     }
 
@@ -107,15 +124,27 @@ export class SiteNotificationService {
         banners: CurrentNotificationItem[];
         popups: CurrentNotificationItem[];
     }> {
-        const rows = await this.findOrderedNotifications();
-        const visibleRows = rows.filter(row => row.enabled && (!row.loginOnly || userId));
-        const readStates = userId ? await this.getReadStates(userId) : new Map<number, Date>();
-        const items = visibleRows.map(row => this.toCurrentItem(row, userId, readStates));
+        const rows = await this.getEnabledNotifications();
+        const visibleRows = rows.filter(row => !row.loginOnly || userId);
+        const readStates =
+            userId && visibleRows.length > 0
+                ? await this.getReadStates(
+                      userId,
+                      visibleRows.map(row => row.id)
+                  )
+                : new Map<number, Date>();
+        const banners: CurrentNotificationItem[] = [];
+        const popups: CurrentNotificationItem[] = [];
+        for (const row of visibleRows) {
+            const item = this.toCurrentItem(row, userId, readStates);
+            if (item.channel === 'banner') {
+                banners.push(item);
+            } else {
+                popups.push(item);
+            }
+        }
 
-        return {
-            banners: items.filter(item => item.channel === 'banner'),
-            popups: items.filter(item => item.channel === 'popup')
-        };
+        return { banners, popups };
     }
 
     static async markNotificationRead(
@@ -162,6 +191,56 @@ export class SiteNotificationService {
             updatedAt: notification.updatedAt,
             read: true
         };
+    }
+
+    private static async getEnabledNotifications(): Promise<CachedNotificationItem[]> {
+        try {
+            const cached = await redisClient.get(ENABLED_NOTIFICATIONS_CACHE_KEY);
+            if (cached !== null) {
+                const parsed = JSON.parse(cached) as Array<
+                    Omit<CachedNotificationItem, 'updatedAt'> & { updatedAt: string }
+                >;
+                if (Array.isArray(parsed)) {
+                    return parsed.map(item => ({
+                        ...item,
+                        updatedAt: new Date(item.updatedAt)
+                    }));
+                }
+            }
+        } catch (error) {
+            logger.error({ error }, 'Failed to read enabled site notifications cache');
+        }
+
+        const rows = await getServiceRepository<SiteNotification>(SiteNotification).find({
+            where: { enabled: true },
+            order: {
+                channel: 'ASC',
+                sortOrder: 'ASC',
+                id: 'ASC'
+            }
+        });
+        const items: CachedNotificationItem[] = rows.map(row => ({
+            id: row.id,
+            channel: row.channel,
+            title: row.title,
+            content: sanitizeSiteHtml(row.content),
+            loginOnly: Boolean(row.loginOnly),
+            sortOrder: row.sortOrder,
+            updatedAt: row.updatedAt
+        }));
+
+        redisClient
+            .set(
+                ENABLED_NOTIFICATIONS_CACHE_KEY,
+                JSON.stringify(items),
+                'EX',
+                ENABLED_NOTIFICATIONS_CACHE_TTL_SECONDS
+            )
+            .catch(error => {
+                logger.error({ error }, 'Failed to write enabled site notifications cache');
+            });
+
+        return items;
     }
 
     private static async findOrderedNotifications() {
@@ -217,9 +296,12 @@ export class SiteNotificationService {
         return changed;
     }
 
-    private static async getReadStates(userId: number) {
+    private static async getReadStates(userId: number, notificationIds: number[]) {
         const rows = await getServiceRepository<NotificationReadState>(NotificationReadState).find({
-            where: { registeredUserId: userId }
+            where: {
+                registeredUserId: userId,
+                notificationId: In(notificationIds)
+            }
         });
         return new Map(rows.map(row => [row.notificationId, row.notificationUpdatedAt]));
     }
@@ -239,7 +321,7 @@ export class SiteNotificationService {
     }
 
     private static toCurrentItem(
-        row: SiteNotification,
+        row: CachedNotificationItem,
         userId: number | undefined,
         readStates: Map<number, Date>
     ): CurrentNotificationItem {
@@ -249,7 +331,7 @@ export class SiteNotificationService {
             id: row.id,
             channel: row.channel,
             title: row.title,
-            content: sanitizeSiteHtml(row.content),
+            content: row.content,
             loginOnly: Boolean(row.loginOnly),
             sortOrder: row.sortOrder,
             updatedAt: row.updatedAt,

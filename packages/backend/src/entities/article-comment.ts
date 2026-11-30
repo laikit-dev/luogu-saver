@@ -5,6 +5,7 @@ import { User } from './user';
 
 @Entity({ name: 'article_comment' })
 @Index('idx_article_comment_article', ['articleId'])
+@Index('idx_article_comment_article_time_id', ['articleId', 'time', 'id'])
 export class ArticleComment extends BaseEntity {
     // Luogu comment id (globally unique across the site)
     @PrimaryColumn({ type: 'bigint', unsigned: true })

@@ -28,7 +28,7 @@ export class CommentsHandler implements TaskHandler<SaveTask> {
         }
 
         const forceUpdate = task.payload.metadata?.forceUpdate === true;
-        const article = await ArticleService.getArticleByIdWithoutCache(lid);
+        const article = await ArticleService.getArticleAccessMeta(lid);
         if (!forceUpdate && !CommentService.isCommentsStale(article)) {
             logger.info({ lid }, 'Comments are fresh, skipping refresh');
             return {
@@ -83,9 +83,9 @@ export class CommentsHandler implements TaskHandler<SaveTask> {
         for (const reply of collected) {
             authorsByUid.set(reply.author.uid, reply.author);
         }
-        for (const author of authorsByUid.values()) {
-            await UserService.upsertLuoguUser(buildUser(author));
-        }
+        await UserService.upsertLuoguUsers(
+            [...authorsByUid.values()].map(author => buildUser(author))
+        );
 
         const comments: LuoguComment[] = collected.map(reply => ({
             id: reply.id,

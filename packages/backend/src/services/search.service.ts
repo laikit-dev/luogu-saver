@@ -223,8 +223,9 @@ export class SearchService {
                 continue;
             }
 
-            const char = Array.from(text.slice(index))[0];
-            if (!char) break;
+            const codePoint = text.codePointAt(index);
+            if (codePoint === undefined) break;
+            const char = String.fromCodePoint(codePoint);
             if (visible >= maxCodePoints) {
                 while (stack.pop()) output += '</mark>';
                 return `${output}...`;
@@ -251,13 +252,19 @@ export class SearchService {
             .addDocuments([this.toDocument(currentArticle)], { primaryKey: 'id' })
             .waitTask({ timeout: config.network.timeout, interval: 100 });
 
-        // A deletion can commit while the Meilisearch task is queued. Re-read the flag and
-        // repair the document when that race occurs.
-        const latestArticle = await ArticleService.getArticleByIdWithoutCache(articleId);
-        if (latestArticle && latestArticle.deleted !== currentArticle.deleted) {
-            await index
-                .addDocuments([this.toDocument(latestArticle)], { primaryKey: 'id' })
-                .waitTask({ timeout: config.network.timeout, interval: 100 });
+        // A deletion can commit while the Meilisearch task is queued. Check the flag cheaply and
+        // only reload the full article document if `deleted` actually changed.
+        const deletionStates = await ArticleService.getArticleDeletionStates([articleId]);
+        if (
+            deletionStates.has(articleId) &&
+            deletionStates.get(articleId) !== Boolean(currentArticle.deleted)
+        ) {
+            const latestArticle = await ArticleService.getArticleByIdWithoutCache(articleId);
+            if (latestArticle) {
+                await index
+                    .addDocuments([this.toDocument(latestArticle)], { primaryKey: 'id' })
+                    .waitTask({ timeout: config.network.timeout, interval: 100 });
+            }
         }
         return { exists: true, indexed: true };
     }
@@ -407,7 +414,7 @@ export class SearchService {
         return Boolean(config.chroma?.enable && config.llm?.scenarios?.embedding?.use);
     }
 
-    private static async getQueryEmbedding(q: string): Promise<number[]> {
+    private static async getQueryEmbedding(q: string, signal?: AbortSignal): Promise<number[]> {
         const now = Date.now();
         const cached = queryEmbeddingCache.get(q);
         if (cached) {
@@ -419,7 +426,7 @@ export class SearchService {
         }
 
         const { llm } = await import('@/lib/llm');
-        const { embedding } = await llm.embedding(q);
+        const { embedding } = await llm.embedding(q, signal ? { signal } : undefined);
         if (Array.isArray(embedding) && embedding.length > 0) {
             if (queryEmbeddingCache.size >= QUERY_EMBEDDING_CACHE_MAX) {
                 const oldestKey = queryEmbeddingCache.keys().next().value;
@@ -439,9 +446,11 @@ export class SearchService {
         limit: number
     ): Promise<Array<{ id: string; score: number }>> {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        const abortController = new AbortController();
         try {
             const timeoutPromise = new Promise<never>((_, reject) => {
                 timer = setTimeout(() => {
+                    abortController.abort();
                     reject(new Error('Semantic search recall timed out'));
                 }, HYBRID_SEMANTIC_TIMEOUT_MS);
                 timer.unref?.();
@@ -449,10 +458,15 @@ export class SearchService {
 
             const candidates = await Promise.race([
                 (async () => {
-                    const embedding = await this.getQueryEmbedding(q);
+                    const embedding = await this.getQueryEmbedding(q, abortController.signal);
                     if (embedding.length === 0) return [];
                     const { EmbeddingService } = await import('@/services/embedding.service');
-                    return EmbeddingService.getNearestArticleCandidates(embedding, limit);
+                    return EmbeddingService.getNearestArticleCandidates(
+                        embedding,
+                        limit,
+                        undefined,
+                        false
+                    );
                 })(),
                 timeoutPromise
             ]);
@@ -581,6 +595,22 @@ export class SearchService {
                 import('@/entities/article')
             ]);
             const articles = await Article.find({
+                select: {
+                    id: true,
+                    title: true,
+                    summary: true,
+                    authorId: true,
+                    category: true,
+                    tags: true,
+                    updatedAt: true,
+                    viewCount: true,
+                    priority: true,
+                    deleted: true,
+                    author: {
+                        id: true,
+                        name: true
+                    }
+                },
                 where: { id: In(ids), deleted: false },
                 relations: ['author']
             });
@@ -659,14 +689,16 @@ export class SearchService {
             this.recallSemanticCandidates(q, semanticLimit)
         ]);
 
-        const lexicalHits: ArticleSearchHit[] = (lexicalResult.hits || []).map((hit: any) =>
-            this.mapLexicalHit(hit)
-        );
-        const lexicalTotal = Number(lexicalResult.totalHits || lexicalHits.length);
+        const rawLexicalHits = (lexicalResult.hits || []) as Array<
+            ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }
+        >;
+        const lexicalTotal = Number(lexicalResult.totalHits || rawLexicalHits.length);
 
         if (semanticCandidates.length === 0) {
             return {
-                hits: lexicalHits.slice(offset, offset + limit),
+                hits: rawLexicalHits
+                    .slice(offset, offset + limit)
+                    .map(hit => this.mapLexicalHit(hit)),
                 page,
                 limit,
                 total: lexicalTotal,
@@ -677,25 +709,30 @@ export class SearchService {
             };
         }
 
-        const lexicalMap = new Map<string, ArticleSearchHit>();
+        const rawLexicalMap = new Map<
+            string,
+            ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }
+        >();
         const lexicalRankMap = new Map<string, number>();
-        lexicalHits.forEach((hit, idx) => {
-            lexicalMap.set(hit.id, hit);
+        rawLexicalHits.forEach((hit, idx) => {
+            rawLexicalMap.set(hit.id, hit);
             lexicalRankMap.set(hit.id, idx + 1);
         });
 
         const semanticOnlyIds = semanticCandidates
-            .filter(candidate => !lexicalMap.has(candidate.id))
+            .filter(candidate => !rawLexicalMap.has(candidate.id))
             .map(candidate => candidate.id);
         const semanticArticles = await this.loadFilteredSemanticArticles(semanticOnlyIds, params);
 
         const validSemanticIds = semanticCandidates
             .map(candidate => candidate.id)
-            .filter(id => lexicalMap.has(id) || semanticArticles.has(id));
+            .filter(id => rawLexicalMap.has(id) || semanticArticles.has(id));
 
         if (validSemanticIds.length === 0) {
             return {
-                hits: lexicalHits.slice(offset, offset + limit),
+                hits: rawLexicalHits
+                    .slice(offset, offset + limit)
+                    .map(hit => this.mapLexicalHit(hit)),
                 page,
                 limit,
                 total: lexicalTotal,
@@ -707,7 +744,7 @@ export class SearchService {
         }
 
         const rrfScores = new Map<string, number>();
-        lexicalHits.forEach((hit, idx) => {
+        rawLexicalHits.forEach((hit, idx) => {
             rrfScores.set(hit.id, (rrfScores.get(hit.id) ?? 0) + 1 / (HYBRID_RRF_K + idx + 1));
         });
         validSemanticIds.forEach((id, idx) => {
@@ -722,9 +759,12 @@ export class SearchService {
             return lexA - lexB;
         });
 
-        const pageHits = fusedIds
-            .slice(offset, offset + limit)
-            .map(id => lexicalMap.get(id) ?? this.mapArticleToHit(semanticArticles.get(id)!));
+        const pageHits = fusedIds.slice(offset, offset + limit).map(id => {
+            const lexicalHit = rawLexicalMap.get(id);
+            return lexicalHit
+                ? this.mapLexicalHit(lexicalHit)
+                : this.mapArticleToHit(semanticArticles.get(id)!);
+        });
 
         return {
             hits: pageHits,

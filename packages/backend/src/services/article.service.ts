@@ -1,7 +1,7 @@
 import { Cacheable } from '@/decorators/cacheable';
 import { CacheEvict, evictCache } from '@/decorators/cache-evict';
 import { Article } from '@/entities/article';
-import { EntityManager, In, MoreThan } from 'typeorm';
+import { EntityManager, In } from 'typeorm';
 import { ArticleHistoryService } from './article-history.service';
 import { ArticleCategory } from '@/shared/article';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
@@ -10,8 +10,14 @@ import { backfillPublishTime, normalizePublishTime } from '@/services/helpers/pu
 import type { Article as LuoguArticle } from '@/types/luogu-api';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
 import { logger } from '@/lib/logger';
+import { redisClient } from '@/lib/redis';
 import type { User } from '@/entities/user';
 import { sampleWithoutReplacement } from '@/utils/array';
+
+export type ArticleAccessMeta = Pick<
+    Article,
+    'id' | 'deleted' | 'deleteReason' | 'title' | 'authorId' | 'commentsFetchedAt'
+>;
 
 export type RecommendationArticleRow = {
     id: string;
@@ -25,8 +31,55 @@ export type RecommendationArticleRow = {
 };
 
 const RECENT_ID_POOL_SIZE = 3000;
+const RECENT_CONTENT_PREVIEW_CHARS = 600;
+const VIEW_COUNT_BUFFER_KEY = 'article:view_count_buffer';
+const VIEW_COUNT_FLUSH_INTERVAL_MS = 30_000;
+const VIEW_COUNT_FLUSH_CHUNK_SIZE = 200;
+const POP_VIEW_COUNTS_LUA = `
+local entries = redis.call('HGETALL', KEYS[1])
+if #entries > 0 then
+    redis.call('DEL', KEYS[1])
+end
+return entries
+`;
+
+const PUBLIC_AUTHOR_COLUMNS = [
+    'author.id',
+    'author.name',
+    'author.color',
+    'author.ccfLevel',
+    'author.xcpcLevel',
+    'author.badge',
+    'author.createdAt',
+    'author.updatedAt'
+];
+
+const RECENT_ARTICLE_COLUMNS = [
+    'article.id',
+    'article.title',
+    'article.authorId',
+    'article.category',
+    'article.upvote',
+    'article.favorCount',
+    'article.solutionForPid',
+    'article.priority',
+    'article.deleted',
+    'article.tags',
+    'article.publishTime',
+    'article.createdAt',
+    'article.updatedAt',
+    'article.deleteReason',
+    'article.contentHash',
+    'article.viewCount',
+    'article.summary',
+    'article.commentsFetchedAt',
+    'article.checkedAt',
+    'author'
+];
 
 export class ArticleService {
+    private static viewCountFlushTimer: NodeJS.Timeout | null = null;
+    private static viewCountFlushPromise: Promise<number> | null = null;
     /*
      * Get article by ID.
      *
@@ -50,37 +103,115 @@ export class ArticleService {
         });
     }
 
+    /**
+     * Lightweight article metadata projection for access checks and auxiliary endpoints
+     * without transferring `mediumtext` `content` or joining `user`.
+     */
+    static async getArticleAccessMeta(
+        id: string,
+        manager?: EntityManager
+    ): Promise<ArticleAccessMeta | null> {
+        return await getServiceRepository<Article>(Article, manager).findOne({
+            where: { id },
+            select: ['id', 'deleted', 'deleteReason', 'title', 'authorId', 'commentsFetchedAt']
+        });
+    }
+
+    static async articleExists(id: string, manager?: EntityManager): Promise<boolean> {
+        const row = await getServiceRepository<Article>(Article, manager).findOne({
+            where: { id },
+            select: ['id']
+        });
+        return Boolean(row);
+    }
+
+    /**
+     * Loads only the fields required to construct Chroma vector metadata without `content` or `author`.
+     */
+    static async getArticleEmbeddingMeta(
+        id: string,
+        manager?: EntityManager
+    ): Promise<Article | null> {
+        return await getServiceRepository<Article>(Article, manager).findOne({
+            where: { id },
+            select: ['id', 'title', 'authorId', 'category', 'tags', 'deleted']
+        });
+    }
+
+    /**
+     * Updates only `article.summary` without loading `mediumtext` `content` or evicting `article:count`.
+     */
+    static async updateArticleSummary(
+        id: string,
+        summary: string,
+        manager?: EntityManager
+    ): Promise<boolean> {
+        const repo = getServiceRepository<Article>(Article, manager);
+        const exists = await this.articleExists(id, manager);
+        if (!exists) return false;
+        await repo.update({ id }, { summary });
+        if (!manager) {
+            await evictCache(`article:${id}`);
+        }
+        return true;
+    }
+
     /*
      * Get recent articles ordered by priority and updatedAt.
      *
-     * Result will be cached for 10 minutes.
+     * Projects `LEFT(content, 600)` in SQL so full `mediumtext` bodies are not transferred or cached.
+     * Caches only requests without `updatedAfter` to prevent unbounded cache-key cardinality.
      *
      * @param count Number of articles to retrieve
      * @param updatedAfter Optional date to filter articles updated after this date
      * @return List of recent articles
      */
-    @Cacheable(
-        600,
-        (count, after) => `article:recent:${count}:${after ? after.getTime() : 'all'}`,
-        Article
-    )
     static async getRecentArticles(
         count: number = 20,
         updatedAfter?: Date,
         manager?: EntityManager
     ): Promise<Article[]> {
-        return await getServiceRepository<Article>(Article, manager).find({
-            where: {
-                deleted: false,
-                updatedAt: updatedAfter ? MoreThan(updatedAfter) : undefined
-            },
-            order: {
-                priority: 'DESC',
-                updatedAt: 'DESC'
-            },
-            take: count,
-            relations: ['author']
-        });
+        if (!updatedAfter && !manager) {
+            return await this.getRecentArticlesCached(count);
+        }
+        return await this.queryRecentArticles(count, updatedAfter, manager);
+    }
+
+    @Cacheable(600, (count: number) => `article:recent:${count}:all`, Article)
+    private static async getRecentArticlesCached(count: number): Promise<Article[]> {
+        return await this.queryRecentArticles(count);
+    }
+
+    private static async queryRecentArticles(
+        count: number,
+        updatedAfter?: Date,
+        manager?: EntityManager
+    ): Promise<Article[]> {
+        const qb = getServiceRepository<Article>(Article, manager)
+            .createQueryBuilder('article')
+            .leftJoinAndSelect('article.author', 'author')
+            .select(RECENT_ARTICLE_COLUMNS)
+            .addSelect(`LEFT(article.content, ${RECENT_CONTENT_PREVIEW_CHARS})`, 'contentPreview')
+            .where('article.deleted = :deleted', { deleted: false })
+            .orderBy('article.priority', 'DESC')
+            .addOrderBy('article.updatedAt', 'DESC')
+            .limit(count);
+
+        if (updatedAfter) {
+            qb.andWhere('article.updatedAt > :updatedAfter', { updatedAfter });
+        }
+
+        const { entities, raw } = await qb.getRawAndEntities();
+        const previewById = new Map<string, string>();
+        for (const row of raw as Array<{ article_id?: string; contentPreview?: string | null }>) {
+            if (typeof row.article_id === 'string') {
+                previewById.set(row.article_id, row.contentPreview ?? '');
+            }
+        }
+        for (const entity of entities) {
+            entity.content = previewById.get(entity.id) ?? '';
+        }
+        return entities;
     }
 
     /*
@@ -163,6 +294,24 @@ export class ArticleService {
 
     /** Increments `view_count` for a non-deleted article without advancing `updated_at`. */
     static async incrementViewCount(id: string, manager?: EntityManager): Promise<void> {
+        if (!manager) {
+            try {
+                await redisClient.hincrby(VIEW_COUNT_BUFFER_KEY, id, 1);
+                return;
+            } catch (error) {
+                logger.warn(
+                    { error, articleId: id },
+                    'Failed to buffer article view count in Redis; falling back to direct DB update'
+                );
+            }
+        }
+        await this.incrementViewCountDirect(id, manager);
+    }
+
+    private static async incrementViewCountDirect(
+        id: string,
+        manager?: EntityManager
+    ): Promise<void> {
         try {
             const repo = getServiceRepository<Article>(Article, manager);
             const values: Record<string, () => string> = {
@@ -184,6 +333,103 @@ export class ArticleService {
                 .execute();
         } catch (error) {
             logger.error({ error, articleId: id }, 'Failed to increment article view count');
+        }
+    }
+
+    static startViewCountFlusher(): void {
+        if (this.viewCountFlushTimer) return;
+        this.viewCountFlushTimer = setInterval(() => {
+            void this.flushViewCounts();
+        }, VIEW_COUNT_FLUSH_INTERVAL_MS);
+        this.viewCountFlushTimer.unref?.();
+    }
+
+    static async stopViewCountFlusher(): Promise<void> {
+        if (this.viewCountFlushTimer) {
+            clearInterval(this.viewCountFlushTimer);
+            this.viewCountFlushTimer = null;
+        }
+        if (this.viewCountFlushPromise) {
+            await this.viewCountFlushPromise;
+        }
+        await this.flushViewCounts();
+    }
+
+    /** Atomically pops buffered view-count increments from Redis and applies chunked SQL updates. */
+    static async flushViewCounts(): Promise<number> {
+        if (this.viewCountFlushPromise) return 0;
+        const run = this.executeViewCountFlush().finally(() => {
+            if (this.viewCountFlushPromise === run) {
+                this.viewCountFlushPromise = null;
+            }
+        });
+        this.viewCountFlushPromise = run;
+        return run;
+    }
+
+    private static async executeViewCountFlush(): Promise<number> {
+        try {
+            const rawEntries = (await redisClient.eval(
+                POP_VIEW_COUNTS_LUA,
+                1,
+                VIEW_COUNT_BUFFER_KEY
+            )) as string[];
+            if (!Array.isArray(rawEntries) || rawEntries.length === 0) return 0;
+
+            const updates: Array<[string, number]> = [];
+            for (let i = 0; i + 1 < rawEntries.length; i += 2) {
+                const articleId = rawEntries[i];
+                const delta = Number(rawEntries[i + 1]);
+                if (articleId && Number.isInteger(delta) && delta > 0) {
+                    updates.push([articleId, delta]);
+                }
+            }
+            if (updates.length === 0) return 0;
+
+            const repo = getServiceRepository<Article>(Article);
+            let flushedCount = 0;
+            for (let i = 0; i < updates.length; i += VIEW_COUNT_FLUSH_CHUNK_SIZE) {
+                const chunk = updates.slice(i, i + VIEW_COUNT_FLUSH_CHUNK_SIZE);
+                const caseParts: string[] = [];
+                const params: unknown[] = [];
+                const idPlaceholders: string[] = [];
+                for (const [id, delta] of chunk) {
+                    caseParts.push('WHEN ? THEN ?');
+                    params.push(id, delta);
+                    idPlaceholders.push('?');
+                }
+                for (const [id] of chunk) {
+                    params.push(id);
+                }
+                try {
+                    await repo.query(
+                        `UPDATE article SET view_count = view_count + CASE id ${caseParts.join(' ')} ELSE 0 END, updated_at = updated_at WHERE id IN (${idPlaceholders.join(', ')}) AND deleted = 0`,
+                        params
+                    );
+                    flushedCount += chunk.length;
+                } catch (error) {
+                    logger.error(
+                        { error, chunkSize: chunk.length },
+                        'Failed to flush article view count chunk; restoring increments to Redis'
+                    );
+                    try {
+                        const pipeline = redisClient.pipeline();
+                        for (const [id, delta] of chunk) {
+                            pipeline.hincrby(VIEW_COUNT_BUFFER_KEY, id, delta);
+                        }
+                        await pipeline.exec();
+                    } catch (restoreError) {
+                        logger.error(
+                            { error: restoreError, chunkSize: chunk.length },
+                            'Failed to restore unflushed article view counts to Redis'
+                        );
+                    }
+                }
+            }
+            return flushedCount;
+        } catch (error) {
+            logger.error({ error }, 'Failed to flush buffered article view counts');
+            return 0;
         }
     }
 
@@ -250,7 +496,8 @@ export class ArticleService {
     ): Promise<Article[]> {
         const query = getServiceRepository<Article>(Article, manager)
             .createQueryBuilder('article')
-            .leftJoinAndSelect('article.author', 'author')
+            .leftJoin('article.author', 'author')
+            .addSelect(['author.id', 'author.name'])
             .orderBy('article.updatedAt', 'ASC')
             .addOrderBy('article.id', 'ASC')
             .take(take);
@@ -280,16 +527,18 @@ export class ArticleService {
         return rows.map(row => ({ id: row.id, length: Number(row.length) }));
     }
 
-    /** Articles among `ids`, including soft-deleted ones, with the `author` relation. */
+    /** Articles among `ids`, including soft-deleted ones, with `author(id, name)` projected. */
     static async getArticlesForSearchIndex(
         ids: string[],
         manager?: EntityManager
     ): Promise<Article[]> {
         if (ids.length === 0) return [];
-        return await getServiceRepository<Article>(Article, manager).find({
-            where: { id: In(ids) },
-            relations: ['author']
-        });
+        return await getServiceRepository<Article>(Article, manager)
+            .createQueryBuilder('article')
+            .leftJoin('article.author', 'author')
+            .addSelect(['author.id', 'author.name'])
+            .where('article.id IN (:...ids)', { ids })
+            .getMany();
     }
 
     static async getArticleDeletionStates(
@@ -364,7 +613,7 @@ export class ArticleService {
 
         const entities = await getServiceRepository<Article>(Article, manager)
             .createQueryBuilder('article')
-            .leftJoinAndSelect('article.author', 'author')
+            .leftJoin('article.author', 'author')
             .select([
                 'article.id',
                 'article.title',
@@ -374,7 +623,7 @@ export class ArticleService {
                 'article.summary',
                 'article.viewCount',
                 'article.authorId',
-                'author'
+                ...PUBLIC_AUTHOR_COLUMNS
             ])
             .where('article.id IN (:...ids)', { ids })
             .andWhere('article.deleted = :deleted', { deleted: false })
@@ -413,6 +662,7 @@ export class ArticleService {
         });
     }
 
+    @Cacheable(300, (authorId: number) => `article:author_titles:${authorId}`)
     static async getArticleTitlesByAuthor(
         authorId: number,
         manager?: EntityManager
@@ -451,12 +701,20 @@ export class ArticleService {
      *
      * @param article Article to save
      */
-    @CacheEvict((article: Article) => [`article:${article.id}`, `article:count`])
+    @CacheEvict((article: Article) => [
+        `article:${article.id}`,
+        `article:count`,
+        ...(article.authorId ? [`article:author_titles:${article.authorId}`] : [])
+    ])
     static async saveArticle(article: Article, manager?: EntityManager) {
         await getServiceRepository<Article>(Article, manager).save(article);
     }
 
-    @CacheEvict((article: LuoguArticle) => [`article:${article.lid}`, `article:count`])
+    @CacheEvict((article: LuoguArticle) => [
+        `article:${article.lid}`,
+        `article:count`,
+        ...(article.author?.uid ? [`article:author_titles:${article.author.uid}`] : [])
+    ])
     static async saveLuoguArticle(
         data: LuoguArticle,
         forceUpdate: boolean = false

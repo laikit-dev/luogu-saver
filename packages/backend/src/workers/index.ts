@@ -31,6 +31,7 @@ import { config } from '@/config';
 import { WorkerOptions } from 'bullmq';
 import { FlowManager } from './flow-manager';
 import { WorkflowCleanupService } from '@/services/workflow-cleanup.service';
+import { ArticleService } from '@/services/article.service';
 
 function getPointGuardRate(regenerationSpeed: number, regenerationInterval: number) {
     return (regenerationSpeed / regenerationInterval) * 1000;
@@ -127,6 +128,7 @@ export async function bootstrap() {
     const closeWorkers = async () => {
         logger.info('Shutting down workers...');
         WorkflowCleanupService.stop();
+        await ArticleService.stopViewCountFlusher();
         await Promise.all([
             saveWorkerHost.close(),
             aiWorkerHost.close(),
@@ -148,5 +150,6 @@ export async function bootstrap() {
 
     FlowManager.startRecoveryInBackground();
     WorkflowCleanupService.start();
+    ArticleService.startViewCountFlusher();
     logger.info('Worker hosts initialized and running.');
 }

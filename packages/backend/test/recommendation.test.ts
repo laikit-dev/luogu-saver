@@ -101,6 +101,8 @@ import { EmbeddingService } from '../src/services/embedding.service';
 import { RecommendationService } from '../src/services/recommendation.service';
 import type { RecommendationArticleRow } from '../src/services/article.service';
 import { sampleWithoutReplacement } from '../src/utils/array';
+import Levenshtein from 'fast-levenshtein';
+import stringSimilarity from 'string-similarity';
 import { responseHelper } from '../src/middlewares/response';
 import { Cacheable } from '../src/decorators/cacheable';
 import plazaRouter from '../src/routers/plaza.router';
@@ -568,6 +570,49 @@ describe('RecommendationService.getRelevantArticle', () => {
             authorId: 10
         } as never);
         expect(Array.isArray(result)).toBe(true);
+    });
+
+    it('preserves exhaustive title scoring and tie order when skipping impossible Levenshtein matches', async () => {
+        mocks.collectionGet.mockResolvedValue({ ids: [], embeddings: [] });
+        const sourceTitle = 'P3372 线段树 题解';
+        const titles = [
+            sourceTitle,
+            'p3372  线段树  题解',
+            'P3373 线段树 题解',
+            'P3372 线段树',
+            '线段树',
+            'unrelated'.repeat(20),
+            '',
+            ...Array.from({ length: 40 }, (_, index) => `P${3370 + index} 线段树 题解`)
+        ];
+        const candidates = titles.map((title, index) => ({
+            id: `candidate-${String(index).padStart(2, '0')}`,
+            title
+        }));
+        mocks.getArticleTitlesByAuthor.mockResolvedValue(candidates);
+        const origin = sourceTitle.toLowerCase().replace(/\s+/g, ' ');
+        const expected = candidates
+            .map(candidate => {
+                const title = candidate.title.trim().toLowerCase().replace(/\s+/g, ' ');
+                const minimum = Math.min(origin.length, title.length);
+                const score =
+                    minimum === 0
+                        ? 0
+                        : Math.max(
+                              stringSimilarity.compareTwoStrings(origin, title),
+                              Math.max(0, 1 - Levenshtein.get(origin, title) / minimum)
+                          );
+                return { ...candidate, score };
+            })
+            .filter(candidate => candidate.score >= 0.75)
+            .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+        const actual = await RecommendationService.getRelevantArticle(
+            'source',
+            0,
+            { id: 'source', title: sourceTitle, authorId: 10 } as never,
+            100
+        );
+        expect(actual.map(item => item.id)).toEqual(expected.map(item => item.id));
     });
 
     it('merges site-wide Meilisearch title matches across authors, deduplicates, and prefers same-author on ties', async () => {

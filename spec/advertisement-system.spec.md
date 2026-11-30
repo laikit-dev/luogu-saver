@@ -97,6 +97,7 @@ Postconditions:
 2. Return rows ordered by `sort_order ASC`, then `id ASC`.
 3. Return at most 10 rows.
 4. Each item contains exactly `{ id, imageUrl, altText, targetUrl, sortOrder }`.
+5. The result SHALL be cached in Redis under key `advertisement:current` with TTL 300 seconds and evicted immediately on `replaceAdminAdvertisements`.
 
 ## 5. API Endpoints
 

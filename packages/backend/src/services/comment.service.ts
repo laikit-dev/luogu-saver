@@ -1,5 +1,6 @@
 import { EntityManager } from 'typeorm';
 
+import { evictCache } from '@/decorators/cache-evict';
 import { Article } from '@/entities/article';
 import { ArticleComment } from '@/entities/article-comment';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
@@ -115,7 +116,15 @@ export class CommentService {
         const limit = options.limit ?? DEFAULT_COMMENTS_PAGE_LIMIT;
         const qb = getServiceRepository<ArticleComment>(ArticleComment, manager)
             .createQueryBuilder('comment')
-            .leftJoinAndSelect('comment.author', 'author')
+            .leftJoin('comment.author', 'author')
+            .addSelect([
+                'author.id',
+                'author.name',
+                'author.color',
+                'author.ccfLevel',
+                'author.xcpcLevel',
+                'author.badge'
+            ])
             .where('comment.articleId = :articleId', { articleId });
 
         if (options.cursor) {
@@ -146,7 +155,7 @@ export class CommentService {
      * True when the article's comments have never been fetched, or the last fetch
      * is older than COMMENTS_TTL_MS. Unknown article (null) is treated as stale.
      */
-    static isCommentsStale(article: Article | null): boolean {
+    static isCommentsStale(article: Pick<Article, 'commentsFetchedAt'> | null): boolean {
         if (!article) return true;
         if (!article.commentsFetchedAt) return true;
         const last = new Date(article.commentsFetchedAt).getTime();
@@ -157,8 +166,8 @@ export class CommentService {
      * Authoritative comment write path (the save:comments handler). Replaces the
      * full comment set for the article wholesale and bumps `comments_fetched_at`.
      *
-     * Authors are NOT written here; the handler upserts them into `user` first
-     * (reusing buildUser / upsertLuoguUser) so that badges and colors are available.
+     * Authors are NOT written here; the handler bulk-upserts them into `user` first
+     * (reusing buildUser / upsertLuoguUsers) so that badges and colors are available.
      *
      * The whole operation is transactional: delete-then-insert plus the timestamp
      * bump succeed or fail together, so readers never see a half-replaced set.
@@ -189,5 +198,6 @@ export class CommentService {
 
             await articleRepo.update({ id: articleId }, { commentsFetchedAt: new Date() });
         });
+        await evictCache(`article:${articleId}`);
     }
 }

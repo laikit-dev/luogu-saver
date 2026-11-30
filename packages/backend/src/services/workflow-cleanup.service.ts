@@ -90,6 +90,7 @@ export class WorkflowCleanupService {
         const cleanupConfig = config.workflow.cleanup;
         const cutoff = new Date(Date.now() - cleanupConfig.terminalRetentionMs);
         const workflows = await getServiceRepository<Workflow>(Workflow).find({
+            select: ['id'],
             where: {
                 status: In(TERMINAL_WORKFLOW_STATUSES),
                 updatedAt: LessThan(cutoff)

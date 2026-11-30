@@ -7,30 +7,70 @@ export const QUEUE_STATS_ROOM = 'stats:queues';
 export const QUEUE_STATS_EVENT = 'stats:queues:update';
 
 export class QueueStatsBroadcaster {
-    private static subscriberCount = 0;
+    private static subscribers = new Map<Socket, () => void>();
     private static timer: NodeJS.Timeout | null = null;
+    private static broadcasting = false;
 
     static async handleJoin(socket: Socket) {
-        this.subscriberCount += 1;
-        socket.once('disconnect', () => this.handleLeave());
-        socket.once('leave:stats:queues', () => this.handleLeave());
+        if (!this.subscribers.has(socket)) {
+            const onLeave = (room: string) => {
+                if (room === QUEUE_STATS_ROOM) {
+                    cleanup();
+                }
+            };
+            const cleanup = () => {
+                if (!this.subscribers.delete(socket)) return;
+                socket.off('disconnect', cleanup);
+                socket.off('leave', onLeave);
+                if (this.subscribers.size === 0 && this.timer) {
+                    clearInterval(this.timer);
+                    this.timer = null;
+                }
+            };
+            this.subscribers.set(socket, cleanup);
+            socket.once('disconnect', cleanup);
+            socket.on('leave', onLeave);
+        }
         this.ensureTimer();
-        socket.emit(QUEUE_STATS_EVENT, await QueueStatsService.getQueueStats());
+        try {
+            socket.emit(QUEUE_STATS_EVENT, await QueueStatsService.getQueueStats());
+        } catch (error) {
+            logger.error({ error }, 'Failed to emit initial queue stats');
+        }
     }
 
-    static handleLeave() {
-        this.subscriberCount = Math.max(0, this.subscriberCount - 1);
-        if (this.subscriberCount === 0 && this.timer) {
+    static handleLeave(socket?: Socket) {
+        if (socket) {
+            this.subscribers.get(socket)?.();
+            return;
+        }
+        if (this.subscribers.size === 0 && this.timer) {
             clearInterval(this.timer);
             this.timer = null;
         }
+    }
+
+    static getSubscriberCount(): number {
+        return this.subscribers.size;
+    }
+
+    static reset(): void {
+        for (const cleanup of [...this.subscribers.values()]) {
+            cleanup();
+        }
+        if (this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+        }
+        this.broadcasting = false;
     }
 
     private static ensureTimer() {
         if (this.timer) return;
 
         this.timer = setInterval(async () => {
-            if (this.subscriberCount <= 0) return;
+            if (this.subscribers.size === 0 || this.broadcasting) return;
+            this.broadcasting = true;
             try {
                 emitToRoom(
                     QUEUE_STATS_ROOM,
@@ -39,7 +79,10 @@ export class QueueStatsBroadcaster {
                 );
             } catch (error) {
                 logger.error({ error }, 'Failed to broadcast queue stats');
+            } finally {
+                this.broadcasting = false;
             }
         }, 2000);
+        this.timer.unref?.();
     }
 }

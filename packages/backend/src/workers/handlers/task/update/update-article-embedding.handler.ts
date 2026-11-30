@@ -41,7 +41,7 @@ export class UpdateArticleEmbeddingHandler implements TaskHandler<UpdateTask> {
             );
         }
 
-        const article = await ArticleService.getArticleByIdWithoutCache(task.payload.targetId);
+        const article = await ArticleService.getArticleEmbeddingMeta(task.payload.targetId);
         if (!article) {
             throw new UnrecoverableError(
                 `Article with id ${task.payload.targetId} not found for embedding update job ${job.id}`

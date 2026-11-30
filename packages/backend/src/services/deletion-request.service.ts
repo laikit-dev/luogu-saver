@@ -384,10 +384,16 @@ export class DeletionRequestService {
             ...new Set(rows.filter(r => r.targetType === 'paste').map(r => r.targetId))
         ];
         const articles = articleIds.length
-            ? await getServiceRepository<Article>(Article).find({ where: { id: In(articleIds) } })
+            ? await getServiceRepository<Article>(Article).find({
+                  select: ['id', 'deleted', 'title', 'authorId'],
+                  where: { id: In(articleIds) }
+              })
             : [];
         const pastes = pasteIds.length
-            ? await getServiceRepository<Paste>(Paste).find({ where: { id: In(pasteIds) } })
+            ? await getServiceRepository<Paste>(Paste).find({
+                  select: ['id', 'deleted', 'authorId'],
+                  where: { id: In(pasteIds) }
+              })
             : [];
         const articleById = new Map(articles.map(article => [article.id, article]));
         const pasteById = new Map(pastes.map(paste => [paste.id, paste]));

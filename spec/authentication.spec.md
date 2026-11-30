@@ -14,9 +14,11 @@ The `token` table SHALL NOT be used for authentication.
 
 The method `RegisteredUserService.validateBearerToken(token: string)` SHALL:
 
-1. Query the `registered_user` table for a record where `token` equals the provided bearer token.
-2. If a record exists, return `{ id, role, luoguUid }` from that same row, where `id` is `registered_user.id` and `luoguUid` is `registered_user.luogu_uid`.
-3. If no record exists, return `null`.
+1. Return `null` immediately without accessing Redis or MariaDB when `token` is empty.
+2. Read Redis keys `auth:token:{sha256(token)}` and `auth:token:ver:{sha256(token)}` in one `MGET`. If the cached value equals the revocation sentinel `__revoked__`, return `null` immediately. If a cached principal JSON exists, return `{ id, role, luoguUid }` with `role` normalized via `normalizeUserRole`. Otherwise record `verBefore = version ?? '0'` and query `registered_user` where `token` equals the provided bearer token (selecting `id`, `role`, `luoguUid`, and `token`).
+3. Reject any row whose stored `registered_user.token` does not match `token` byte-for-byte under constant-time comparison (preventing case or trailing-space collation variants from authenticating or polluting distinct cache keys). If no exact match exists, return `null` without caching negative results in Redis.
+4. For an exact match, return `{ id, role, luoguUid }` with `role` normalized via `normalizeUserRole`. When the initial Redis `MGET` succeeded, populate Redis via an atomic Lua script that executes `SET auth:token:{sha256(token)} <json> EX 60 NX` only if `GET auth:token:ver:{sha256(token)} or '0'` still equals `verBefore` (logging any Redis write error without failing validation).
+5. `RegisteredUserService.revokeToken(id)`, `RegisteredUserService.updateRole(id, role)`, and `RegisteredUserService.upsertCpOAuthUser(data)` (when `existing.luoguUid !== data.luoguUid`) SHALL atomically increment `auth:token:ver:{sha256(token)}` (with 3600s TTL) so in-flight cache misses started before the mutation cannot backfill stale roles, UIDs, or revoked tokens; `revokeToken` SHALL also write `SET auth:token:{sha256(token)} __revoked__ EX 60`, while `updateRole` and `upsertCpOAuthUser` SHALL `DEL auth:token:{sha256(token)}`.
 
 ## 3. Authorization Middleware
 

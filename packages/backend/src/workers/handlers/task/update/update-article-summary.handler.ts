@@ -35,16 +35,14 @@ export class UpdateArticleSummaryHandler implements TaskHandler<UpdateTask> {
             );
         }
 
-        const article = await ArticleService.getArticleByIdWithoutCache(task.payload.targetId);
-        if (!article) {
+        const updated = await ArticleService.updateArticleSummary(task.payload.targetId, content);
+        if (!updated) {
             throw new UnrecoverableError(
                 `Article with id ${task.payload.targetId} not found for job ${job.id}`
             );
         }
-        article.summary = content;
-        await ArticleService.saveArticle(article);
         logger.info(
-            { articleId: article.id, summaryLength: content.length },
+            { articleId: task.payload.targetId, summaryLength: content.length },
             'Updated article summary'
         );
 

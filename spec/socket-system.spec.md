@@ -86,15 +86,12 @@ Room `stats:queues` SHALL publish event `stats:queues:update` as specified in `t
 
 When `QueueStatsBroadcaster.handleJoin(socket)` is called:
 
-1. Increment a process-local subscriber counter by one.
-2. Register one `disconnect` listener that decrements the counter once.
-3. Register one `leave:stats:queues` listener that decrements the counter once.
-4. Ensure a timer exists.
-5. Emit one `stats:queues:update` payload to the joining socket.
+1. Register `socket` in the process-local set of active `stats:queues` subscribers (deduplicating repeated joins by the same socket).
+2. Attach cleanup listeners on `disconnect` and client `leave` (when `room === 'stats:queues'`) that remove `socket` from the subscriber set, detach both listeners, and stop the periodic timer when the subscriber set becomes empty.
+3. Ensure a periodic timer exists (calling `unref()` and guarding against overlapping async ticks).
+4. Emit one `stats:queues:update` payload to the joining socket.
 
-The timer interval SHALL be 2000 ms. Each tick SHALL emit fresh queue stats to room `stats:queues` when the subscriber counter is greater than zero.
-
-Duplicate joins by the same socket increment the counter more than once because membership is counted by join calls, not by distinct socket IDs.
+The timer interval SHALL be 2000 ms. Each tick SHALL emit fresh queue stats to room `stats:queues` when the subscriber set is non-empty.
 
 ## 9. Content Refresh State Tracking and Room Replay
 
@@ -113,7 +110,7 @@ State lifecycle rules:
 
 1. `markActive(taskId, type, payload, now?)`: if `type === TaskType.SAVE`, `payload.target` is one of the four tracked targets, and `taskId` and `String(payload.targetId).trim()` are non-empty, prune expired entries first, record `taskId` with timestamp `now` (default `Date.now()`), and if active task membership changed, broadcast the resulting payload via `emitToRoom(room, event, state)`.
 2. `markInactive(taskId, type, payload, now?)`: for a tracked `TaskType.SAVE` task, prune expired entries first, remove `taskId`, and if active task membership changed, broadcast the resulting payload via `emitToRoom(room, event, state)`.
-3. Entries whose recorded timestamp satisfies `now - timestamp > 900000` (15 minutes, `CONTENT_REFRESH_STALE_TTL_MS = 900000`) SHALL be pruned on read and write operations.
+3. Entries whose recorded timestamp satisfies `now - timestamp > 900000` (15 minutes, `CONTENT_REFRESH_STALE_TTL_MS = 900000`) SHALL be pruned on read and write operations. Inside `markActive(...)`, when `activeTasksByTarget.size >= 64` and `now - lastGlobalSweepAt >= 300000` (5 minutes), the service SHALL sweep all other tracked targets (excluding the current target key so its own pruned count still governs room emission), deleting expired tasks and removing empty target maps; `reset()` SHALL reset `lastGlobalSweepAt` to `0`.
 4. Non-`TaskType.SAVE` tasks, non-tracked targets, empty `taskId`, or empty `targetId` SHALL be ignored without throwing or broadcasting.
 
 Room join replay (`handleContentRoomJoin(socket, room)`):

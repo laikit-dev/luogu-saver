@@ -61,7 +61,7 @@ export class WorkflowService {
                     status: 'active',
                     result: this.createInitialResult(definition)
                 });
-                await getServiceRepository<Workflow>(Workflow, manager).save(workflow);
+                await getServiceRepository<Workflow>(Workflow, manager).insert(workflow);
 
                 if (deduplicationKey) {
                     try {
@@ -88,7 +88,7 @@ export class WorkflowService {
                         result: null
                     })
                 );
-                await getServiceRepository<Task>(Task, manager).save(tasks);
+                await getServiceRepository<Task>(Task, manager).insert(tasks);
             });
 
             logger.debug(
@@ -187,7 +187,8 @@ export class WorkflowService {
         if (!workflow) return null;
 
         const taskRows = await getServiceRepository<Task>(Task).find({
-            where: { workflowId: id }
+            where: { workflowId: id },
+            select: ['id', 'taskName', 'status', 'type', 'payload', 'info']
         });
         const taskByName = new Map(taskRows.map(task => [task.taskName, task]));
         const tasks = (workflow.definition as WorkflowDefinition).tasks.map(taskDef => {

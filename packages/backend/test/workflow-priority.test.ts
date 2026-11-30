@@ -133,7 +133,19 @@ class WorkflowFixture {
         const matches = (row: Row, where: Criteria) =>
             typeof where === 'string'
                 ? row.id === where
-                : Object.entries(where || {}).every(([key, value]) => row[key] === value);
+                : Object.entries(where || {}).every(([key, value]) => {
+                      if (
+                          value &&
+                          typeof value === 'object' &&
+                          '_type' in value &&
+                          (value as { _type?: string })._type === 'in' &&
+                          '_value' in value &&
+                          Array.isArray((value as { _value?: unknown })._value)
+                      ) {
+                          return (value as { _value: unknown[] })._value.includes(row[key]);
+                      }
+                      return row[key] === value;
+                  });
         const select = (row: Row, fields?: string[]) =>
             fields ? Object.fromEntries(fields.map(key => [key, row[key]])) : { ...row };
         const write = (id: string, row: Row | null) => {
@@ -154,13 +166,18 @@ class WorkflowFixture {
                 }
                 return input;
             },
-            insert: async (row: Row) => {
-                await this.beforeClaimInsert?.();
-                if (tx) await this.lock(`claim:${keyOf(row)}`, tx);
-                if (readRows().some(existing => keyOf(existing) === keyOf(row))) {
-                    throw this.claimConflictError;
+            insert: async (input: Row | Row[]) => {
+                const rows = Array.isArray(input) ? input : [input];
+                for (const row of rows) {
+                    if (entity === entities.WorkflowDeduplication) {
+                        await this.beforeClaimInsert?.();
+                        if (tx) await this.lock(`claim:${keyOf(row)}`, tx);
+                        if (readRows().some(existing => keyOf(existing) === keyOf(row))) {
+                            throw this.claimConflictError;
+                        }
+                    }
+                    write(keyOf(row), { ...row });
                 }
-                write(keyOf(row), { ...row });
             },
             findOne: async (options: FindOptions) => {
                 if (options.lock && tx) await this.lock(`workflow:${options.where.id}`, tx);

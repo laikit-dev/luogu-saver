@@ -497,10 +497,27 @@ export class SiteStatsService {
         const categories = Array.from(categoryMap.values()).sort(
             (a, b) => b.count - a.count || a.category - b.category
         );
-        const topProblems: TopProblemStatItem[] = Array.from(problemMap.entries())
-            .map(([pid, solutionCount]) => ({ pid, solutionCount }))
-            .sort((a, b) => b.solutionCount - a.solutionCount || a.pid.localeCompare(b.pid))
-            .slice(0, 10);
+        const topProblems: TopProblemStatItem[] = [];
+        for (const [pid, solutionCount] of problemMap) {
+            if (
+                topProblems.length < 10 ||
+                solutionCount > topProblems[topProblems.length - 1].solutionCount ||
+                (solutionCount === topProblems[topProblems.length - 1].solutionCount &&
+                    pid.localeCompare(topProblems[topProblems.length - 1].pid) < 0)
+            ) {
+                let insertAt = topProblems.length;
+                while (
+                    insertAt > 0 &&
+                    (solutionCount > topProblems[insertAt - 1].solutionCount ||
+                        (solutionCount === topProblems[insertAt - 1].solutionCount &&
+                            pid.localeCompare(topProblems[insertAt - 1].pid) < 0))
+                ) {
+                    insertAt -= 1;
+                }
+                topProblems.splice(insertAt, 0, { pid, solutionCount });
+                if (topProblems.length > 10) topProblems.pop();
+            }
+        }
 
         const dailyMap = new Map<string, number>();
         for (const row of dailyRows) {

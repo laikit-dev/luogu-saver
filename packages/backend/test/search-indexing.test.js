@@ -17,7 +17,14 @@ vi.mock('@/config', () => ({
 vi.mock('@/services/article.service', () => ({
     ArticleService: {
         getArticleByIdWithoutCache: async id =>
-            state.article?.id === id ? structuredClone(state.article) : null
+            state.article?.id === id ? structuredClone(state.article) : null,
+        getArticleDeletionStates: async ids => {
+            const states = new Map();
+            if (state.article && ids.includes(state.article.id)) {
+                states.set(state.article.id, Boolean(state.article.deleted));
+            }
+            return states;
+        }
     }
 }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn() } }));

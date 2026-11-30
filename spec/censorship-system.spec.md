@@ -53,6 +53,10 @@ The method SHALL return all rows where `type` and `target_id` match, ordered by 
 
 The method returns an empty array when no row matches.
 
+### 4.4 `getLatestCensorshipByTypeAndId(type, targetId, manager?)`
+
+The method SHALL return at most 1 row (`take: 1`) where `type` and `target_id` match, ordered by `created_at DESC`, or an empty array when no row matches.
+
 ## 5. LLM Task `llm:censor`
 
 Input source:
@@ -91,8 +95,8 @@ Preconditions:
 Behavior:
 
 1. If a father has `skipNextStep=true`, return `{ skipNextStep: true, data: {} }` and do not write a censorship row.
-2. If `censorTarget='article'`, load the article by `payload.targetId` without cache. If absent, throw `UnrecoverableError`.
-3. If `censorTarget='paste'`, load the paste by `payload.targetId`. If absent, throw `UnrecoverableError`.
+2. If `censorTarget='article'`, verify article existence via `ArticleService.articleExists(payload.targetId)` (selecting only `id`). If absent, throw `UnrecoverableError`.
+3. If `censorTarget='paste'`, verify paste existence via `PasteService.pasteExists(payload.targetId)` (selecting only `id`). If absent, throw `UnrecoverableError`.
 4. Create one `censorship` row with `type`, `targetId`, `rating`, `category`, `reason`, and `userDisplayMessage` from the upstream result.
 5. Save the row.
 6. Return `{ skipNextStep: false, data: {} }`.
@@ -114,7 +118,7 @@ Behavior:
 2. If the service returns `null`, the route returns code `404` through `ctx.fail`.
 3. The service currently returns an empty array, not `null`, when no row matches.
 4. If the returned array is empty, the route attempts to destructure `censorships[0]`; response helper middleware catches the resulting exception and returns code `500`.
-5. If at least one row exists, the route selects the first row, which is the newest by `created_at DESC`.
+5. The route calls `CensorshipService.getLatestCensorshipByTypeAndId(type, id)` (loading at most 1 row via `take: 1`). If at least one row exists, the route selects the first row, which is the newest by `created_at DESC`.
 6. The response SHALL omit `id`, `targetId`, `type`, and `reason`.
 7. The response SHALL include public fields such as `rating`, `category`, `userDisplayMessage`, and `createdAt`.
 

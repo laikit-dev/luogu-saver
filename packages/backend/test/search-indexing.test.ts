@@ -23,7 +23,14 @@ vi.mock('@/config', () => ({
 vi.mock('@/services/article.service', () => ({
     ArticleService: {
         getArticleByIdWithoutCache: async (id: string) =>
-            state.article?.id === id ? structuredClone(state.article) : null
+            state.article?.id === id ? structuredClone(state.article) : null,
+        getArticleDeletionStates: async (ids: string[]) => {
+            const states = new Map<string, boolean>();
+            if (state.article && ids.includes(state.article.id)) {
+                states.set(state.article.id, Boolean(state.article.deleted));
+            }
+            return states;
+        }
     }
 }));
 

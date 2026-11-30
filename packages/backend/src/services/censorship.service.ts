@@ -22,4 +22,16 @@ export class CensorshipService {
             order: { createdAt: 'DESC' }
         });
     }
+
+    static async getLatestCensorshipByTypeAndId(
+        type: CensorTarget,
+        targetId: string,
+        manager?: EntityManager
+    ): Promise<Censorship[]> {
+        return await getServiceRepository<Censorship>(Censorship, manager).find({
+            where: { type, targetId },
+            order: { createdAt: 'DESC' },
+            take: 1
+        });
+    }
 }

@@ -200,7 +200,7 @@ Output:
 
 `GET /workflow/query/:id` SHALL sanitize `result` before returning so raw article/paste bodies (`content`, `text`), internal censorship explanations (`reason`), and raw embedding arrays (`embedding`, `embeddingRecords`) are never exposed publicly.
 
-The query endpoint reads workflow and task state from the database. Missing Redis runtime keys MUST NOT make the query endpoint return `expired`.
+The query endpoint reads workflow and task state from the database (selecting only `id`, `taskName`, `status`, `type`, `payload`, and `info` from `task`, omitting large `task.result` blobs). Missing Redis runtime keys MUST NOT make the query endpoint return `expired`.
 For tracked task entries that are not finished yet, `result[taskName]` is `null`.
 For every returned task, `fathers` equals the task definition `fathers` array or `[]` when omitted.
 For every returned task, `fatherIds` maps each father task name to the corresponding SQL task ID when that task row exists.
@@ -413,7 +413,7 @@ The backend SHALL run a scheduled workflow cleanup pass when `config.workflow.cl
 
 Each cleanup pass SHALL:
 
-1. Select at most `config.workflow.cleanup.batchSize` workflows where `status IN ('completed', 'failed', 'expired')` and `updated_at < now - config.workflow.cleanup.terminalRetentionMs`.
+1. Select at most `config.workflow.cleanup.batchSize` workflow IDs (`select: ['id']`, omitting `definition` and `result` JSON blobs) where `status IN ('completed', 'failed', 'expired')` and `updated_at < now - config.workflow.cleanup.terminalRetentionMs`.
 2. For each selected workflow, load task IDs where `task.workflow_id = workflow.id`.
 3. Delete Redis runtime keys for those task IDs.
 4. Delete SQL task rows where `task.workflow_id = workflow.id`.

@@ -2,9 +2,8 @@ import { AppDataSource } from '@/data-source';
 import { JudgementFetchLog } from '@/entities/judgement-fetch-log';
 import { createJudgementDedupKey, JudgementRecord } from '@/entities/judgement-record';
 import { logger } from '@/lib/logger';
-import { paginateJudgementCards } from './helpers/judgement-card.helper';
 import { normalizeErrorReason } from '@/utils/error-reason';
-import { In } from 'typeorm';
+import { Brackets, In } from 'typeorm';
 
 export interface JudgementPaginationQuery {
     page: number;
@@ -171,6 +170,20 @@ export class JudgementService {
         });
     }
 
+    private static async hydrateFetchLogs(records: JudgementRecord[]): Promise<void> {
+        if (records.length === 0) return;
+        const fetchLogIds = [...new Set(records.map(record => record.fetchLogId))];
+        const logs = await JudgementFetchLog.getRepository().find({
+            select: ['id', 'fetchedAt'],
+            where: { id: In(fetchLogIds) }
+        });
+        const logById = new Map(logs.map(log => [log.id, log]));
+        for (const record of records) {
+            const log = logById.get(record.fetchLogId);
+            if (log) record.fetchLog = log;
+        }
+    }
+
     static async list(query: JudgementQuery) {
         const builder = JudgementRecord.getRepository()
             .createQueryBuilder('record')
@@ -185,10 +198,7 @@ export class JudgementService {
                 'record.userSnapshot',
                 'record.fetchLogId',
                 'record.createdAt'
-            ])
-            .leftJoinAndSelect('record.fetchLog', 'fetchLog')
-            .orderBy('record.time', 'DESC')
-            .addOrderBy('record.id', 'DESC');
+            ]);
 
         if (query.uids.length) builder.andWhere('record.uid IN (:...uids)', { uids: query.uids });
         if (query.name) {
@@ -227,27 +237,98 @@ export class JudgementService {
         let records: JudgementRecord[];
         let total: number;
         if (query.group === 'card') {
-            const candidates = await builder
+            const offset = (query.page - 1) * query.limit;
+            // CONVERT(... USING utf8mb4) + BINARY preserves exact case, trailing whitespace, and
+            // NULL vs '' semantics regardless of table charset; time * 2^32 + id is an exact bijection.
+            const binaryReasonExpr = 'CAST(CONVERT(record.reason USING utf8mb4) AS BINARY)';
+            const groupOrderExpr =
+                'MAX(CAST(record.time AS UNSIGNED) * 4294967296 + CAST(record.id AS UNSIGNED))';
+            const pageGroupsQb = builder
                 .clone()
-                .select([
-                    'record.id',
-                    'record.reason',
-                    'record.revokedPermission',
-                    'record.addedPermission'
-                ])
-                .getMany();
-            const groupedPage = paginateJudgementCards(candidates, query);
-            total = groupedPage.total;
-            records = groupedPage.ids.length
-                ? await builder
-                      .andWhere('record.id IN (:...cardIds)', { cardIds: groupedPage.ids })
-                      .getMany()
-                : [];
+                .select('record.revoked_permission', 'revokedPermission')
+                .addSelect('record.added_permission', 'addedPermission')
+                .addSelect('(record.reason IS NULL)', 'reasonIsNull')
+                .addSelect('MAX(record.reason)', 'reason')
+                .addSelect(groupOrderExpr, 'sortKey')
+                .addSelect('COUNT(*) OVER()', 'total')
+                .groupBy('record.revoked_permission')
+                .addGroupBy('record.added_permission')
+                .addGroupBy('(record.reason IS NULL)')
+                .addGroupBy(binaryReasonExpr)
+                .orderBy(groupOrderExpr, 'DESC')
+                .limit(query.limit)
+                .offset(offset);
+
+            const pageGroups = await pageGroupsQb.getRawMany<{
+                revokedPermission: string | number;
+                addedPermission: string | number;
+                reasonIsNull: string | number;
+                reason: string | null;
+                total: string | number;
+            }>();
+
+            total = Number(pageGroups[0]?.total ?? 0);
+            if (pageGroups.length === 0) {
+                // A window total disappears with an out-of-range page; count only in this case.
+                const [groupSubSql, groupSubParams] = pageGroupsQb
+                    .clone()
+                    .select('1', 'g')
+                    .orderBy()
+                    .limit(undefined)
+                    .offset(undefined)
+                    .getQueryAndParameters();
+                const countRows: Array<{ total: string | number }> =
+                    await JudgementRecord.getRepository().query(
+                        `SELECT COUNT(*) AS total FROM (${groupSubSql}) AS card_groups`,
+                        groupSubParams
+                    );
+                total = Number(countRows[0]?.total ?? 0);
+                records = [];
+            } else {
+                const groupRecordsQb = builder.clone().andWhere(
+                    new Brackets(qb => {
+                        pageGroups.forEach((group, index) => {
+                            const rpParam = `cardRevoked${index}`;
+                            const apParam = `cardAdded${index}`;
+                            const isNull =
+                                Number(group.reasonIsNull) === 1 || group.reason === null;
+                            if (isNull) {
+                                qb.orWhere(
+                                    `(record.revoked_permission = :${rpParam} AND record.added_permission = :${apParam} AND record.reason IS NULL)`,
+                                    {
+                                        [rpParam]: Number(group.revokedPermission),
+                                        [apParam]: Number(group.addedPermission)
+                                    }
+                                );
+                            } else {
+                                const rsParam = `cardReason${index}`;
+                                qb.orWhere(
+                                    `(record.revoked_permission = :${rpParam} AND record.added_permission = :${apParam} AND ${binaryReasonExpr} = CAST(CONVERT(:${rsParam} USING utf8mb4) AS BINARY))`,
+                                    {
+                                        [rpParam]: Number(group.revokedPermission),
+                                        [apParam]: Number(group.addedPermission),
+                                        [rsParam]: group.reason
+                                    }
+                                );
+                            }
+                        });
+                    })
+                );
+                records = await groupRecordsQb
+                    .leftJoin('record.fetchLog', 'fetchLog')
+                    .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
+                    .orderBy('record.time', 'DESC')
+                    .addOrderBy('record.id', 'DESC')
+                    .getMany();
+            }
         } else {
             [records, total] = await builder
+                .orderBy('record.time', 'DESC')
+                .addOrderBy('record.id', 'DESC')
                 .skip((query.page - 1) * query.limit)
                 .take(query.limit)
                 .getManyAndCount();
+            await this.hydrateFetchLogs(records);
         }
         return {
             items: records.map(toJudgementListItem),

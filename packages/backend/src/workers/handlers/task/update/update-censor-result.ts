@@ -46,10 +46,8 @@ export class UpdateCensorResultHandler implements TaskHandler<UpdateTask> {
 
         switch (task.payload.metadata.censorTarget as CensorTarget) {
             case CensorTarget.ARTICLE: {
-                const article = await ArticleService.getArticleByIdWithoutCache(
-                    task.payload.targetId
-                );
-                if (!article) {
+                const exists = await ArticleService.articleExists(task.payload.targetId);
+                if (!exists) {
                     throw new UnrecoverableError(
                         `Article with ID ${task.payload.targetId} not found for job ${job.id}`
                     );
@@ -66,8 +64,8 @@ export class UpdateCensorResultHandler implements TaskHandler<UpdateTask> {
                 break;
             }
             case CensorTarget.PASTE: {
-                const paste = await PasteService.getPasteById(task.payload.targetId);
-                if (!paste) {
+                const exists = await PasteService.pasteExists(task.payload.targetId);
+                if (!exists) {
                     throw new UnrecoverableError(
                         `Paste with ID ${task.payload.targetId} not found for job ${job.id}`
                     );

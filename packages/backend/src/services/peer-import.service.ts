@@ -825,6 +825,9 @@ class PageApplier {
             }
             this.effects.cacheKeys.add('article:count');
             this.effects.cacheKeys.add(`article:${item.id}`);
+            if (item.authorId) {
+                this.effects.cacheKeys.add(`article:author_titles:${item.authorId}`);
+            }
             this.effects.searchArticleIds.add(item.id);
             await this.writeArticleVersions(item.id, text, null);
             return true;
@@ -856,7 +859,11 @@ class PageApplier {
                 formatDbTime(merged.checkedAt)
             );
         }
-        await this.writeArticleVersions(item.id, text, { assignments, params });
+        await this.writeArticleVersions(item.id, text, {
+            assignments,
+            params,
+            authorIds: [local!.meta.authorId, item.authorId]
+        });
         return true;
     }
 
@@ -885,7 +892,7 @@ class PageApplier {
             await this.writeArticleVersions(
                 articleId,
                 text,
-                row ? { assignments: [], params: [] } : null
+                row ? { assignments: [], params: [], authorIds: [Number(row.author_id)] } : null
             );
             this.effects.applied += group.length;
         }
@@ -965,7 +972,7 @@ class PageApplier {
     private async writeArticleVersions(
         articleId: string,
         text: ArticleTextMerge,
-        articleUpdate: { assignments: string[]; params: unknown[] } | null
+        articleUpdate: { assignments: string[]; params: unknown[]; authorIds?: number[] } | null
     ): Promise<void> {
         const { plan } = text;
         if (!plan.unchanged) this.effects.cacheKeys.add(`article_history:${articleId}`);
@@ -1045,6 +1052,11 @@ class PageApplier {
                     [...joinParams, ...params, articleId]
                 );
                 this.effects.cacheKeys.add(`article:${articleId}`);
+                for (const authorId of articleUpdate.authorIds ?? []) {
+                    if (authorId) {
+                        this.effects.cacheKeys.add(`article:author_titles:${authorId}`);
+                    }
+                }
                 this.effects.searchArticleIds.add(articleId);
             }
         }

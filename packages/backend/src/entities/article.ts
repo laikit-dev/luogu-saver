@@ -100,6 +100,7 @@ export class Article extends BaseEntity {
     summary?: string;
 
     @Column({ name: 'comments_fetched_at', type: 'datetime', nullable: true })
+    @Type(() => Date)
     commentsFetchedAt?: Date | null;
 
     // Latest comparison with Luogu, written by every successful save even when nothing changed.

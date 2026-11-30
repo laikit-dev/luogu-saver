@@ -26,21 +26,21 @@ The service SHALL call `ChromaClient.getOrCreateCollection` with `embeddingFunct
 3. Return a map from each returned vector ID to its non-empty embedding array. An ID without a stored non-empty vector is absent from the map.
 4. If loading the collection or the request fails or times out, log the error and return an empty map.
 
-#### getNearestVectors(embedding: number[], n: number, where?): Promise<QueryResult>
+#### getNearestVectors(embedding: number[], n: number, where?, includeDocuments = true): Promise<QueryResult>
 
 1. If Chroma is disabled, return empty results `{ ids: [[]], distances: [[]] }`.
 2. If embedding is empty, return empty results.
-3. Query Chroma for n nearest neighbors.
+3. Query Chroma for n nearest neighbors with `include = includeDocuments ? ['distances', 'documents', 'metadatas'] : ['distances', 'metadatas']`.
 4. If `where` is provided, pass it to Chroma as a metadata filter.
 5. Return IDs and distances.
 
-#### getNearestArticleCandidates(embedding, distinctArticleLimit, rawVectorLimit)
+#### getNearestArticleCandidates(embedding, distinctArticleLimit, rawVectorLimit, includeDocuments = true)
 
-1. Query Chroma for at most `rawVectorLimit` summary and chunk vectors.
+1. Query Chroma for at most `rawVectorLimit` summary and chunk vectors (omitting `documents` when `includeDocuments=false`).
 2. Fold vector hits by metadata `articleId`; if metadata is absent, use the prefix before `:chunk:` or the whole vector ID.
 3. For each article, keep the vector hit with the maximum score `max(0, 1 - distance)`.
 4. Return at most `distinctArticleLimit` distinct articles sorted by descending vector score.
-5. Each returned hit SHALL include `id`, `score`, `distance`, `vectorId`, `vectorKind`, and optional `chunkIndex`, `chunkStart`, `chunkEnd`, and `chunkText`.
+5. Each returned hit SHALL include `id`, `score`, `distance`, `vectorId`, `vectorKind`, and optional `chunkIndex`, `chunkStart`, `chunkEnd`, and `chunkText` (omitted when `includeDocuments=false`).
 
 #### getNearestArticleIdsBatch(embeddings, distinctArticleLimit): Promise<string[][]>
 
@@ -61,12 +61,19 @@ The service SHALL call `ChromaClient.getOrCreateCollection` with `embeddingFunct
 1. If Chroma is disabled, perform no write.
 2. If Chroma is enabled, upsert one vector with the provided `id`, `metadata`, `document`, and `embedding`.
 
-#### upsertArticleEmbeddings(article, summaryEmbedding?, chunkEmbeddings?)
+#### upsertArticleEmbeddings(article, summary?)
 
-1. Delete existing chunk vectors for `article.id`.
-2. Upsert one summary vector with ID equal to `article.id`, metadata `articleId=article.id`, and metadata `kind="summary"`.
-3. Split `article.content` into chunks of `config.chroma.chunkSize` characters with `config.chroma.chunkOverlap` overlap.
-4. Upsert one chunk vector per chunk with ID `${article.id}:chunk:${index}`, metadata `articleId=article.id`, `kind="chunk"`, `chunkIndex`, `start`, and `end`.
+1. Read the authoritative `deleted` flag via `ArticleService.getArticleDeletionStates([article.id])` (falling back to `Boolean(article.deleted)` if absent).
+2. Split `article.content` into chunks of `config.chroma.chunkSize` characters with `config.chroma.chunkOverlap` overlap and generate summary and chunk embeddings (chunk embeddings bounded to at most 4 concurrent calls).
+3. Delete existing chunk vectors for `article.id`.
+4. Upsert the summary vector (`id=article.id`, `kind="summary"`) and all chunk vectors (`id=${article.id}:chunk:${index}`, `kind="chunk"`) together in a single Chroma batch `upsert` call.
+5. After writing, re-check `deleted` via `ArticleService.getArticleDeletionStates([article.id])` and repair Chroma deletion metadata only when `deleted` changed concurrently.
+
+#### upsertArticleEmbeddingRecords(article, records)
+
+1. Read the authoritative `deleted` flag via `ArticleService.getArticleDeletionStates([article.id])` (falling back to `Boolean(article.deleted)` if absent).
+2. Filter `records` to entries with non-empty `document` and `embedding`, require one `kind="summary"` record, delete existing chunk vectors for `article.id`, and batch-upsert summary and chunk vectors in one Chroma `upsert` call.
+3. After writing, re-check `deleted` via `ArticleService.getArticleDeletionStates([article.id])` and repair Chroma deletion metadata only when `deleted` changed concurrently.
 
 #### rebuildArticleEmbeddings(batchSize = 20, concurrency = 5)
 
@@ -235,18 +242,18 @@ Get personalized recommendations for the plaza page.
 
 **Response Fields per Article:**
 
-| Field          | Type                             | Description                                                                                                                   |
-| -------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `id`           | string                           | Article ID                                                                                                                    |
-| `title`        | string                           | Article title                                                                                                                 |
-| `summary`      | string                           | Trimmed `article.summary` (or `''` when null/blank), truncated to 100 Unicode chars; SHALL NOT fall back to `article.content` |
-| `author`       | User                             | Author information                                                                                                            |
-| `updatedAt`    | Date                             | Last update timestamp                                                                                                         |
-| `category`     | number                           | Article category                                                                                                              |
-| `tags`         | string[]                         | Article tags                                                                                                                  |
-| `reason`       | string                           | Recommendation source                                                                                                         |
-| `reasonSource` | `{ id: string; title: string }`? | Optional viewed source article that best explains a `vector` recommendation                                                   |
-| `viewCount`    | number                           | Article view count (`article.view_count`, defaulting to `0` when absent)                                                      |
+| Field          | Type                             | Description                                                                                                                                                 |
+| -------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | string                           | Article ID                                                                                                                                                  |
+| `title`        | string                           | Article title                                                                                                                                               |
+| `summary`      | string                           | Trimmed `article.summary` (or `''` when null/blank), truncated to 100 Unicode chars; SHALL NOT fall back to `article.content`                               |
+| `author`       | Partial<User>                    | Author identity and timestamp projection (`id, name, color, ccfLevel, xcpcLevel, badge, createdAt, updatedAt`; excludes `introduction`, `prizes`, `slogan`) |
+| `updatedAt`    | Date                             | Last update timestamp                                                                                                                                       |
+| `category`     | number                           | Article category                                                                                                                                            |
+| `tags`         | string[]                         | Article tags                                                                                                                                                |
+| `reason`       | string                           | Recommendation source                                                                                                                                       |
+| `reasonSource` | `{ id: string; title: string }`? | Optional viewed source article that best explains a `vector` recommendation                                                                                 |
+| `viewCount`    | number                           | Article view count (`article.view_count`, defaulting to `0` when absent)                                                                                    |
 
 **Reason Values:**
 

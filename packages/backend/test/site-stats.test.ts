@@ -286,6 +286,31 @@ describe('SiteStatsService.getOverview', () => {
         );
     });
 
+    it('matches full-sort top ten across ties, repeated problems, and reversed input', async () => {
+        stubStandardQueries();
+        const standard = mocks.query.getMockImplementation()!;
+        const rows = Array.from({ length: 75 }, (_, index) => ({
+            category: index % 3,
+            pid: `P${String(1000 + (index % 25))}`,
+            count: String((index % 7) + 1),
+            total_views: '0',
+            total_upvotes: '0',
+            total_favors: '0'
+        })).reverse();
+        mocks.query.mockImplementation(async (sql: string) =>
+            /idx_articles_stats_category_pid/.test(sql) ? rows : standard(sql)
+        );
+        const totals = new Map<string, number>();
+        for (const row of rows) {
+            totals.set(row.pid, (totals.get(row.pid) || 0) + Number(row.count));
+        }
+        const expected = [...totals]
+            .map(([pid, solutionCount]) => ({ pid, solutionCount }))
+            .sort((a, b) => b.solutionCount - a.solutionCount || a.pid.localeCompare(b.pid))
+            .slice(0, 10);
+        expect((await SiteStatsService.getOverview()).topProblems).toEqual(expected);
+    });
+
     it('returns fresh cached overview without querying MariaDB', async () => {
         const now = new Date('2026-11-26T09:30:00.000Z');
         const cached = {

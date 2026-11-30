@@ -7,6 +7,7 @@ const entities = vi.hoisted(() => {
     return { Article, ArticleComment };
 });
 
+vi.mock('@/decorators/cache-evict', () => ({ evictCache: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/entities/article', () => ({ Article: entities.Article }));
 vi.mock('@/entities/article-comment', () => ({ ArticleComment: entities.ArticleComment }));
 
@@ -73,7 +74,8 @@ describe('comment cursor & query parsing', () => {
 describe('CommentService.getCommentsPageByArticle', () => {
     function createMockManager(rows: Array<{ id: string; time: number; content: string }>) {
         const qb = {
-            leftJoinAndSelect: vi.fn().mockReturnThis(),
+            leftJoin: vi.fn().mockReturnThis(),
+            addSelect: vi.fn().mockReturnThis(),
             where: vi.fn().mockReturnThis(),
             andWhere: vi.fn().mockReturnThis(),
             orderBy: vi.fn().mockReturnThis(),

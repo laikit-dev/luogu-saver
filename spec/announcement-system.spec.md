@@ -54,7 +54,7 @@ There SHALL be at most one row per `(registered_user_id, notification_id)`.
 
 ## 2.3 HTML Sanitization Policy
 
-Both announcement `content` and site notification `content` SHALL be sanitized on write (`updateAnnouncement`, `replaceAdminNotifications`) and on read (`getPublicAnnouncement`, `getAdminAnnouncement`, `getCurrentNotifications`, `getAdminNotifications`).
+Both announcement `content` and site notification `content` SHALL be sanitized on write (`updateAnnouncement`, `replaceAdminNotifications`) and on read (`getPublicAnnouncement`, `getAdminAnnouncement`, `getCurrentNotifications`, `getAdminNotifications`). Public read paths SHALL cache their sanitized read projections in Redis for 300 seconds (`announcement:public` including `null` when absent/disabled for `getPublicAnnouncement`; `site_notification:enabled` for `getCurrentNotifications`), falling back to database reads on Redis error, and SHALL evict the corresponding cache key immediately upon write (`updateAnnouncement`, `replaceAdminNotifications`). When `getCurrentNotifications(userId)` yields zero visible notifications, it SHALL skip querying `notification_read_state`; otherwise it SHALL filter `notification_read_state` to `notification_id IN (visibleNotificationIds)`.
 
 The backend HTML sanitizer SHALL:
 
