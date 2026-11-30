@@ -37,7 +37,7 @@ export const CDN_PROBE_ENDPOINTS: Record<CdnNodeId, string> = {
 };
 
 export const CDN_REGION_OPTIONS: readonly CdnRegionOption[] = [
-    { label: '自动匹配', value: 'auto' },
+    { label: '默认（国内）', value: 'auto' },
     { label: '国内（雨云 ROS）', value: 'cn' },
     { label: '海外（Cloudflare R2）', value: 'global' }
 ];

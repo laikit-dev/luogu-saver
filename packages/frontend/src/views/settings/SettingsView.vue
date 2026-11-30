@@ -640,7 +640,7 @@ onMounted(() => {
                                 静态资源 CDN
                             </div>
                             <div id="cdn-region-setting-desc" class="setting-desc">
-                                默认按访问地区自动分配，也可手动固定为国内或海外节点，切换后将刷新页面生效。
+                                默认使用国内节点，也可手动切换为国内或海外节点，切换后将刷新页面生效。
                             </div>
                         </div>
                         <n-select
