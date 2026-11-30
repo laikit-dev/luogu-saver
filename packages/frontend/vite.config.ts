@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { realpathSync } from 'fs';
 import { resolve } from 'path';
@@ -27,6 +27,47 @@ function stripLegacyKatexFonts(): Plugin {
     };
 }
 
+/** Inject preconnect and dns-prefetch hints for external CDN and API origins into index.html. */
+function injectPreconnectHints(cdnUrl?: string, apiUrl?: string): Plugin {
+    const origins = new Set<string>();
+    for (const raw of [cdnUrl, apiUrl]) {
+        if (!raw) continue;
+        try {
+            const parsed = new URL(raw);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                origins.add(parsed.origin);
+            }
+        } catch {
+            // Skip relative URLs (e.g. default '/' base or same-origin '/api').
+        }
+    }
+
+    return {
+        name: 'inject-preconnect-hints',
+        transformIndexHtml: {
+            order: 'pre',
+            handler(): HtmlTagDescriptor[] {
+                const tags: HtmlTagDescriptor[] = [];
+                for (const origin of origins) {
+                    tags.push(
+                        {
+                            tag: 'link',
+                            attrs: { rel: 'preconnect', href: origin, crossorigin: true },
+                            injectTo: 'head-prepend'
+                        },
+                        {
+                            tag: 'link',
+                            attrs: { rel: 'dns-prefetch', href: origin },
+                            injectTo: 'head-prepend'
+                        }
+                    );
+                }
+                return tags;
+            }
+        }
+    };
+}
+
 export default defineConfig(({ mode }) => {
     // Normalize symlinked/junction working directories so esbuild and Rollup agree with Vite's
     // `process.cwd()` during dependency optimization and HTML asset emission.
@@ -36,8 +77,10 @@ export default defineConfig(({ mode }) => {
     }
 
     const env = loadEnv(mode, process.cwd(), '');
+    const cdnUrl = env.VITE_CDN_URL || process.env.VITE_CDN_URL;
+    const apiUrl = env.VITE_API_URL || process.env.VITE_API_URL;
     return {
-        plugins: [stripLegacyKatexFonts(), vue()],
+        plugins: [stripLegacyKatexFonts(), injectPreconnectHints(cdnUrl, apiUrl), vue()],
         resolve: {
             alias: {
                 '@': resolve(__dirname, 'src')

@@ -108,6 +108,7 @@ jobs:
                     --endpoint-url "$R2_ENDPOINT" \
                     --exclude "assets/*" \
                     --exclude "index.html" \
+                    --cache-control "public, max-age=86400" \
                     --size-only
 
             - name: Build Frontend
@@ -253,6 +254,7 @@ jobs:
                     --acl public-read \
                     --exclude "assets/*" \
                     --exclude "index.html" \
+                    --cache-control "public, max-age=86400" \
                     --size-only
 
                   mkdir -p "$LIVE_DIR"
