@@ -221,6 +221,10 @@
                         @open="openWhatsNewDrawer"
                         @update:visible="whatsNewPromptVisible = $event"
                     />
+                    <FeatureTryPrompt
+                        :blocked="featureTryPromptBlocked"
+                        @update:visible="featureTryPromptVisible = $event"
+                    />
                     <CdnSwitchPrompt
                         :blocked="cdnSwitchPromptBlocked"
                         @update:visible="cdnSwitchPromptVisible = $event"
@@ -305,6 +309,7 @@ import MobileTopBar from '@/components/MobileTopBar.vue';
 import TrackingConsent from '@/components/TrackingConsent.vue';
 import StarPrompt from '@/components/StarPrompt.vue';
 import WhatsNewPrompt from '@/components/WhatsNewPrompt.vue';
+import FeatureTryPrompt from '@/components/FeatureTryPrompt.vue';
 import CdnSwitchPrompt from '@/components/CdnSwitchPrompt.vue';
 import LuoguLinkOpenModal from '@/components/LuoguLinkOpenModal.vue';
 import SiteNotificationCenter from '@/components/SiteNotificationCenter.vue';
@@ -460,6 +465,7 @@ const {
     syncRemoteDismissedReleaseId
 } = useWhatsNew();
 const whatsNewPromptVisible = ref(false);
+const featureTryPromptVisible = ref(false);
 const cdnSwitchPromptVisible = ref(false);
 let syncingWhatsNewDismissal = false;
 watch(
@@ -500,10 +506,19 @@ const whatsNewPromptBlocked = computed(
         themeEditorOpen.value ||
         whatsNewDrawerOpen.value
 );
+const featureTryPromptBlocked = computed(
+    () =>
+        trackingConsentBlocking.value ||
+        whatsNewPromptVisible.value ||
+        (canShowCornerPill.value && !whatsNewPromptBlocked.value) ||
+        themeEditorOpen.value ||
+        whatsNewDrawerOpen.value
+);
 const cdnSwitchPromptBlocked = computed(
     () =>
         trackingConsentBlocking.value ||
         whatsNewPromptVisible.value ||
+        featureTryPromptVisible.value ||
         (canShowCornerPill.value && !whatsNewPromptBlocked.value) ||
         themeEditorOpen.value ||
         whatsNewDrawerOpen.value
@@ -512,6 +527,7 @@ const starPromptBlocked = computed(
     () =>
         trackingConsentBlocking.value ||
         whatsNewPromptVisible.value ||
+        featureTryPromptVisible.value ||
         cdnSwitchPromptVisible.value ||
         (canShowCornerPill.value && !whatsNewPromptBlocked.value)
 );

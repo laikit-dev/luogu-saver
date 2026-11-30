@@ -58,5 +58,6 @@ export const SURFACE_STYLE_STORAGE_KEY = 'ui_surface_style';
 export const GRAYSCALE_MODE_STORAGE_KEY = 'ui_grayscale_mode';
 export const AUTO_PANGU_STORAGE_KEY = 'ui_auto_pangu';
 export const WHATS_NEW_STORAGE_KEY = 'ui_whats_new_state';
+export const FEATURE_TRY_PROMPT_STORAGE_KEY = 'ui_feature_try_prompt_state';
 export const CDN_REGION_COOKIE_NAME = 'lgs_cdn_region';
 export const CDN_PROBE_STORAGE_KEY = 'ui_cdn_probe_state';
