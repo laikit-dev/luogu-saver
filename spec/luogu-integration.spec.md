@@ -121,7 +121,7 @@ async function fetch(url: string, mode: C3vkMode, cookie?: Record<string, string
 5. If the native request fails with a retriable network error and Tor fallback is enabled, make the request through Tor.
 6. If the first Tor request returns HTTP 429 or fails with a retriable network error:
    a. Acquire the global Redis lock luogu:tor:newnym:lock.
-   b. If the lock is acquired, authenticate to the Tor control port, send SIGNAL NEWNYM, wait config.network.tor.newnymCooldownMs, and request config.network.tor.ipCheckUrl through Tor.
+   b. If the lock is acquired, authenticate to the Tor control port, send SIGNAL NEWNYM, wait config.network.tor.newnymCooldownMs, and trigger an asynchronous (non-blocking) request to config.network.tor.ipCheckUrl through Tor before releasing the lock and retrying.
    c. If IP verification returns JSON with a non-empty ip field, write an info log entry with field ip and message Tor exit IP changed.
    d. If IP verification fails, write a warn log entry and continue.
    e. If the lock is not acquired, wait config.network.tor.newnymCooldownMs and do not call the Tor control port.

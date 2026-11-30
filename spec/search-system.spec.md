@@ -104,8 +104,8 @@ Postconditions:
 10. Hybrid semantic search preconditions and postconditions:
     - Hybrid mode SHALL activate when `mode` is absent or `'hybrid'`, trimmed `q` is non-empty, `sort` is absent or `'relevance'`, `(page - 1) * limit < 200`, `config.chroma.enable === true`, and `config.llm.scenarios.embedding.use` is non-empty. Otherwise the search SHALL execute Meilisearch lexical search only.
     - When hybrid mode is active, `SearchService.searchArticles` SHALL run Meilisearch lexical search with `page=1` and `hitsPerPage = min(200, max(60, page * limit * 2))` in parallel with semantic recall bounded by a `2500 ms` timeout.
-    - Semantic recall SHALL compute the query embedding via `llm.embedding(q)` (cached in memory by exact trimmed `q` up to 200 entries with a 5-minute TTL) and query `EmbeddingService.getNearestArticleCandidates(embedding, min(100, max(40, page * limit)))`.
-    - Semantic candidates SHALL be filtered to `score >= 0.35`. Candidates absent from the lexical pool SHALL be loaded from active (`deleted = false`) database `Article` rows with `author` relation and filtered by all caller filters (`category`, `authorId`, `tags` AND-match, `updatedAfter`, `updatedBefore`, `minViews`).
+    - Semantic recall SHALL compute the query embedding via `llm.embedding(q, { signal })` (cached in memory by exact trimmed `q` up to 200 entries with a 5-minute TTL, aborted on timeout) and query `EmbeddingService.getNearestArticleCandidates(embedding, min(100, max(40, page * limit)), undefined, false)` without transferring unused chunk document texts.
+    - Semantic candidates SHALL be filtered to `score >= 0.35`. Candidates absent from the lexical pool SHALL be loaded from active (`deleted = false`) database `Article` rows projecting only metadata fields and `author(id, name)` (omitting `article.content` and full user profile columns) and filtered by all caller filters (`category`, `authorId`, `tags` AND-match, `updatedAfter`, `updatedBefore`, `minViews`).
     - Lexical and filtered semantic rankings SHALL be fused using Reciprocal Rank Fusion (`score = sum(1 / (60 + rank))` with 1-based ranks). Lexical hits keep their `formatted` highlights; semantic-only hits SHALL omit `content` and truncate `summary` to 220 Unicode code points (appending `...` if truncated).
     - The fused ranking SHALL be sliced to `[(page - 1) * limit, page * limit]` and `total` SHALL be `max(lexicalTotal, fusedCount)`.
     - On embedding, Chroma, database loading error, or timeout during semantic recall, the service SHALL log a warning and fall back cleanly to the lexical search result.
@@ -184,8 +184,7 @@ Task `reindex-search` SHALL:
    writing to Meilisearch.
 4. When search is enabled, ensure the article index and upsert the authoritative article document,
    including its current `deleted` value. Wait for the Meilisearch document addition task to finish.
-5. After writing, read the article row again without cache. If `deleted` changed during the write,
-   upsert the latest complete document and wait for that addition task to finish before returning.
+5. After writing, check the article's current `deleted` flag via `ArticleService.getArticleDeletionStates([articleId])`. Only if `deleted` changed during the write, reload the latest authoritative row without cache, upsert the latest complete document, and wait for that addition task to finish before returning.
 6. Return `{ exists: true, indexed: true }` after the enabled upsert and any deletion-state repair
    complete. Provider or database errors SHALL propagate.
 

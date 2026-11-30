@@ -125,7 +125,7 @@ Postconditions:
     - `handler`: `{ id, name }` from the handler's `registered_user` row for administrator handling; `{ id: null, name: 'system' }` when `handler_kind='system'`; or `null` when neither handler can be resolved.
     - `target`: `{ exists, deleted, title }` where `exists` is whether the target row is present, `deleted` is the target row's `deleted` flag (`false` when `exists=false`), and `title` is `article.title` for existing article targets and `null` otherwise.
     - `requesterIsAuthor`: `true` iff the requester row exists, the target row exists, and `registered_user.luogu_uid === target.author_id`.
-5. Requester, handler, and target rows SHALL be fetched in batch (at most one query per table per call), not per item.
+5. Requester, handler, and target rows SHALL be fetched in batch (at most one query per table per call), not per item, selecting only required target metadata columns (`id`, `deleted`, `title`, `authorId` for articles; `id`, `deleted`, `authorId` for pastes) without loading `content`.
 
 ### 3.4 `approveRequest(requestId, handlerId, comment)`
 

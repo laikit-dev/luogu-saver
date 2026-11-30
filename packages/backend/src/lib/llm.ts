@@ -47,7 +47,8 @@ class LLMService {
 
         const client = new OpenAI({
             baseURL: provider.apiUrl,
-            apiKey: provider.token
+            apiKey: provider.token,
+            timeout: 120_000
         });
 
         this.clients.set(providerId, client);
@@ -167,17 +168,23 @@ class LLMService {
         }
     }
 
-    public async embedding(input: string): Promise<EmbeddingResponse> {
+    public async embedding(
+        input: string,
+        options?: { signal?: AbortSignal }
+    ): Promise<EmbeddingResponse> {
         const { providerId, modelId } = this.getContext('embedding');
         const client = this.getClient(providerId);
 
         logger.debug({ providerId, modelId }, 'Starting LLM embedding');
 
         try {
-            const response = await client.embeddings.create({
-                model: modelId!,
-                input
-            });
+            const response = await client.embeddings.create(
+                {
+                    model: modelId!,
+                    input
+                },
+                options?.signal ? { signal: options.signal } : undefined
+            );
 
             return {
                 embedding: response.data[0].embedding,

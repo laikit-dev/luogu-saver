@@ -26,7 +26,7 @@ When `getClient(providerId)` is called:
 1. If a client exists in the in-memory map, return it.
 2. Otherwise find `config.llm.providers[*]` where `id === providerId`.
 3. If no provider exists, throw `Error('LLM Provider with ID {providerId} not found')`.
-4. Construct `new OpenAI({ baseURL: provider.apiUrl, apiKey: provider.token })`.
+4. Construct `new OpenAI({ baseURL: provider.apiUrl, apiKey: provider.token, timeout: 120000 })`.
 5. Store and return the client.
 
 ## 4. Scenario Resolution
@@ -100,12 +100,12 @@ On failure, the method SHALL normalize the error reason, log `{ reason, provider
 
 ## 6. Embeddings
 
-`llm.embedding(input)` SHALL:
+`llm.embedding(input, options?)` SHALL:
 
 1. Resolve context for `embedding`.
 2. Get the provider client.
 3. Write a debug log with `providerId` and `modelId`.
-4. Call `client.embeddings.create({ model, input })`.
+4. Call `client.embeddings.create({ model, input }, options?.signal ? { signal: options.signal } : undefined)`.
 5. Return `{ embedding: response.data[0].embedding, usage: response.usage, raw: response }`.
 
 On failure, the method SHALL normalize the error reason, log `{ reason, providerId, modelId }`, and throw `Error(reason)`.

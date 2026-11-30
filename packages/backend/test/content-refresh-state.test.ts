@@ -181,6 +181,52 @@ describe('ContentRefreshStateService and content room replay', () => {
         });
     });
 
+    it('sweeps cold targets without suppressing the current target membership update', () => {
+        const start = 1_000_000;
+        for (let index = 0; index < 63; index++) {
+            ContentRefreshStateService.markActive(
+                `cold-${index}`,
+                TaskType.SAVE,
+                {
+                    target: SaveTarget.ARTICLE,
+                    targetId: `cold${index}`
+                },
+                start
+            );
+        }
+        const payload = { target: SaveTarget.ARTICLE, targetId: 'current' };
+        ContentRefreshStateService.markActive('stale', TaskType.SAVE, payload, start);
+        ContentRefreshStateService.markActive(
+            'fresh',
+            TaskType.SAVE,
+            payload,
+            start + CONTENT_REFRESH_STALE_TTL_MS
+        );
+        mocks.emitToRoom.mockClear();
+        ContentRefreshStateService.markActive(
+            'fresh',
+            TaskType.SAVE,
+            payload,
+            start + CONTENT_REFRESH_STALE_TTL_MS + 300_001
+        );
+        expect(mocks.emitToRoom).toHaveBeenCalledExactlyOnceWith(
+            'article_current',
+            'article:current:refresh-state',
+            { refreshing: true, activeCount: 1 }
+        );
+        mocks.emitToRoom.mockClear();
+        ContentRefreshStateService.markInactive(
+            'cold-0',
+            TaskType.SAVE,
+            {
+                target: SaveTarget.ARTICLE,
+                targetId: 'cold0'
+            },
+            start + CONTENT_REFRESH_STALE_TTL_MS + 300_001
+        );
+        expect(mocks.emitToRoom).not.toHaveBeenCalled();
+    });
+
     it('replays current refresh states directly to joining sockets via handleContentRoomJoin and socketJoinHandler', async () => {
         ContentRefreshStateService.markActive('t-art', TaskType.SAVE, {
             target: SaveTarget.ARTICLE,

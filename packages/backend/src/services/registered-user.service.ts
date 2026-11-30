@@ -2,6 +2,52 @@ import { RegisteredUser } from '@/entities/registered-user';
 import { Not } from 'typeorm';
 import crypto from 'crypto';
 import { normalizeUserRole, ROLE_DEFAULT, type UserRole } from '@/shared/permission';
+import { redisClient } from '@/lib/redis';
+import { logger } from '@/lib/logger';
+import { evictCache } from '@/decorators/cache-evict';
+
+const TOKEN_CACHE_TTL_SECONDS = 60;
+const TOKEN_VERSION_TTL_SECONDS = 3600;
+const TOKEN_REVOKED_SENTINEL = '__revoked__';
+const SET_TOKEN_IF_VERSION_MATCHES_LUA = `
+local cur = redis.call('GET', KEYS[2]) or '0'
+if cur == ARGV[1] then
+    redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]), 'NX')
+    return 1
+end
+return 0
+`;
+const INVALIDATE_TOKEN_LUA = `
+redis.call('INCR', KEYS[2])
+redis.call('EXPIRE', KEYS[2], tonumber(ARGV[2]))
+if ARGV[1] == '__revoked__' then
+    redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+else
+    redis.call('DEL', KEYS[1])
+end
+return 1
+`;
+
+function getTokenHash(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function getTokenCacheKeys(token: string): { cacheKey: string; versionKey: string } {
+    const hash = getTokenHash(token);
+    return {
+        cacheKey: `auth:token:${hash}`,
+        versionKey: `auth:token:ver:${hash}`
+    };
+}
+
+function tokensMatchExact(storedToken: string, providedToken: string): boolean {
+    const storedBytes = Buffer.from(storedToken, 'utf8');
+    const providedBytes = Buffer.from(providedToken, 'utf8');
+    return (
+        storedBytes.length === providedBytes.length &&
+        crypto.timingSafeEqual(storedBytes, providedBytes)
+    );
+}
 
 export interface AuthenticatedUser {
     id: number;
@@ -83,6 +129,9 @@ export class RegisteredUserService {
         }
 
         const saved = await repository.findOneByOrFail({ cpOAuthSub: data.cpOAuthSub });
+        if (existing?.token && existing.luoguUid !== data.luoguUid) {
+            await this.invalidateTokenCache(existing.token, false);
+        }
         return saved;
     }
 
@@ -107,28 +156,109 @@ export class RegisteredUserService {
 
     static async validateBearerToken(token: string): Promise<AuthenticatedUser | null> {
         if (!token) return null;
+        const { cacheKey, versionKey } = getTokenCacheKeys(token);
+        let versionBefore = '0';
+        let redisReadable = false;
+        try {
+            const [cached, version] = await redisClient.mget(cacheKey, versionKey);
+            redisReadable = true;
+            versionBefore = version ?? '0';
+            if (cached === TOKEN_REVOKED_SENTINEL) return null;
+            if (cached) {
+                const parsed = JSON.parse(cached) as AuthenticatedUser;
+                if (
+                    parsed &&
+                    typeof parsed.id === 'number' &&
+                    typeof parsed.luoguUid === 'number'
+                ) {
+                    return {
+                        id: parsed.id,
+                        role: normalizeUserRole(parsed.role),
+                        luoguUid: parsed.luoguUid
+                    };
+                }
+            }
+        } catch (error) {
+            logger.error({ error }, 'Failed to read bearer token cache');
+        }
+
         const registeredUser = await RegisteredUser.findOne({
             where: { token },
-            select: ['id', 'role', 'luoguUid']
+            select: ['id', 'role', 'luoguUid', 'token']
         });
-        return registeredUser
-            ? {
-                  id: registeredUser.id,
-                  role: normalizeUserRole(registeredUser.role),
-                  luoguUid: registeredUser.luoguUid
-              }
-            : null;
+        // Reject case or trailing-space variants matched by MariaDB collation so they cannot
+        // authenticate or cache under a different hash key than the stored token.
+        if (
+            !registeredUser ||
+            !registeredUser.token ||
+            !tokensMatchExact(registeredUser.token, token)
+        ) {
+            return null;
+        }
+
+        const principal: AuthenticatedUser = {
+            id: registeredUser.id,
+            role: normalizeUserRole(registeredUser.role),
+            luoguUid: registeredUser.luoguUid
+        };
+        if (redisReadable) {
+            try {
+                // Version-checked SET NX ensures an in-flight cache miss cannot backfill a stale
+                // role, UID, or revoked token after a concurrent mutation.
+                await redisClient.eval(
+                    SET_TOKEN_IF_VERSION_MATCHES_LUA,
+                    2,
+                    cacheKey,
+                    versionKey,
+                    versionBefore,
+                    JSON.stringify(principal),
+                    String(TOKEN_CACHE_TTL_SECONDS)
+                );
+            } catch (error) {
+                logger.error({ error }, 'Failed to write bearer token cache');
+            }
+        }
+        return principal;
     }
 
     static async updateRole(id: number, role: number): Promise<RegisteredUser | null> {
         const registeredUser = await RegisteredUser.findOne({ where: { id } });
         if (!registeredUser) return null;
         registeredUser.role = role;
-        return registeredUser.save();
+        const saved = await registeredUser.save();
+        if (saved.token) {
+            await this.invalidateTokenCache(saved.token, false);
+        }
+        return saved;
     }
 
     static async revokeToken(id: number): Promise<void> {
+        const existing = await RegisteredUser.findOne({
+            where: { id },
+            select: ['id', 'token']
+        });
         await RegisteredUser.update({ id }, { token: null });
+        if (existing?.token) {
+            await this.invalidateTokenCache(existing.token, true);
+        }
+    }
+
+    private static async invalidateTokenCache(token: string, revoked: boolean): Promise<void> {
+        const { cacheKey, versionKey } = getTokenCacheKeys(token);
+        try {
+            await redisClient.eval(
+                INVALIDATE_TOKEN_LUA,
+                2,
+                cacheKey,
+                versionKey,
+                revoked ? TOKEN_REVOKED_SENTINEL : '',
+                String(TOKEN_VERSION_TTL_SECONDS),
+                String(TOKEN_CACHE_TTL_SECONDS)
+            );
+        } catch (error) {
+            logger.error({ error, revoked }, 'Failed to invalidate bearer token cache');
+            await evictCache(cacheKey);
+        }
     }
 
     static async updateDismissedWhatsNewReleaseId(id: number, releaseId: string): Promise<void> {

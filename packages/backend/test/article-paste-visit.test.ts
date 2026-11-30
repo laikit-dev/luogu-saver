@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 
 const fixtures = vi.hoisted(() => ({
-    getArticleByIdWithoutCache: vi.fn(),
+    getArticleById: vi.fn(),
+    getArticleAccessMeta: vi.fn(),
     incrementViewCount: vi.fn(),
     getPasteById: vi.fn(),
     isCommentsStale: vi.fn(),
@@ -16,7 +17,8 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock('@/services/article.service', () => ({
     ArticleService: {
-        getArticleByIdWithoutCache: fixtures.getArticleByIdWithoutCache,
+        getArticleById: fixtures.getArticleById,
+        getArticleAccessMeta: fixtures.getArticleAccessMeta,
         incrementViewCount: fixtures.incrementViewCount
     }
 }));
@@ -53,6 +55,13 @@ let origin: string;
 beforeAll(async () => {
     const app = new Koa();
     app.use(responseHelper);
+    app.use(async (ctx, next) => {
+        const role = ctx.get('x-test-role');
+        if (role) {
+            ctx.user = { id: 99, role: Number(role), luoguUid: 99 };
+        }
+        await next();
+    });
     app.use(articleRouter.routes());
     app.use(pasteRouter.routes());
     server = app.listen(0, '127.0.0.1');
@@ -70,13 +79,17 @@ afterAll(async () => {
 
 beforeEach(() => {
     vi.resetAllMocks();
-    fixtures.getArticleByIdWithoutCache.mockResolvedValue({
+    const storedArticle = {
         id: 'abc12345',
         title: 'Stored article',
         content: 'Hello world',
+        authorId: 1,
         deleted: false,
+        deleteReason: null,
         commentsFetchedAt: new Date('2020-01-01T00:00:00Z')
-    });
+    };
+    fixtures.getArticleById.mockResolvedValue(storedArticle);
+    fixtures.getArticleAccessMeta.mockResolvedValue(storedArticle);
     fixtures.getPasteById.mockResolvedValue({
         id: 'pst12345',
         content: 'Paste body',
@@ -156,6 +169,79 @@ describe('article and paste visit endpoints do not auto-update', () => {
             metadata: {}
         });
         expect(fixtures.dispatchTask).toHaveBeenCalledWith('task-comments-1');
+    });
+
+    it('GET /article/query/:id rejects a soft-deleted article even if cached body is stale', async () => {
+        fixtures.getArticleAccessMeta.mockResolvedValue({
+            id: 'abc12345',
+            title: 'Stored article',
+            authorId: 1,
+            deleted: true,
+            deleteReason: '应用户申请删除',
+            commentsFetchedAt: null
+        });
+        fixtures.getArticleById.mockResolvedValue({
+            id: 'abc12345',
+            title: 'Stored article',
+            content: 'Stale cached body',
+            deleted: false
+        });
+
+        const response = await fetch(`${origin}/article/query/abc12345`);
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as { code: number; message: string; data: unknown };
+        expect(body.code).toBe(403);
+        expect(body.message).toBe('应用户申请删除');
+        expect(body.data).toBeNull();
+        expect(fixtures.getArticleById).not.toHaveBeenCalled();
+        expect(fixtures.incrementViewCount).not.toHaveBeenCalled();
+    });
+
+    it.each([2, -1])(
+        'allows role %s to view deleted cached bodies without recording views',
+        async role => {
+            fixtures.getArticleAccessMeta.mockResolvedValue({
+                id: 'abc12345',
+                deleted: true,
+                deleteReason: 'Deleted',
+                commentsFetchedAt: null
+            });
+            const response = await fetch(`${origin}/article/query/abc12345`, {
+                headers: { 'x-test-role': String(role) }
+            });
+            const body = await response.json();
+            expect(body.code).toBe(200);
+            expect(body.data).toMatchObject({
+                content: 'Hello world',
+                deleted: true,
+                deleteReason: 'Deleted'
+            });
+            expect(fixtures.incrementViewCount).not.toHaveBeenCalled();
+        }
+    );
+
+    it('serves a restored article using authoritative flags and comment freshness', async () => {
+        fixtures.getArticleById.mockResolvedValue({
+            id: 'abc12345',
+            content: 'Body',
+            deleted: true,
+            deleteReason: 'Stale deletion'
+        });
+        const response = await fetch(`${origin}/article/query/abc12345`);
+        const body = await response.json();
+        expect(body.data).toMatchObject({
+            deleted: false,
+            deleteReason: null,
+            commentsFetchedAt: '2020-01-01T00:00:00.000Z'
+        });
+        expect(fixtures.incrementViewCount).toHaveBeenCalledWith('abc12345');
+    });
+
+    it('returns 404 before consulting a ghost cached article when the database row is absent', async () => {
+        fixtures.getArticleAccessMeta.mockResolvedValue(null);
+        const response = await fetch(`${origin}/article/query/abc12345`);
+        expect((await response.json()).code).toBe(404);
+        expect(fixtures.getArticleById).not.toHaveBeenCalled();
     });
 
     it('GET /paste/query/:id returns stored paste without creating or dispatching tasks', async () => {

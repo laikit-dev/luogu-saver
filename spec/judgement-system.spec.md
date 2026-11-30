@@ -133,7 +133,7 @@ The endpoint SHALL return each record's persisted reason and permission fields w
 }
 ```
 
-The endpoint SHALL NOT return `full_record`. The `full_record` database column SHALL remain the complete immutable upstream snapshot for persistence and forensic recovery. The list query SHALL NOT select the `full_record` column from the database.
+The endpoint SHALL NOT return `full_record`. The `full_record` database column SHALL remain the complete immutable upstream snapshot for persistence and forensic recovery. The list query SHALL NOT select the `full_record` column from the database. Table and card pagination queries SHALL omit `judgement_fetch_log` from counting and grouping. Table pagination SHALL batch-load `fetched_at` only for the distinct `fetch_log_id` values present on the returned page. Card pagination SHALL join only `judgement_fetch_log.id` and `judgement_fetch_log.fetched_at` when hydrating records in selected groups, without a separate log query.
 
 #### Card pagination
 
@@ -141,7 +141,9 @@ The optional query `group` SHALL accept only `card`. Any other supplied value SH
 
 For `group=card`, the endpoint SHALL apply all filters before grouping. Two records SHALL belong to the same group if and only if their revoked permission values, added permission values, and reasons are exactly equal. Reason equality SHALL be case-sensitive and whitespace-sensitive; `null` and the empty string SHALL be distinct. Event time and UID SHALL NOT partition groups.
 
-The endpoint SHALL order records by `time DESC, id DESC`, then order groups by their first record in that sequence. It SHALL apply `page` and `limit` to groups. `pagination.total` SHALL equal the number of groups, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain every matching record in each selected group, ordered by `time DESC, id DESC`; its length MAY exceed `limit`. Grouping SHALL NOT require selecting user snapshots or full upstream records for groups outside the requested page.
+The endpoint SHALL order records by `time DESC, id DESC`, then order groups by their first record in that sequence. It SHALL apply `page` and `limit` to groups. `pagination.total` SHALL equal the number of groups, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain every matching record in each selected group, ordered by `time DESC, id DESC`; its length MAY exceed `limit`. Grouping SHALL execute in SQL (`GROUP BY revoked_permission, added_permission, (reason IS NULL), CAST(CONVERT(reason USING utf8mb4) AS BINARY)` ordered by `MAX(CAST(time AS UNSIGNED) * 4294967296 + CAST(id AS UNSIGNED)) DESC`) so rows and user snapshots outside the requested page are never loaded into Node memory.
+
+The grouped page query SHALL return the group total using `COUNT(*) OVER()` before applying `LIMIT` and `OFFSET`. When the requested group page is non-empty, the service SHALL execute exactly two SQL statements: grouped page selection with its total, then selected-record hydration with log timestamps. When the requested page is empty, the service SHALL execute a grouped count fallback so out-of-range pages retain the correct total, and SHALL NOT query records or logs.
 
 The frontend SHALL request `group=card` in card mode and omit `group` in table mode. It SHALL reset the page to `1` and reload when the mode changes. In card mode, the total and page-size controls SHALL count cards. Each card SHALL display each UID once and the minimum and maximum event times of its group (one time when equal). Table mode SHALL retain record pagination.
 
@@ -175,7 +177,7 @@ The judgement list view SHALL request `GET /judgement` when mounted. While the v
 
 `JudgementQuery` and `JudgementPaginationQuery` SHALL be declared and exported beside the service methods that consume them. HTTP query parsers SHALL import these contracts from the service and SHALL NOT declare or re-export them.
 
-Card-group page selection SHALL be implemented in `services/helpers/judgement-card.helper.ts`. Its input types SHALL use the persisted record fields and the service pagination contract without duplicate type declarations.
+SQL card-group pagination SHALL execute inside `JudgementService.list()`. The pure in-memory reference helper `paginateJudgementCards` SHALL remain in `services/helpers/judgement-card.helper.ts` using the persisted record fields and service pagination contract without duplicate type declarations.
 
 The upstream response validator SHALL be private to `workers/handlers/task/save/judgement.handler.ts`. Its validation constraints and preservation of additional upstream fields SHALL remain as specified in Section 3. It SHALL NOT be exported through a separate schema module.
 

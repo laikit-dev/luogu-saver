@@ -106,7 +106,17 @@ class WorkflowFixture {
         const matches = (row, where) =>
             typeof where === 'string'
                 ? row.id === where
-                : Object.entries(where || {}).every(([key, value]) => row[key] === value);
+                : Object.entries(where || {}).every(([key, value]) => {
+                      if (
+                          value &&
+                          typeof value === 'object' &&
+                          value._type === 'in' &&
+                          Array.isArray(value._value)
+                      ) {
+                          return value._value.includes(row[key]);
+                      }
+                      return row[key] === value;
+                  });
         const select = (row, fields) =>
             fields ? Object.fromEntries(fields.map(key => [key, row[key]])) : { ...row };
         const write = (id, row) => {
@@ -127,13 +137,18 @@ class WorkflowFixture {
                 }
                 return input;
             },
-            insert: async row => {
-                await this.beforeClaimInsert?.();
-                if (tx) await this.lock(`claim:${keyOf(row)}`, tx);
-                if (readRows().some(existing => keyOf(existing) === keyOf(row))) {
-                    throw this.claimConflictError;
+            insert: async input => {
+                const rows = Array.isArray(input) ? input : [input];
+                for (const row of rows) {
+                    if (entity === entities.WorkflowDeduplication) {
+                        await this.beforeClaimInsert?.();
+                        if (tx) await this.lock(`claim:${keyOf(row)}`, tx);
+                        if (readRows().some(existing => keyOf(existing) === keyOf(row))) {
+                            throw this.claimConflictError;
+                        }
+                    }
+                    write(keyOf(row), { ...row });
                 }
-                write(keyOf(row), { ...row });
             },
             findOne: async options => {
                 if (options.lock && tx) await this.lock(`workflow:${options.where.id}`, tx);

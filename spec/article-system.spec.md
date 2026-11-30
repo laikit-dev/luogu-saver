@@ -118,7 +118,9 @@ Retrieve a single article by ID.
 **Side Effects:**
 
 - Tracks `VIEW_ARTICLE` event if tracking is enabled and `deleted = false`
-- Increments `article.view_count` by 1 when `deleted = false` without modifying `updated_at`. Database write errors are logged and SHALL NOT fail the read response.
+- Increments `article.view_count` by 1 when `deleted = false` without modifying `updated_at`. When no explicit `EntityManager` is supplied, increments SHALL be buffered in Redis (`HINCRBY article:view_count_buffer <id> 1`) and flushed every 30 seconds and on graceful shutdown (`stopViewCountFlusher` awaits any in-flight flush promise before performing one final draining flush). Each flush atomically pops the buffer via Lua (`HGETALL` + `DEL`), executes parameterized chunked SQL updates (chunk size `200`) preserving `updated_at = updated_at` and `deleted = 0` without evicting `article:${id}`, and restores failed SQL chunks back to `article:view_count_buffer` via a Redis `HINCRBY` pipeline. On Redis `HINCRBY` failure, `incrementViewCount` SHALL fall back immediately to a direct single-row SQL update. Database or Redis write errors are logged and SHALL NOT fail the read response.
+
+`GET /article/query/:id` SHALL first verify authoritative existence, `deleted`, and `deleteReason` directly against MariaDB via `ArticleService.getArticleAccessMeta(articleId)` (returning 404 if absent, or 403 if `deleted = true` and the caller lacks `UserRole.MODERATOR`, so soft-deleted articles can never be exposed via cache-aside races, eviction failures, or direct database edits). Only when viewable SHALL it read the full article body and `author` via `ArticleService.getArticleById(articleId)` (Redis-cached for 600s) and synchronize `deleted`, `deleteReason`, and `commentsFetchedAt` from the authoritative metadata. Auxiliary article routes (`GET /article/relevant/:id`, `GET /article/history/:id`, `GET /article/comments/:id`, and `POST /article/comments/:id/refresh`) SHALL use `ArticleService.getArticleAccessMeta(articleId)` directly without `content` or `author` joins.
 
 If `deleted = true` and the requester is an authenticated administrator, the endpoint SHALL return
 the stored raw article content and SHALL NOT track `VIEW_ARTICLE` or increment `view_count`.
@@ -212,13 +214,21 @@ These read endpoints SHALL NOT create archive tasks, contact Luogu, mutate view 
 
 ### 5.1 ArticleService
 
-| Method                                | Cache TTL | Cache Key Pattern                             |
-| ------------------------------------- | --------- | --------------------------------------------- |
-| `getArticleById(id)`                  | 600s      | `article:${id}`                               |
-| `getRecentArticles(count, after)`     | 600s      | `article:recent:${count}:${after?.getTime()}` |
-| `getArticleCount()`                   | 600s      | `article:count`                               |
-| `saveArticle(article)`                | evicts    | `article:${id}`, `article:count`              |
-| `saveLuoguArticle(data, forceUpdate)` | evicts    | `article:${data.lid}`, `article:count`        |
+| Method                                | Cache TTL | Cache Key Pattern                                                                               |
+| ------------------------------------- | --------- | ----------------------------------------------------------------------------------------------- |
+| `getArticleById(id)`                  | 600s      | `article:${id}`                                                                                 |
+| `getRecentArticles(count, after?)`    | 600s      | `article:recent:${count}:all` (when `after` is absent; uncached when `after` is supplied)       |
+| `getArticleCount()`                   | 600s      | `article:count`                                                                                 |
+| `getArticleTitlesByAuthor(authorId)`  | 300s      | `article:author_titles:${authorId}`                                                             |
+| `saveArticle(article)`                | evicts    | `article:${id}`, `article:count`, `article:author_titles:${authorId}` (when `authorId` present) |
+| `saveLuoguArticle(data, forceUpdate)` | evicts    | `article:${data.lid}`, `article:count`, `article:author_titles:${data.author.uid}`              |
+| `updateArticleSummary(id, summary)`   | evicts    | `article:${id}`                                                                                 |
+
+`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality.
+
+`getArticleAccessMeta(id, manager?)` SHALL return `{ id, deleted, deleteReason, title, authorId, commentsFetchedAt } | null` without loading `content` or joining `author`. `articleExists(id, manager?)` SHALL check existence selecting only `id`. `getArticleEmbeddingMeta(id, manager?)` SHALL select only `id`, `title`, `authorId`, `category`, `tags`, and `deleted` without `content` or `author`. `updateArticleSummary(id, summary, manager?)` SHALL return `false` when the article does not exist; otherwise it SHALL update only the `summary` column without loading `content`, evict `article:${id}` (without evicting `article:count`) when `manager` is omitted, and return `true`.
+
+`getArticlesForSearchReindex` and `getArticlesForSearchIndex` SHALL project only `author.id` and `author.name` on the `author` relation instead of full `user` profile columns (`introduction`, `prizes`, `slogan`).
 
 Each ArticleService read/write method that accepts an optional `manager` argument SHALL use that `EntityManager` for database access when it is provided.
 When a cached read method receives a manager argument, it SHALL bypass Redis cache reads and writes.
@@ -226,7 +236,8 @@ When a cached read method receives a manager argument, it SHALL bypass Redis cac
 `getArticleById(id, manager?)` SHALL delegate its database lookup to
 `getArticleByIdWithoutCache(id, manager?)`. The uncached method SHALL query by ID with the `author`
 relation using the supplied manager when present and SHALL NOT read or write Redis. It SHALL be
-the only uncached single-article ID lookup method.
+the only uncached full single-article lookup method (alongside the lightweight metadata/existence
+projections `getArticleAccessMeta`, `articleExists`, and `getArticleEmbeddingMeta`).
 
 `getArticlesForContentRebuild(afterId, take, manager?)` SHALL load non-deleted articles with the
 `author` relation in ascending `id` order, restricted to `id > afterId` when `afterId` is non-null,
@@ -305,8 +316,9 @@ When saving an article:
 5. For an existing or concurrently inserted row, acquire a pessimistic row lock before updating.
 6. Retry the complete database transaction at most three times for MariaDB deadlock or lock-wait timeout errors.
 7. Otherwise, save the new content and update `contentHash`.
-8. After the retrying transaction commits, delete Redis keys `article:${data.lid}` and
-   `article:count` before returning successfully, including when the result has `skipped=true`.
+8. After the retrying transaction commits, delete Redis keys `article:${data.lid}`,
+   `article:count`, and `article:author_titles:${data.author.uid}` before returning successfully,
+   including when the result has `skipped=true`.
 9. A successful hashed-content save SHALL always provide a non-null article entity. Article
    unchanged detection SHALL compare both the content hash and title; history creation SHALL
    remain article-specific and SHALL NOT be part of the shared hashed-content helper.
@@ -323,8 +335,10 @@ select `content`, `summary`, or author relations:
 - `getRandomArticleIds(count, exclude?)`: draws up to `count` distinct IDs from `getRecentArticleIdPool()` excluding `exclude` using unbiased Fisher-Yates sampling per call without caching the sampled subset.
 
 Recommendation hydration (`getRecommendationArticlesByIds(ids)`) SHALL load only `id`, `title`,
-`category`, `updatedAt`, `tags`, `summary`, and the `author` relation for non-deleted rows in input ID order,
-and SHALL NOT select `content`.
+`category`, `updatedAt`, `tags`, `summary`, `viewCount`, `authorId`, and `author` identity/timestamp
+fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`) for
+non-deleted rows in input ID order, and SHALL NOT select `article.content`, `user.introduction`,
+`user.prizes`, or `user.slogan`.
 
 ### 7.1 Publish Time Persistence
 
@@ -358,9 +372,11 @@ payload.
 1. Within one article, `version` numbers increase strictly with list position. Local saves append
    `max(version) + 1`; peer import renumbers the list from 1 (section 5.3).
 2. Non-deleted articles (`deleted = false`) are returned in queries unless explicitly filtered.
-3. Cached and uncached single-article lookups and content-rebuild selectors SHALL include the
-   `author` relation. Recommendation candidate queries SHALL select IDs only, and recommendation
-   hydration SHALL omit full `content`, as defined in section 7.
+3. Full single-article lookups (`getArticleById`, `getArticleByIdWithoutCache`) and content-rebuild
+   selectors SHALL include the `author` relation. Lightweight metadata and existence projections
+   (`getArticleAccessMeta`, `articleExists`, `getArticleEmbeddingMeta`) SHALL omit `content` and
+   `author`. Recommendation candidate queries SHALL select IDs only, and recommendation hydration
+   SHALL omit full `content` and `user` profile text/JSON fields, as defined in section 7.
 4. Content truncation preserves UTF-8 character boundaries.
 5. `publish_time` and `created_at` denote different instants and SHALL NOT be substituted for one
    another. `publish_time` is the instant Luogu reports for the article itself; `created_at` is the
@@ -521,11 +537,10 @@ The update handler for `article_embedding_rebuild` SHALL:
 
 The update handler for `article_embedding` SHALL:
 
-1. Read the article from the database by `targetId`.
-2. If upstream summary output contains non-empty `data.summary`, use that value for the summary vector document.
-3. If upstream summary output is absent, use `article.summary` when non-empty, otherwise `article.content`.
-4. Split `article.content` into chunks and upsert chunk vectors as specified for `article_embedding_rebuild`.
-5. Not modify `article.content` or any article row.
+1. Extract non-empty upstream `data.embeddingRecords` from `job.getChildrenValues()` (failing with `UnrecoverableError` if missing).
+2. Read article embedding metadata via `ArticleService.getArticleEmbeddingMeta(targetId)` without loading `content` or `author` (failing with `UnrecoverableError` if absent).
+3. Persist the upstream summary and chunk vectors via `EmbeddingService.upsertArticleEmbeddingRecords(article, embeddingRecords)` without calling any LLM provider.
+4. Not modify `article.content` or any article row.
 
 ## 11. File Locations
 

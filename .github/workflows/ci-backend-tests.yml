@@ -1,0 +1,43 @@
+name: CI Backend Tests
+
+permissions:
+    contents: read
+
+on:
+    pull_request:
+        branches: [master]
+    push:
+        branches: [master]
+
+jobs:
+    backend:
+        runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.4
+                env:
+                    MARIADB_ROOT_PASSWORD: backend-test-password
+                ports:
+                    - 23306:3306
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
+            redis:
+                image: redis:7.4-alpine
+                ports:
+                    - 26379:6379
+                options: >-
+                    --health-cmd="redis-cli ping"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
+        steps:
+            - uses: actions/checkout@v6.0.1
+            - uses: actions/setup-node@v6.1.0
+              with:
+                  node-version: 22
+                  cache: npm
+            - run: npm ci
+            - run: npm test -w @luogu-saver-next/backend
+              env:
+                  BACKEND_INTEGRATION: '1'
+                  BACKEND_TEST_MYSQL_PASSWORD: backend-test-password
+                  WORKFLOW_REDIS_TEST_PORT: '26379'

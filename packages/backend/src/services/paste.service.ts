@@ -28,6 +28,14 @@ export class PasteService {
         return await this.getPasteById(id, Paste.getRepository().manager);
     }
 
+    static async pasteExists(id: string, manager?: EntityManager): Promise<boolean> {
+        const row = await getServiceRepository<Paste>(Paste, manager).findOne({
+            where: { id },
+            select: ['id']
+        });
+        return Boolean(row);
+    }
+
     @CacheEvict((paste: Paste) => [`paste:${paste.id}`, `paste:count`])
     static async savePaste(paste: Paste, manager?: EntityManager): Promise<Paste> {
         return await getServiceRepository<Paste>(Paste, manager).save(paste);

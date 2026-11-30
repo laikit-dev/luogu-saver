@@ -153,6 +153,11 @@ PasteService SHALL perform repository operations directly through
 4. Cache the result for 600 seconds.
 5. Return the paste or null.
 
+#### pasteExists(id: string, manager?): Promise<boolean>
+
+1. Query the `paste` table selecting only `id` where `id = :id` without joining `author`.
+2. Return `true` if a row exists, otherwise `false`.
+
 #### getPasteCount(): Promise<number>
 
 1. Check Redis cache for key `paste:count`.
@@ -233,7 +238,7 @@ The default value for `delete_reason` is `'管理员删除'` (Administrator dele
 
 ## 7. Invariants
 
-1. All paste queries include the `author` relation.
+1. Full paste retrieval queries (`getPasteById`, `getPasteByIdWithoutCache`) include the `author` relation. Lightweight existence and metadata lookups (`pasteExists`, admin deletion-request batch metadata) omit `content` and `author`.
 2. Non-deleted pastes (`deleted = false`) are counted in `getPasteCount()`.
 3. Deleted pastes remain queryable. Their detail endpoint returns 200 for an authenticated
    administrator and 403 for every other requester.

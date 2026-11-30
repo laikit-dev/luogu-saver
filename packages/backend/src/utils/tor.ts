@@ -201,7 +201,7 @@ export async function rotateTorExitIp(): Promise<void> {
     try {
         await signalNewnym();
         await sleep(config.network.tor.newnymCooldownMs);
-        await logTorExitIp();
+        void logTorExitIp();
     } finally {
         await releaseNewnymLock(token);
     }

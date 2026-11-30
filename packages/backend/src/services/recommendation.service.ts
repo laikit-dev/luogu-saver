@@ -708,14 +708,16 @@ export class RecommendationService {
         }
 
         const hydrated = await this.hydrateCandidates(selected, count);
-        await this.attachVectorReasonSources(
-            hydrated,
-            interestProfiles,
-            clusterIndexByArticleId,
-            vectorByArticleId
-        );
         const returnedIds = hydrated.map(item => item.id);
-        await this.recordRecommendedArticles(subject, returnedIds);
+        await Promise.all([
+            this.attachVectorReasonSources(
+                hydrated,
+                interestProfiles,
+                clusterIndexByArticleId,
+                vectorByArticleId
+            ),
+            this.recordRecommendedArticles(subject, returnedIds)
+        ]);
         logger.debug(
             {
                 subject,
@@ -837,22 +839,31 @@ export class RecommendationService {
         }
 
         const normOrigin = originTitle.toLowerCase().replace(/\s+/g, ' ');
+        const threshold = config.recommendation.relevantThreshold;
         const titleMatches: Array<{ id: string; similarity: number; sameAuthor: boolean }> = [];
         for (const candidate of candidateById.values()) {
             const normCandidate = candidate.title.trim().toLowerCase().replace(/\s+/g, ' ');
             const minLength = Math.min(normCandidate.length, normOrigin.length);
-            const levenshteinSimilarity =
-                minLength === 0
-                    ? 0
-                    : Math.max(0, 1 - Levenshtein.get(normOrigin, normCandidate) / minLength);
-            const similarity =
-                minLength === 0
-                    ? 0
-                    : Math.max(
-                          stringSimilarity.compareTwoStrings(normOrigin, normCandidate),
-                          levenshteinSimilarity
-                      );
-            if (similarity >= config.recommendation.relevantThreshold) {
+            let similarity = 0;
+            if (minLength > 0) {
+                const stringScore = stringSimilarity.compareTwoStrings(normOrigin, normCandidate);
+                // Levenshtein distance is at least |len(a) - len(b)|, so this is a strict upper bound
+                // on levenshteinSimilarity; skip DP allocation when it cannot affect inclusion or score.
+                const levenshteinUpperBound = Math.max(
+                    0,
+                    1 - Math.abs(normOrigin.length - normCandidate.length) / minLength
+                );
+                if (levenshteinUpperBound > stringScore && levenshteinUpperBound >= threshold) {
+                    const levenshteinSimilarity = Math.max(
+                        0,
+                        1 - Levenshtein.get(normOrigin, normCandidate) / minLength
+                    );
+                    similarity = Math.max(stringScore, levenshteinSimilarity);
+                } else {
+                    similarity = stringScore;
+                }
+            }
+            if (similarity >= threshold) {
                 titleMatches.push({
                     id: candidate.id,
                     similarity,

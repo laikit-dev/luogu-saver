@@ -13,7 +13,7 @@ router.get('/query/:type/:id', async (ctx: Context) => {
         ctx.body = { error: 'Invalid type' };
         return;
     }
-    const censorships = await CensorshipService.getCensorshipsByTypeAndId(type, id);
+    const censorships = await CensorshipService.getLatestCensorshipByTypeAndId(type, id);
     if (!censorships) {
         ctx.fail(404, 'Censorship not found');
         return;

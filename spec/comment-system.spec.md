@@ -34,7 +34,12 @@ Table name: `article_comment`.
 | `content`      | MEDIUMTEXT      | NOT NULL        | Plain-text comment body                |
 | `comment_time` | BIGINT          | NOT NULL        | Original Luogu timestamp, unix seconds |
 
-`author_id` joins to the `user` table. Comment authors are upserted into `user` via the inline path (`buildUser` / `upsertLuoguUser`) so their colors, certification levels, and badge text are available, exactly like article authors.
+`author_id` joins to the `user` table. Comment authors are upserted into `user` via the inline path (`buildUser` / `upsertLuoguUsers`) so their colors, certification levels, and badge text are available, exactly like article authors.
+
+Table `article_comment` SHALL define indexes:
+
+- `idx_article_comment_article` on (`article_id`) (used by `SiteStatsService` index-only counts)
+- `idx_article_comment_article_time_id` on (`article_id`, `comment_time`, `id`) (covering keyset pagination order)
 
 The `article` table gains one nullable column `comments_fetched_at DATETIME`, written ONLY by the comment handler and by peer import (section 5.3). Index `idx_article_comments_fetched_at_id (comments_fetched_at, id)` serves the peering feed. The article save path never touches it (it is absent from `saveLuoguArticle`'s `incomingData` and `defaults`), so re-saving an article does not reset comment staleness.
 
@@ -52,12 +57,12 @@ A new `SaveTarget.COMMENTS` value and a `CommentsHandler` registered on the save
 
 1. Validate `targetId` is a 1–8 char alphanumeric article lid; reject otherwise with `UnrecoverableError`.
 2. Read `metadata.forceUpdate`; it is true only when the value is exactly boolean `true`.
-3. Load the article without cache and call `CommentService.isCommentsStale(article)`.
+3. Load article metadata (`ArticleService.getArticleAccessMeta(lid)`) without `content` or `author` join and call `CommentService.isCommentsStale(article)`.
 4. If `forceUpdate=false` and comments are not stale, return `{ skipNextStep: true, data: { text: '' } }` without fetching Luogu, without writing comment rows, and without emitting a websocket event.
 5. Page through `/article/{lid}/replies?sort=` using `C3vkMode.MODERN`, following the `after` cursor (last comment id of each page), stopping when `replySlice` is empty, the cursor fails to advance, or `COMMENTS_MAX_PAGES` is reached. Duplicate comment ids are de-duplicated defensively.
-6. Upsert every distinct comment author into `user` via `buildUser` / `upsertLuoguUser`.
+6. Bulk-upsert every distinct comment author into `user` via `buildUser` / `UserService.upsertLuoguUsers`.
 7. Map entries to `LuoguComment` (`{ id, authorId, time, content }`), defined by `packages/backend/src/services/comment.service.ts` beside `saveLuoguComments`.
-8. Call `CommentService.saveLuoguComments(lid, comments)`, which transactionally replaces the article's full comment set and bumps `comments_fetched_at`.
+8. Call `CommentService.saveLuoguComments(lid, comments)`, which transactionally replaces the article's full comment set, bumps `comments_fetched_at`, and evicts Redis key `article:${lid}` after commit.
 9. Emit Socket.IO event `article:{lid}:comments-updated` to room `article_{lid}`.
 10. Return `{ skipNextStep: false, data: { text: '' } }` (single-step task, no downstream consumers).
 

@@ -122,6 +122,60 @@ export class UserService {
         return user;
     }
 
+    /**
+     * Bulk inline author upsert that partitions rows by whether `badge` is specified so
+     * omitted badges never overwrite existing stored badges on conflict.
+     */
+    static async upsertLuoguUsers(items: Partial<User>[], manager?: EntityManager): Promise<void> {
+        if (items.length === 0) return;
+
+        const repository = getServiceRepository<User>(User, manager);
+        const deduplicated = new Map<number, Partial<User>>();
+
+        for (const data of items) {
+            if (data.id === undefined) {
+                throw new Error('User ID is required');
+            }
+            const badge = normalizeBadge(data.badge);
+            const prev = deduplicated.get(data.id);
+            const effectiveBadge = badge !== undefined ? badge : prev?.badge;
+            deduplicated.set(data.id, {
+                id: data.id,
+                name: data.name,
+                color: data.color,
+                ccfLevel: data.ccfLevel ?? 0,
+                xcpcLevel: data.xcpcLevel ?? 0,
+                ...(effectiveBadge === undefined ? {} : { badge: effectiveBadge })
+            });
+        }
+
+        const withBadge: User[] = [];
+        const withoutBadge: User[] = [];
+        const cacheKeys: string[] = [];
+
+        for (const [id, restricted] of deduplicated) {
+            const entity = repository.create(restricted);
+            if ('badge' in restricted) {
+                withBadge.push(entity);
+            } else {
+                withoutBadge.push(entity);
+            }
+            cacheKeys.push(`user:${id}`);
+        }
+
+        const CHUNK_SIZE = 100;
+        for (const group of [withBadge, withoutBadge]) {
+            for (let i = 0; i < group.length; i += CHUNK_SIZE) {
+                await repository.upsert(group.slice(i, i + CHUNK_SIZE), {
+                    conflictPaths: ['id'],
+                    skipUpdateIfNoValuesChanged: true
+                });
+            }
+        }
+
+        await evictCache(cacheKeys);
+    }
+
     /*
      * Own the transaction so conflict retries and cache eviction follow its commit.
      * Inline author summaries never enter this full-profile history path.

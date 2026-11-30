@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     indexSearch: vi.fn(),
@@ -60,6 +60,9 @@ vi.mock('@/lib/logger', () => ({
 import { SearchService } from '../src/services/search.service';
 
 describe('SearchService default hybrid semantic search', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
     beforeEach(() => {
         vi.clearAllMocks();
         SearchService.clearQueryEmbeddingCache();
@@ -238,5 +241,63 @@ describe('SearchService default hybrid semantic search', () => {
         expect(res.total).toBe(1);
         expect(res.hits.map(h => h.id)).toEqual(['fallback-1']);
         expect(mocks.warn).toHaveBeenCalled();
+    });
+
+    it('aborts the embedding at 2500ms and returns lexical results without a lingering timer', async () => {
+        vi.useFakeTimers();
+        mocks.indexSearch.mockResolvedValue({ hits: [], totalHits: 0, processingTimeMs: 1 });
+        const started = Promise.withResolvers<AbortSignal>();
+        mocks.embedding.mockImplementation((_query: string, options: { signal: AbortSignal }) => {
+            started.resolve(options.signal);
+            return new Promise((_resolve, reject) => {
+                options.signal.addEventListener('abort', () => reject(new Error('Aborted')), {
+                    once: true
+                });
+            });
+        });
+        const searching = SearchService.searchArticles({ q: 'timeout query' });
+        const signal = await started.promise;
+        expect(signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(2500);
+        expect((await searching).hits).toEqual([]);
+        expect(signal.aborted).toBe(true);
+        expect(mocks.getNearestArticleCandidates).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('requests no vector documents and formats only returned Unicode highlights', async () => {
+        mocks.indexSearch.mockResolvedValue({
+            hits: Array.from({ length: 60 }, (_, index) => ({
+                id: `hit-${index}`,
+                summary: '😀'.repeat(300),
+                _formatted: { summary: `<mark>${'😀'.repeat(300)}</mark>` }
+            })),
+            totalHits: 60,
+            processingTimeMs: 1
+        });
+        mocks.embedding.mockResolvedValue({ embedding: [1, 0] });
+        mocks.getNearestArticleCandidates.mockResolvedValue([]);
+        const format = vi.spyOn(SearchService as any, 'truncateMarkedText');
+        try {
+            const result = await SearchService.searchArticles({ q: 'unicode', page: 2, limit: 5 });
+            expect(result.hits.map(hit => hit.id)).toEqual([
+                'hit-5',
+                'hit-6',
+                'hit-7',
+                'hit-8',
+                'hit-9'
+            ]);
+            expect(result.hits[0].summary).toBe(`${'😀'.repeat(220)}...`);
+            expect(result.hits[0].formatted?.summary).toBe(`<mark>${'😀'.repeat(260)}</mark>...`);
+            expect(format).toHaveBeenCalledTimes(5);
+            expect(mocks.getNearestArticleCandidates).toHaveBeenCalledWith(
+                [1, 0],
+                40,
+                undefined,
+                false
+            );
+        } finally {
+            format.mockRestore();
+        }
     });
 });

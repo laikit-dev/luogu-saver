@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { Task as TaskEntity } from '@/entities/task';
 import { Workflow } from '@/entities/workflow';
 import { getQueueByName } from '@/lib/queue-factory';
@@ -255,7 +256,10 @@ export class WorkflowScheduler {
         const fatherIds = Object.values(runtimeTask.fatherIds || {});
         if (fatherIds.length === 0) return true;
 
-        const fatherRows = await getServiceRepository<TaskEntity>(TaskEntity).findByIds(fatherIds);
+        const fatherRows = await getServiceRepository<TaskEntity>(TaskEntity).find({
+            where: { id: In(fatherIds) },
+            select: ['id', 'status']
+        });
         const statusById = new Map(fatherRows.map(task => [task.id, task.status]));
         return fatherIds.every(fatherId => statusById.get(fatherId) === TaskStatus.COMPLETED);
     }

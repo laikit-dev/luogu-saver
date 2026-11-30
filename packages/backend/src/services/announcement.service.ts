@@ -1,4 +1,7 @@
 import { Announcement } from '@/entities/announcement';
+import { evictCache } from '@/decorators/cache-evict';
+import { redisClient } from '@/lib/redis';
+import { logger } from '@/lib/logger';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { sanitizeSiteHtml } from '@/utils/html-sanitizer';
 export type AnnouncementInput = {
@@ -18,12 +21,41 @@ export type AnnouncementResponse = {
 
 const ANNOUNCEMENT_ID = 1;
 const DEFAULT_TITLE = '公告';
+const PUBLIC_ANNOUNCEMENT_CACHE_KEY = 'announcement:public';
+const PUBLIC_ANNOUNCEMENT_CACHE_TTL_SECONDS = 300;
 
 export class AnnouncementService {
     static async getPublicAnnouncement(): Promise<AnnouncementResponse | null> {
+        try {
+            const cached = await redisClient.get(PUBLIC_ANNOUNCEMENT_CACHE_KEY);
+            if (cached !== null) {
+                const parsed = JSON.parse(cached) as AnnouncementResponse | null;
+                if (!parsed) return null;
+                return {
+                    ...parsed,
+                    updatedAt: parsed.updatedAt ? new Date(parsed.updatedAt) : undefined
+                };
+            }
+        } catch (error) {
+            logger.error({ error }, 'Failed to read public announcement cache');
+        }
+
         const announcement = await this.getStoredAnnouncement();
-        if (!announcement || !announcement.enabled) return null;
-        return this.toResponse(announcement, false);
+        const response =
+            !announcement || !announcement.enabled ? null : this.toResponse(announcement, false);
+
+        redisClient
+            .set(
+                PUBLIC_ANNOUNCEMENT_CACHE_KEY,
+                JSON.stringify(response),
+                'EX',
+                PUBLIC_ANNOUNCEMENT_CACHE_TTL_SECONDS
+            )
+            .catch(error => {
+                logger.error({ error }, 'Failed to write public announcement cache');
+            });
+
+        return response;
     }
 
     static async getAdminAnnouncement(): Promise<AnnouncementResponse> {
@@ -47,6 +79,7 @@ export class AnnouncementService {
         announcement.enabled = Boolean(input.enabled);
 
         await getServiceRepository<Announcement>(Announcement).save(announcement);
+        await evictCache(PUBLIC_ANNOUNCEMENT_CACHE_KEY);
         return this.toResponse(announcement, true);
     }
 

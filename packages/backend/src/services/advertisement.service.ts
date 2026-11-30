@@ -1,4 +1,6 @@
 import { Advertisement } from '@/entities/advertisement';
+import { Cacheable } from '@/decorators/cacheable';
+import { evictCache } from '@/decorators/cache-evict';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 
 type AdvertisementInput = {
@@ -95,9 +97,11 @@ export class AdvertisementService {
             if (deleteIds.length > 0) await repository.delete(deleteIds);
         });
 
+        await evictCache('advertisement:current');
         return await this.getAdminAdvertisements();
     }
 
+    @Cacheable(300, () => 'advertisement:current')
     static async getCurrentAdvertisements(): Promise<CurrentAdvertisementItem[]> {
         const rows = await getServiceRepository<Advertisement>(Advertisement).find({
             where: { enabled: true },

@@ -28,9 +28,9 @@ It SHALL create worker hosts:
 | `search`  | `QUEUE_NAMES[search]` | no         | `config.queue.search.concurrencyLimit` |
 | `read`    | `QUEUE_NAMES[read]`   | no         | `config.queue.read.concurrencyLimit`   |
 
-After host creation, bootstrap SHALL register `SIGINT` and `SIGTERM` handlers that stop workflow cleanup, close all worker hosts, and exit process with code `0`.
+After host creation, bootstrap SHALL register `SIGINT` and `SIGTERM` handlers that stop workflow cleanup, stop and flush the article view-count flusher (`ArticleService.stopViewCountFlusher()`), close all worker hosts, and exit process with code `0`.
 
-Bootstrap SHALL call `FlowManager.startRecoveryInBackground()` and `WorkflowCleanupService.start()` before logging `Worker hosts initialized and running.`. It SHALL NOT start article discovery, RAG workers, or archive digest scheduling.
+Bootstrap SHALL call `FlowManager.startRecoveryInBackground()`, `WorkflowCleanupService.start()`, and `ArticleService.startViewCountFlusher()` before logging `Worker hosts initialized and running.`. It SHALL NOT start article discovery, RAG workers, or archive digest scheduling.
 
 ## 3. PointGuard
 

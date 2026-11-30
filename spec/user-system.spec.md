@@ -98,7 +98,7 @@ Pausing retains public history; re-enabling records on the next full-profile sav
 
 ## 3. Upsert Semantics (from Luogu UserSummary)
 
-Inline content handlers (article, paste, comments) call `UserService.upsertLuoguUser(data)` with the result of `buildUser(luoguUser)`.
+Inline content handlers (article, paste, comments) call `UserService.upsertLuoguUser(data)` or `UserService.upsertLuoguUsers(items)` with the result of `buildUser(luoguUser)`.
 
 `buildUser(user: UserSummary): Partial<User>` MUST produce:
 
@@ -147,6 +147,15 @@ Same query as `getUserById` but bypasses the cache.
 ### 4.3 `upsertLuoguUser(data: Partial<User>, manager?): Promise<User>`
 
 Behavior defined in Section 3.
+
+### 4.3.1 `upsertLuoguUsers(items: Partial<User>[], manager?): Promise<void>`
+
+Bulk inline author upsert preserving identical Section 3 semantics:
+
+1. Ignore empty input. Require every entry to have `id` defined. Deduplicate by `id` in last-write-wins order while preserving an earlier non-`undefined` `badge` when a later entry for the same `id` omits `badge`.
+2. Partition deduplicated normalized rows into entries with explicit `badge` updates (`string | null`) and entries omitting `badge` (`undefined`) so TypeORM upserts never clobber existing badges when omitted.
+3. Upsert each partition in chunks of at most 100 rows on `conflictPaths: ['id']` with `skipUpdateIfNoValuesChanged: true`.
+4. Evict all affected unique `user:{id}` keys in one `evictCache(keys)` call.
 
 ### 4.4 `saveLuoguUserProfile(data: { uid; name; color; ccfLevel; xcpcLevel; badge?; slogan; introduction; prizes }): Promise<{ user: User; changed: boolean; recorded: boolean }>`
 
@@ -306,7 +315,7 @@ UIDs and versions SHALL be integers in `1..4294967295`; malformed inputs return 
 
 ## 7. Invariants
 
-1. The inline content path (`buildUser` → `upsertLuoguUser`) never writes `prizes` or `profile_fetched_at`.
+1. The inline content path (`buildUser` → `upsertLuoguUser` / `upsertLuoguUsers`) never writes `prizes` or `profile_fetched_at`.
 2. The profile task path (`ProfileHandler` → `saveLuoguUserProfile`) atomically writes the normalized full profile and fetch timestamp together with any recorded snapshot.
 3. `ccf_level` and `xcpc_level` are non-null integers with default `0`; missing upstream values map to `0`.
 4. The user cache is evicted after successful full-profile/history-control transaction commits; rollback does not evict it.
