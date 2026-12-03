@@ -34,12 +34,11 @@ function parseOwnedUid(ctx: Context): number | null {
 
 async function dispatchProfileRefresh(uid: number): Promise<string | null> {
     try {
-        const task = await TaskService.createTask(TaskType.SAVE, {
+        const task = await TaskService.createAndDispatchTask(TaskType.SAVE, {
             target: SaveTarget.PROFILE,
             targetId: String(uid),
             metadata: {}
         });
-        await TaskService.dispatchTask(task.id);
         return task.id;
     } catch (error) {
         logger.error({ error, uid }, 'Failed to dispatch profile refresh task');

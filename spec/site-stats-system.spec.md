@@ -151,10 +151,10 @@ interface SiteStatsOverviewResponse {
    `user`, `article_history`, `article_comment`, and `paste` by using covering secondary indexes:
     - Combine `categories` and `topProblems` into one index-only scan on
       `idx_articles_stats_category_pid (deleted, category, solution_for_pid, view_count, upvote, favor_count)`.
-    - Compute `recentDailyArchives` via an index-only scan on
-      `idx_articles_author_deleted_created_at_id` rather than `idx_created_at` bookmark lookups.
-    - Combine `publishYearDistribution` and `publishHourDistribution` into one index-only scan on
-      `idx_articles_author_deleted_publish_time_id`.
+    - Compute `recentDailyArchives` via a covering index range scan on
+      `idx_articles_deleted_created_at (deleted, created_at)` rather than scanning all articles.
+    - Combine `publishYearDistribution` and `publishHourDistribution` into one covering index range
+      scan on `idx_articles_deleted_publish_time (deleted, publish_time)`.
     - Compute `topAuthors` via one index-only scan on
       `idx_articles_stats_author_metrics (deleted, author_id, upvote, view_count)` returning the top
       10 authors ordered by `article_count DESC, total_upvotes DESC, author_id ASC`, left-joined to
@@ -177,8 +177,9 @@ interface SiteStatsOverviewResponse {
       the cached entry immediately without querying MariaDB.
     - When a cached entry exists and is stale (`age >= 3600_000` or unparseable `generatedAt`),
       return the stale entry immediately and trigger at most one background refresh guarded by both
-      an in-process single-flight promise and a Redis lock key `stats:overview:refresh_lock`
-      (`SET ... EX 300 NX`). If another process holds the lock, the background refresh SHALL skip
+      an in-process single-flight promise and a token-owned Redis lock key
+      `stats:overview:refresh_lock` (`SET ... PX 300000 NX`, released only when the lock value matches
+      the caller's token). If another process holds the lock, the background refresh SHALL skip
       querying MariaDB.
     - When no cached entry exists in Redis, fall back to any in-process cached snapshot if present
       (using the same freshness/SWR rule); otherwise run the single-flight computation and await it.

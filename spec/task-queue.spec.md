@@ -134,10 +134,8 @@ Role requirement: `UserRole.ADMIN`.
 **Response:**
 
 - 200: `{ taskId: string }`
-- 400: Invalid request body or missing required fields
+- 400: Invalid request body or missing required fields (including missing/null `payload`)
 - 500: Server error
-
-Current validation reads `payload.target` before verifying that `payload` is an object. If `payload` is absent or null, the endpoint may throw and the response helper may return code `500`.
 
 **Side Effects:**
 
@@ -160,7 +158,7 @@ Query task status.
 
 ## 5. Task Service
 
-### 5.1 createTask(type, payload, target?)
+### 5.1 createTask(type, payload, manager?)
 
 1. Generate an 8-character random string as `task.id`.
 2. Set `status` to `PENDING`.
@@ -168,15 +166,19 @@ Query task status.
 4. If the database rejects the insert because `task.id` already exists, retry ID generation and insert up to 5 total attempts.
 5. Return the created task.
 
-### 5.2 dispatchTask(taskId)
+### 5.2 dispatchTask(taskOrId) and createAndDispatchTask(type, payload, manager?)
 
-1. Load the task from the database.
+`dispatchTask(taskOrId)` SHALL:
+
+1. Accept either an already-loaded `Task` instance or a `taskId` string (loading from the database only when a string ID is passed).
 2. If task not found, throw an error.
 3. Map `task.type` to a queue using `getQueueByType(task.type)`.
 4. If no queue exists for `task.type`, throw an error.
 5. Add one BullMQ job whose name equals `task.type`.
 6. Use `task.id` as the BullMQ job ID.
 7. After adding the BullMQ job, call `ContentRefreshStateService.markActive(task.id, task.type, task.payload)`.
+
+`createAndDispatchTask(type, payload, manager?)` SHALL create the task via `createTask` and immediately dispatch the created `Task` instance via `dispatchTask(task)` without an extra DB read, returning `task`.
 
 ### 5.3 updateTask(taskId, status, info?)
 

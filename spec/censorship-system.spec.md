@@ -23,10 +23,7 @@ Table name: `censorship`.
 
 Indexes:
 
-1. `idx_censor_results_type_target_id` on (`type`, `target_id`).
-2. `idx_censor_results_type_target_id_created_at` on (`type`, `target_id`, `created_at`).
-3. `idx_censor_results_created_at` on (`created_at`).
-4. `idx_censor_results_rating` on (`rating`).
+1. `idx_censor_results_type_target_id_created_at` on (`type`, `target_id`, `created_at`).
 
 ## 3. Target Enum
 

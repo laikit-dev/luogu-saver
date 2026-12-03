@@ -15,13 +15,11 @@ import { logger } from '@/lib/logger';
 import type { Article } from '@/entities/article';
 import { hasRole, UserRole } from '@/shared/permission';
 
-async function getViewableArticle(
+async function getViewableArticleMeta(
     ctx: Context,
     articleId: string,
     allowDeletedForAdmin: boolean = false
-): Promise<Article | null> {
-    // Check authoritative deletion state on MariaDB (PK metadata only, no content/author) before
-    // serving the cached article body so soft-deleted articles can never leak via stale cache.
+): Promise<ArticleAccessMeta | null> {
     const meta = await ArticleService.getArticleAccessMeta(articleId);
     if (!meta) {
         ctx.fail(404, 'Article not found');
@@ -31,6 +29,18 @@ async function getViewableArticle(
         ctx.fail(403, meta.deleteReason || 'Article has been deleted');
         return null;
     }
+    return meta;
+}
+
+async function getViewableArticle(
+    ctx: Context,
+    articleId: string,
+    allowDeletedForAdmin: boolean = false
+): Promise<Article | null> {
+    // Check authoritative deletion state on MariaDB (PK metadata only, no content/author) before
+    // serving the cached article body so soft-deleted articles can never leak via stale cache.
+    const meta = await getViewableArticleMeta(ctx, articleId, allowDeletedForAdmin);
+    if (!meta) return null;
 
     const article = await ArticleService.getArticleById(articleId);
     if (!article) {
@@ -43,30 +53,13 @@ async function getViewableArticle(
     return article;
 }
 
-async function getViewableArticleMeta(
-    ctx: Context,
-    articleId: string
-): Promise<ArticleAccessMeta | null> {
-    const article = await ArticleService.getArticleAccessMeta(articleId);
-    if (!article) {
-        ctx.fail(404, 'Article not found');
-        return null;
-    }
-    if (article.deleted) {
-        ctx.fail(403, article.deleteReason || 'Article has been deleted');
-        return null;
-    }
-    return article;
-}
-
 async function dispatchCommentsRefresh(lid: string): Promise<string | null> {
     try {
-        const task = await TaskService.createTask(TaskType.SAVE, {
+        const task = await TaskService.createAndDispatchTask(TaskType.SAVE, {
             target: SaveTarget.COMMENTS,
             targetId: lid,
             metadata: {}
         });
-        await TaskService.dispatchTask(task.id);
         return task.id;
     } catch (error) {
         logger.error({ error, lid }, 'Failed to dispatch comments refresh task');

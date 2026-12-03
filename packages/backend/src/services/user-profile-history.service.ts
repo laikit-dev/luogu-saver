@@ -71,6 +71,7 @@ export class UserProfileHistoryService {
                 const repository = manager.getRepository(User);
                 const user = await repository.findOne({
                     where: { id: uid },
+                    select: { id: true, profileHistoryEnabled: true },
                     lock: { mode: 'pessimistic_write' }
                 });
                 if (!user) return null;

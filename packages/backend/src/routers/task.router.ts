@@ -10,16 +10,21 @@ import { sanitizePublicTaskResult } from '@/utils/task-result-sanitizer';
 const router = new Router<DefaultState, Context>({ prefix: '/task' });
 
 router.post('/create', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
-    const { type, payload } = ctx.request.body as {
+    const { type, payload } = (ctx.request.body || {}) as {
         type?: TaskType;
         payload?: any;
     };
-    const target = payload.target;
-    if (typeof type !== 'string' || typeof target !== 'string' || typeof payload !== 'object') {
+    const target = payload?.target;
+    if (
+        typeof type !== 'string' ||
+        typeof target !== 'string' ||
+        !payload ||
+        typeof payload !== 'object'
+    ) {
         ctx.fail(400, 'Invalid request body');
         return;
     }
-    if (!type || !target || !payload) {
+    if (!type || !target) {
         ctx.fail(400, 'Type and payload are required');
         return;
     }
@@ -28,8 +33,7 @@ router.post('/create', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
         return;
     }
     try {
-        const task = await TaskService.createTask(type, payload);
-        await TaskService.dispatchTask(task.id);
+        const task = await TaskService.createAndDispatchTask(type, payload);
         ctx.success({ taskId: task.id });
     } catch (error) {
         logger.error({ error }, 'Failed to create task');

@@ -99,7 +99,7 @@ The client SHALL log an error message with field `err` on `error`.
 
 ## 6. Cacheable Decorator
 
-`Cacheable(ttlSeconds, keyGenerator, EntityClass?)` SHALL wrap an async method.
+`Cacheable(ttlSeconds, keyGenerator, EntityClass?, revive?)` SHALL wrap an async method.
 
 Behavior:
 
@@ -107,13 +107,14 @@ Behavior:
 2. Compute `cacheKey = keyGenerator(...args)`.
 3. Attempt `redisClient.get(cacheKey)`.
 4. If a cached string exists, parse it as JSON.
-5. If `EntityClass` exists, return `plainToInstance(EntityClass, parsedResult)`.
-6. If `EntityClass` is absent, return the parsed result.
-7. If Redis read or JSON parse throws, log the error and continue to the original method.
-8. If an in-process computation for the same `cacheKey` is already in flight, await and return that in-flight promise (applying `EntityClass` hydration only on Redis cache hits, not altering the in-flight return value) instead of executing the original method concurrently.
-9. Otherwise call the original method, register its promise in the in-flight map for `cacheKey`, and remove the entry in `finally` regardless of fulfillment or rejection so failures are never cached.
-10. If the original result is not `undefined`, write it as JSON with `EX ttlSeconds`.
-11. Redis write failures are not awaited by the caller and do not change the method return value.
+5. If `revive` is provided, call `revive(parsedResult)`. When it returns a value other than `undefined`, return that revived value immediately; when it returns `undefined`, treat the cache entry as invalid and fall through to the original method.
+6. Otherwise, if `EntityClass` exists, return `plainToInstance(EntityClass, parsedResult)`.
+7. Otherwise return the parsed result.
+8. If Redis read or JSON parse throws, log the error and continue to the original method.
+9. If an in-process computation for the same `cacheKey` is already in flight, await and return that in-flight promise (applying `revive` / `EntityClass` hydration only on Redis cache hits, not altering the in-flight return value) instead of executing the original method concurrently.
+10. Otherwise call the original method, register its promise in the in-flight map for `cacheKey`, and remove the entry in `finally` regardless of fulfillment or rejection so failures are never cached.
+11. If the original result is not `undefined`, write it as JSON with `EX ttlSeconds`.
+12. Redis write failures are not awaited by the caller and do not change the method return value.
 
 `false`, `0`, the empty string, and `null` SHALL be cached. Only `undefined` SHALL not be cached.
 
@@ -188,15 +189,19 @@ wrapped in `driverError`.
 
 ## 11. Hashed Content Helper
 
+`withPreservedUpdatedAt(manager, entity, values)` SHALL return a shallow copy of `values` that assigns the entity's `@UpdateDateColumn` to a raw SQL self-assignment (`() => escapedColumn`) when an update-date column exists, preventing `UPDATE` statements from advancing `updated_at`.
+
+`recordSkippedContentCheck(manager, entity, id, checkedAt, rawPublishTime, existingPublishTime)` SHALL execute a single `UPDATE ... WHERE id = :id` with `withPreservedUpdatedAt` setting `checkedAt`, and additionally setting `publishTime = normalizePublishTime(rawPublishTime)` when `existingPublishTime == null` and the normalized publish time is non-null.
+
 `saveHashedContent(options)` SHALL:
 
 1. Compute SHA-256 hex hash over `options.content`.
-2. Perform an unlocked existence read using `id`, `contentHash`, and `options.comparisonFields` only.
+2. Perform an unlocked existence read using `id`, `contentHash`, `publishTime`, and `options.comparisonFields` only.
 3. If no row exists, attempt an insert without first acquiring a gap lock.
 4. If the insert succeeds, return `{ skipped: false, entity }`.
 5. If the insert reports a duplicate key, continue through the existing-row path.
 6. Load the existing row by `options.id` with a pessimistic write lock, selecting only `id`,
-   `contentHash`, and `options.comparisonFields`.
+   `contentHash`, `publishTime`, and `options.comparisonFields`.
 7. Use `options.isUnchanged(entity, hash)` when provided; otherwise compare `entity.contentHash === hash`.
 8. If `forceUpdate` is not true and the existing entity is unchanged, return `{ skipped: true, entity }` without saving.
 9. Update the row with `options.incomingData`, `id`, `content`, and `contentHash`.

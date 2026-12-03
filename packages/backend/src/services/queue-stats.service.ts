@@ -44,23 +44,26 @@ export class QueueStatsService {
         const queues = await Promise.all(
             (Object.keys(QUEUE_NAMES) as TaskType[]).map(async taskType => {
                 const queue = getQueueByName(QUEUE_NAMES[taskType]).queue;
-                const counts = await queue.getJobCounts(
-                    'waiting',
-                    'active',
-                    'delayed',
-                    'completed',
-                    'failed',
-                    'paused',
-                    'prioritized',
-                    'waiting-children'
-                );
+                const [counts, isPaused] = await Promise.all([
+                    queue.getJobCounts(
+                        'waiting',
+                        'active',
+                        'delayed',
+                        'completed',
+                        'failed',
+                        'paused',
+                        'prioritized',
+                        'waiting-children'
+                    ),
+                    queue.isPaused()
+                ]);
 
                 return {
                     name: QUEUE_NAMES[taskType],
                     taskType,
                     label: QUEUE_LABELS[taskType],
                     concurrency: QUEUE_CONCURRENCY[taskType],
-                    isPaused: await queue.isPaused(),
+                    isPaused,
                     counts: {
                         waiting: counts.waiting || 0,
                         active: counts.active || 0,

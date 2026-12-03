@@ -18,6 +18,7 @@ export type DeletionRequestHandlerKind = 'user' | 'system';
 @Index('idx_deletion_request_status_created_at', ['status', 'createdAt'])
 @Index('idx_deletion_request_target', ['targetType', 'targetId'])
 @Index('idx_deletion_request_requester_created_at', ['requesterId', 'createdAt'])
+@Index('idx_deletion_request_created_at_id', ['createdAt', 'id'])
 export class DeletionRequest extends BaseEntity {
     @PrimaryGeneratedColumn({ type: 'int', unsigned: true })
     id: number;

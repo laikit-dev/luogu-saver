@@ -1,10 +1,10 @@
 import { RegisteredUser } from '@/entities/registered-user';
-import { Not } from 'typeorm';
 import crypto from 'crypto';
 import { normalizeUserRole, ROLE_DEFAULT, type UserRole } from '@/shared/permission';
 import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { evictCache } from '@/decorators/cache-evict';
+import { isDuplicateKeyError } from '@/utils/db-errors';
 
 const TOKEN_CACHE_TTL_SECONDS = 60;
 const TOKEN_VERSION_TTL_SECONDS = 3600;
@@ -74,16 +74,13 @@ type CpOAuthRegisteredUserData = {
     avatarUrl?: string;
 };
 
-export class RegisteredUserService {
-    private static isDuplicateKeyError(error: unknown): boolean {
-        return (
-            typeof error === 'object' &&
-            error !== null &&
-            'code' in error &&
-            (error as { code?: string }).code === 'ER_DUP_ENTRY'
-        );
-    }
+function duplicateLuoguBoundError() {
+    return Object.assign(new Error('Luogu account is already bound to another CP OAuth account'), {
+        callbackCode: 'luogu_account_already_bound' as const
+    });
+}
 
+export class RegisteredUserService {
     static async upsertCpOAuthUser(data: CpOAuthRegisteredUserData): Promise<RegisteredUser> {
         if (!data.cpOAuthSub) throw new Error('CP OAuth sub is required');
         if (!Number.isInteger(data.luoguUid) || data.luoguUid <= 0) {
@@ -91,21 +88,18 @@ export class RegisteredUserService {
         }
 
         const repository = RegisteredUser.getRepository();
-        const duplicateLuoguUid = await repository.findOne({
-            where: {
-                luoguUid: data.luoguUid,
-                cpOAuthSub: Not(data.cpOAuthSub)
-            }
+        const matches = await repository.find({
+            where: [{ cpOAuthSub: data.cpOAuthSub }, { luoguUid: data.luoguUid }]
         });
-
-        if (duplicateLuoguUid) {
-            throw Object.assign(
-                new Error('Luogu account is already bound to another CP OAuth account'),
-                { callbackCode: 'luogu_account_already_bound' }
-            );
+        if (
+            matches.some(
+                row => row.luoguUid === data.luoguUid && row.cpOAuthSub !== data.cpOAuthSub
+            )
+        ) {
+            throw duplicateLuoguBoundError();
         }
 
-        const existing = await repository.findOne({ where: { cpOAuthSub: data.cpOAuthSub } });
+        const existing = matches.find(row => row.cpOAuthSub === data.cpOAuthSub);
         const registeredUser = repository.create({
             id: existing?.id,
             cpOAuthSub: data.cpOAuthSub,
@@ -119,11 +113,8 @@ export class RegisteredUserService {
         try {
             await repository.upsert(registeredUser, ['cpOAuthSub']);
         } catch (error) {
-            if (this.isDuplicateKeyError(error)) {
-                throw Object.assign(
-                    new Error('Luogu account is already bound to another CP OAuth account'),
-                    { callbackCode: 'luogu_account_already_bound' }
-                );
+            if (isDuplicateKeyError(error)) {
+                throw duplicateLuoguBoundError();
             }
             throw error;
         }

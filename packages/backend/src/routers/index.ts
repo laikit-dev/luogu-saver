@@ -23,25 +23,31 @@ import { DefaultState, Context } from 'koa';
 
 const router = new Router<DefaultState, Context>();
 
-router.use(articleRouter.routes(), articleRouter.allowedMethods());
-router.use(pasteRouter.routes(), pasteRouter.allowedMethods());
-router.use(plazaRouter.routes(), plazaRouter.allowedMethods());
-router.use(taskRouter.routes(), taskRouter.allowedMethods());
-router.use(workflowRouter.routes(), workflowRouter.allowedMethods());
-router.use(censorshipRouter.routes(), censorshipRouter.allowedMethods());
-router.use(tokenRouter.routes(), tokenRouter.allowedMethods());
-router.use(authRouter.routes(), authRouter.allowedMethods());
-router.use(userRouter.routes(), userRouter.allowedMethods());
-router.use(searchRouter.routes(), searchRouter.allowedMethods());
-router.use(adminRouter.routes(), adminRouter.allowedMethods());
-router.use(statsRouter.routes(), statsRouter.allowedMethods());
-router.use(judgementRouter.routes(), judgementRouter.allowedMethods());
-router.use(announcementRouter.routes(), announcementRouter.allowedMethods());
-router.use(advertisementRouter.routes(), advertisementRouter.allowedMethods());
-router.use(notificationRouter.routes(), notificationRouter.allowedMethods());
-router.use(deletionRequestRouter.routes(), deletionRequestRouter.allowedMethods());
-router.use(userNotificationRouter.routes(), userNotificationRouter.allowedMethods());
-router.use(archiveRouter.routes(), archiveRouter.allowedMethods());
-router.use(peerRouter.routes(), peerRouter.allowedMethods());
+const SUB_ROUTERS = [
+    articleRouter,
+    pasteRouter,
+    plazaRouter,
+    taskRouter,
+    workflowRouter,
+    censorshipRouter,
+    tokenRouter,
+    authRouter,
+    userRouter,
+    searchRouter,
+    adminRouter,
+    statsRouter,
+    judgementRouter,
+    announcementRouter,
+    advertisementRouter,
+    notificationRouter,
+    deletionRequestRouter,
+    userNotificationRouter,
+    archiveRouter,
+    peerRouter
+];
+
+for (const subRouter of SUB_ROUTERS) {
+    router.use(subRouter.routes(), subRouter.allowedMethods());
+}
 
 export default router;

@@ -1,9 +1,9 @@
 import { Announcement } from '@/entities/announcement';
+import { Cacheable } from '@/decorators/cacheable';
 import { evictCache } from '@/decorators/cache-evict';
-import { redisClient } from '@/lib/redis';
-import { logger } from '@/lib/logger';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { sanitizeSiteHtml } from '@/utils/html-sanitizer';
+
 export type AnnouncementInput = {
     title?: unknown;
     content?: unknown;
@@ -25,37 +25,21 @@ const PUBLIC_ANNOUNCEMENT_CACHE_KEY = 'announcement:public';
 const PUBLIC_ANNOUNCEMENT_CACHE_TTL_SECONDS = 300;
 
 export class AnnouncementService {
+    @Cacheable(
+        PUBLIC_ANNOUNCEMENT_CACHE_TTL_SECONDS,
+        () => PUBLIC_ANNOUNCEMENT_CACHE_KEY,
+        undefined,
+        parsed =>
+            parsed
+                ? {
+                      ...parsed,
+                      updatedAt: parsed.updatedAt ? new Date(parsed.updatedAt) : undefined
+                  }
+                : null
+    )
     static async getPublicAnnouncement(): Promise<AnnouncementResponse | null> {
-        try {
-            const cached = await redisClient.get(PUBLIC_ANNOUNCEMENT_CACHE_KEY);
-            if (cached !== null) {
-                const parsed = JSON.parse(cached) as AnnouncementResponse | null;
-                if (!parsed) return null;
-                return {
-                    ...parsed,
-                    updatedAt: parsed.updatedAt ? new Date(parsed.updatedAt) : undefined
-                };
-            }
-        } catch (error) {
-            logger.error({ error }, 'Failed to read public announcement cache');
-        }
-
         const announcement = await this.getStoredAnnouncement();
-        const response =
-            !announcement || !announcement.enabled ? null : this.toResponse(announcement, false);
-
-        redisClient
-            .set(
-                PUBLIC_ANNOUNCEMENT_CACHE_KEY,
-                JSON.stringify(response),
-                'EX',
-                PUBLIC_ANNOUNCEMENT_CACHE_TTL_SECONDS
-            )
-            .catch(error => {
-                logger.error({ error }, 'Failed to write public announcement cache');
-            });
-
-        return response;
+        return !announcement || !announcement.enabled ? null : this.toResponse(announcement, false);
     }
 
     static async getAdminAnnouncement(): Promise<AnnouncementResponse> {
@@ -71,10 +55,10 @@ export class AnnouncementService {
     }
 
     static async updateAnnouncement(input: AnnouncementInput): Promise<AnnouncementResponse> {
-        const existing = await this.getStoredAnnouncement();
-        const announcement = existing || Announcement.create({ id: ANNOUNCEMENT_ID });
+        const announcement =
+            (await this.getStoredAnnouncement()) || Announcement.create({ id: ANNOUNCEMENT_ID });
 
-        announcement.title = this.normalizeTitle(input.title);
+        announcement.title = String(input.title ?? '').trim() || DEFAULT_TITLE;
         announcement.content = sanitizeSiteHtml(input.content);
         announcement.enabled = Boolean(input.enabled);
 
@@ -87,11 +71,6 @@ export class AnnouncementService {
         return await getServiceRepository<Announcement>(Announcement).findOne({
             where: { id: ANNOUNCEMENT_ID }
         });
-    }
-
-    private static normalizeTitle(value: unknown): string {
-        const title = String(value ?? '').trim();
-        return title || DEFAULT_TITLE;
     }
 
     private static toResponse(

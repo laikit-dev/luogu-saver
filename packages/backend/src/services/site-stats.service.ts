@@ -2,6 +2,7 @@ import { AppDataSource } from '@/data-source';
 import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { runWithConcurrency } from '@/utils/concurrency';
+import { acquireRedisLock, releaseRedisLock } from '@/utils/redis-lock';
 
 export const SITE_STATS_CACHE_KEY = 'stats:overview';
 export const SITE_STATS_REFRESH_LOCK_KEY = 'stats:overview:refresh_lock';
@@ -105,58 +106,42 @@ export interface SiteStatsOverviewResponse {
     topArticlesByView: TopArticleStatItem[];
 }
 
-type CountRow = { count: string | number };
-
+type Num = string | number;
+type CountRow = { count: Num };
 type CategoryProblemRow = {
-    category: string | number;
+    category: Num;
     pid: string | null;
-    count: string | number;
-    total_views: string | number;
-    total_upvotes: string | number;
-    total_favors: string | number;
+    count: Num;
+    total_views: Num;
+    total_upvotes: Num;
+    total_favors: Num;
 };
-
-type DailyRow = {
-    day: string;
-    count: string | number;
-};
-
-type PublishTimeRow = {
-    year: string | number;
-    hour: string | number;
-    count: string | number;
-};
-
-type UserEcoRow = {
-    color: string | null;
-    level: string | number | null;
-    count: string | number;
-};
-
+type DailyRow = { day: string; count: Num };
+type PublishTimeRow = { year: Num; hour: Num; count: Num };
+type UserEcoRow = { color: string | null; level: Num | null; count: Num };
 type TopAuthorRow = {
-    id: string | number;
+    id: Num;
     name: string | null;
     color: string | null;
-    ccf_level: string | number | null;
-    xcpc_level: string | number | null;
+    ccf_level: Num | null;
+    xcpc_level: Num | null;
     badge: string | null;
-    article_count: string | number;
-    total_upvotes: string | number;
-    total_views: string | number;
+    article_count: Num;
+    total_upvotes: Num;
+    total_views: Num;
 };
-
 type TopArticleRow = {
     id: string;
     title: string;
-    category: string | number;
-    upvote: string | number;
-    favor_count: string | number;
-    view_count: string | number;
-    author_id: string | number | null;
+    category: Num;
+    upvote: Num;
+    favor_count: Num;
+    view_count: Num;
+    author_id: Num | null;
     author_name: string | null;
     author_color: string | null;
-    author_ccf_level: string | number | null;
-    author_xcpc_level: string | number | null;
+    author_ccf_level: Num | null;
+    author_xcpc_level: Num | null;
     author_badge: string | null;
 };
 
@@ -165,6 +150,28 @@ function formatLocalDate(date: Date): string {
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+}
+
+function incMap<K>(map: Map<K, number>, key: K, delta: number): void {
+    map.set(key, (map.get(key) ?? 0) + delta);
+}
+
+function toAuthorIdentity(fields: {
+    id: Num;
+    name: string;
+    color: string | null;
+    ccfLevel: Num | null;
+    xcpcLevel: Num | null;
+    badge: string | null;
+}): StatsAuthorIdentity {
+    return {
+        id: Number(fields.id),
+        name: fields.name,
+        color: fields.color?.trim() || 'Gray',
+        ccfLevel: Number(fields.ccfLevel ?? 0),
+        xcpcLevel: Number(fields.xcpcLevel ?? 0),
+        badge: fields.badge ?? null
+    };
 }
 
 function mapTopArticleRows(rows: TopArticleRow[]): TopArticleStatItem[] {
@@ -177,24 +184,55 @@ function mapTopArticleRows(rows: TopArticleRow[]): TopArticleStatItem[] {
         viewCount: Number(row.view_count),
         author:
             row.author_id != null && row.author_name != null
-                ? {
-                      id: Number(row.author_id),
+                ? toAuthorIdentity({
+                      id: row.author_id,
                       name: row.author_name,
-                      color: row.author_color?.trim() || 'Gray',
-                      ccfLevel: Number(row.author_ccf_level ?? 0),
-                      xcpcLevel: Number(row.author_xcpc_level ?? 0),
-                      badge: row.author_badge ?? null
-                  }
+                      color: row.author_color,
+                      ccfLevel: row.author_ccf_level,
+                      xcpcLevel: row.author_xcpc_level,
+                      badge: row.author_badge
+                  })
                 : null
     }));
 }
 
+function topArticlesSql(metricCol: 'upvote' | 'view_count', indexName: string): string {
+    return `SELECT a.id, a.title, a.category, a.upvote, a.favor_count, a.view_count,
+                   u.id AS author_id, u.name AS author_name, u.color AS author_color,
+                   u.ccf_level AS author_ccf_level, u.xcpc_level AS author_xcpc_level, u.badge AS author_badge
+            FROM (
+                SELECT id, title, category, upvote, favor_count, view_count, author_id
+                FROM article FORCE INDEX (${indexName})
+                WHERE deleted = 0
+                ORDER BY ${metricCol} DESC, id DESC
+                LIMIT 8
+            ) a
+            LEFT JOIN \`user\` u ON u.id = a.author_id
+            ORDER BY a.${metricCol} DESC, a.id DESC`;
+}
+
+async function runNamedQueries<T extends Record<string, unknown[]>>(
+    specs: { [K in keyof T]: { sql: string; params?: unknown[] } },
+    concurrency: number
+): Promise<T> {
+    const manager = AppDataSource.manager;
+    const keys = Object.keys(specs) as Array<keyof T>;
+    const out = {} as T;
+    await runWithConcurrency(keys, concurrency, async key => {
+        const spec = specs[key];
+        out[key] = (
+            spec.params ? await manager.query(spec.sql, spec.params) : await manager.query(spec.sql)
+        ) as T[typeof key];
+    });
+    return out;
+}
+
 function isFreshSnapshot(snapshot: SiteStatsOverviewResponse, now: Date): boolean {
     const generatedAtMs = Date.parse(snapshot.generatedAt);
-    if (!Number.isFinite(generatedAtMs)) {
-        return false;
-    }
-    return now.getTime() - generatedAtMs < SITE_STATS_CACHE_TTL_SECONDS * 1000;
+    return (
+        Number.isFinite(generatedAtMs) &&
+        now.getTime() - generatedAtMs < SITE_STATS_CACHE_TTL_SECONDS * 1000
+    );
 }
 
 export class SiteStatsService {
@@ -234,24 +272,16 @@ export class SiteStatsService {
     }
 
     private static triggerBackgroundRefresh(now: Date): void {
-        if (this.inFlightOverview) {
-            return;
-        }
+        if (this.inFlightOverview) return;
 
         void (async () => {
-            let lockAcquired = false;
+            let lockToken: string | null = null;
             try {
-                const lockResult = await redisClient.set(
+                lockToken = await acquireRedisLock(
                     SITE_STATS_REFRESH_LOCK_KEY,
-                    '1',
-                    'EX',
-                    SITE_STATS_REFRESH_LOCK_TTL_SECONDS,
-                    'NX'
+                    SITE_STATS_REFRESH_LOCK_TTL_SECONDS * 1000
                 );
-                if (lockResult !== 'OK') {
-                    return;
-                }
-                lockAcquired = true;
+                if (!lockToken) return;
             } catch (error) {
                 logger.error({ error }, 'Failed to acquire site stats refresh lock');
             }
@@ -261,9 +291,9 @@ export class SiteStatsService {
             } catch (error) {
                 logger.error({ error }, 'Failed to refresh site stats overview in background');
             } finally {
-                if (lockAcquired) {
+                if (lockToken) {
                     try {
-                        await redisClient.del(SITE_STATS_REFRESH_LOCK_KEY);
+                        await releaseRedisLock(SITE_STATS_REFRESH_LOCK_KEY, lockToken);
                     } catch (error) {
                         logger.error({ error }, 'Failed to release site stats refresh lock');
                     }
@@ -282,196 +312,140 @@ export class SiteStatsService {
     }
 
     private static async computeOverview(now: Date): Promise<SiteStatsOverviewResponse> {
-        const manager = AppDataSource.manager;
         // Aligns windowStart with mysql2's local-timezone DATETIME serialization for created_at.
         const windowStart = new Date(
             now.getFullYear(),
             now.getMonth(),
-            now.getDate() - (RECENT_ARCHIVE_DAYS - 1),
-            0,
-            0,
-            0,
-            0
+            now.getDate() - (RECENT_ARCHIVE_DAYS - 1)
         );
         const maxPublishTimeSeconds = Math.floor(now.getTime() / 1000) + 86400;
 
-        // Every query below is covered by secondary indexes (zero clustered scans of article/user/
-        // history/comment/paste) and bounded to 3 concurrent connections so refreshes finish fast
-        // without starving the default 10-connection MariaDB pool.
-        const queries: Array<{ sql: string; params?: unknown[] }> = [
+        // Every query below is covered by secondary indexes (zero clustered scans) and bounded to
+        // 3 concurrent connections so refreshes do not starve the default 10-connection pool.
+        const rows = await runNamedQueries<{
+            categoryProblem: CategoryProblemRow[];
+            pasteCount: CountRow[];
+            totalRevisions: CountRow[];
+            deletedRevisions: CountRow[];
+            totalComments: CountRow[];
+            deletedComments: CountRow[];
+            judgementCount: CountRow[];
+            daily: DailyRow[];
+            publishTime: PublishTimeRow[];
+            userEco: UserEcoRow[];
+            topAuthors: TopAuthorRow[];
+            topUpvote: TopArticleRow[];
+            topView: TopArticleRow[];
+        }>(
             {
-                sql: `SELECT category,
-                             CASE
-                                 WHEN solution_for_pid IS NOT NULL AND TRIM(solution_for_pid) != ''
-                                     THEN TRIM(solution_for_pid)
-                                 ELSE NULL
-                             END AS pid,
-                             COUNT(*) AS count,
-                             COALESCE(SUM(view_count), 0) AS total_views,
-                             COALESCE(SUM(upvote), 0) AS total_upvotes,
-                             COALESCE(SUM(favor_count), 0) AS total_favors
-                      FROM article FORCE INDEX (idx_articles_stats_category_pid)
-                      WHERE deleted = 0
-                      GROUP BY category,
-                               CASE
-                                   WHEN solution_for_pid IS NOT NULL AND TRIM(solution_for_pid) != ''
-                                       THEN TRIM(solution_for_pid)
-                                   ELSE NULL
-                               END`
-            },
-            {
-                sql: `SELECT COUNT(*) AS count FROM paste FORCE INDEX (idx_paste_deleted) WHERE deleted = 0`
-            },
-            {
-                sql: `SELECT COUNT(*) AS count
-                      FROM article_history FORCE INDEX (idx_article_id_version)
-                      WHERE version > 1`
-            },
-            {
-                sql: `SELECT COUNT(*) AS count
-                      FROM article a FORCE INDEX (idx_articles_deleted_view_count)
-                      STRAIGHT_JOIN article_history h FORCE INDEX (idx_article_id_version)
-                          ON h.article_id = a.id AND h.version > 1
-                      WHERE a.deleted = 1`
-            },
-            {
-                sql: `SELECT COUNT(*) AS count
-                      FROM article_comment FORCE INDEX (idx_article_comment_article)`
-            },
-            {
-                sql: `SELECT COUNT(*) AS count
-                      FROM article a FORCE INDEX (idx_articles_deleted_view_count)
-                      STRAIGHT_JOIN article_comment c FORCE INDEX (idx_article_comment_article)
-                          ON c.article_id = a.id
-                      WHERE a.deleted = 1`
-            },
-            {
-                sql: `SELECT COUNT(*) AS count FROM judgement_record`
-            },
-            {
-                sql: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS count
-                      FROM article FORCE INDEX (idx_articles_author_deleted_created_at_id)
-                      WHERE deleted = 0 AND created_at >= ?
-                      GROUP BY day
-                      ORDER BY day ASC`,
-                params: [windowStart]
-            },
-            {
-                sql: `SELECT YEAR(TIMESTAMPADD(SECOND, publish_time + ${BEIJING_OFFSET_SECONDS}, '1970-01-01 00:00:00')) AS year,
-                             MOD(FLOOR((publish_time + ${BEIJING_OFFSET_SECONDS}) / 3600), 24) AS hour,
-                             COUNT(*) AS count
-                      FROM article FORCE INDEX (idx_articles_author_deleted_publish_time_id)
-                      WHERE deleted = 0 AND publish_time >= ? AND publish_time <= ?
-                      GROUP BY YEAR(TIMESTAMPADD(SECOND, publish_time + ${BEIJING_OFFSET_SECONDS}, '1970-01-01 00:00:00')),
-                               MOD(FLOOR((publish_time + ${BEIJING_OFFSET_SECONDS}) / 3600), 24)`,
-                params: [MIN_PUBLISH_TIME_SECONDS, maxPublishTimeSeconds]
-            },
-            {
-                sql: `SELECT COALESCE(NULLIF(TRIM(color), ''), 'Gray') AS color,
-                             ccf_level AS level,
-                             COUNT(*) AS count
-                      FROM \`user\` FORCE INDEX (idx_user_color_ccf_level)
-                      GROUP BY COALESCE(NULLIF(TRIM(color), ''), 'Gray'), ccf_level`
-            },
-            {
-                sql: `SELECT t.author_id AS id,
-                             u.name AS name,
-                             u.color AS color,
-                             u.ccf_level AS ccf_level,
-                             u.xcpc_level AS xcpc_level,
-                             u.badge AS badge,
-                             t.article_count AS article_count,
-                             t.total_upvotes AS total_upvotes,
-                             t.total_views AS total_views
-                      FROM (
-                          SELECT author_id,
-                                 COUNT(*) AS article_count,
+                categoryProblem: {
+                    sql: `SELECT category,
+                                 NULLIF(TRIM(solution_for_pid), '') AS pid,
+                                 COUNT(*) AS count,
+                                 COALESCE(SUM(view_count), 0) AS total_views,
                                  COALESCE(SUM(upvote), 0) AS total_upvotes,
-                                 COALESCE(SUM(view_count), 0) AS total_views
-                          FROM article FORCE INDEX (idx_articles_stats_author_metrics)
+                                 COALESCE(SUM(favor_count), 0) AS total_favors
+                          FROM article FORCE INDEX (idx_articles_stats_category_pid)
                           WHERE deleted = 0
-                          GROUP BY author_id
-                          ORDER BY article_count DESC, total_upvotes DESC, author_id ASC
-                          LIMIT 10
-                      ) t
-                      LEFT JOIN \`user\` u ON u.id = t.author_id
-                      ORDER BY t.article_count DESC, t.total_upvotes DESC, t.author_id ASC`
+                          GROUP BY category, pid`
+                },
+                pasteCount: {
+                    sql: `SELECT COUNT(*) AS count FROM paste FORCE INDEX (idx_paste_deleted) WHERE deleted = 0`
+                },
+                totalRevisions: {
+                    sql: `SELECT COUNT(*) AS count FROM article_history FORCE INDEX (idx_article_id_version) WHERE version > 1`
+                },
+                deletedRevisions: {
+                    sql: `SELECT COUNT(*) AS count
+                          FROM article a FORCE INDEX (idx_articles_deleted_view_count)
+                          STRAIGHT_JOIN article_history h FORCE INDEX (idx_article_id_version)
+                              ON h.article_id = a.id AND h.version > 1
+                          WHERE a.deleted = 1`
+                },
+                totalComments: {
+                    sql: `SELECT COUNT(*) AS count FROM article_comment FORCE INDEX (idx_article_comment_article)`
+                },
+                deletedComments: {
+                    sql: `SELECT COUNT(*) AS count
+                          FROM article a FORCE INDEX (idx_articles_deleted_view_count)
+                          STRAIGHT_JOIN article_comment c FORCE INDEX (idx_article_comment_article)
+                              ON c.article_id = a.id
+                          WHERE a.deleted = 1`
+                },
+                judgementCount: {
+                    sql: `SELECT COUNT(*) AS count FROM judgement_record`
+                },
+                daily: {
+                    sql: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS count
+                          FROM article FORCE INDEX (idx_articles_deleted_created_at)
+                          WHERE deleted = 0 AND created_at >= ?
+                          GROUP BY day
+                          ORDER BY day ASC`,
+                    params: [windowStart]
+                },
+                publishTime: {
+                    sql: `SELECT YEAR(TIMESTAMPADD(SECOND, publish_time + ${BEIJING_OFFSET_SECONDS}, '1970-01-01 00:00:00')) AS year,
+                                 MOD(FLOOR((publish_time + ${BEIJING_OFFSET_SECONDS}) / 3600), 24) AS hour,
+                                 COUNT(*) AS count
+                          FROM article FORCE INDEX (idx_articles_deleted_publish_time)
+                          WHERE deleted = 0 AND publish_time >= ? AND publish_time <= ?
+                          GROUP BY year, hour`,
+                    params: [MIN_PUBLISH_TIME_SECONDS, maxPublishTimeSeconds]
+                },
+                userEco: {
+                    sql: `SELECT COALESCE(NULLIF(TRIM(color), ''), 'Gray') AS color,
+                                 ccf_level AS level,
+                                 COUNT(*) AS count
+                          FROM \`user\` FORCE INDEX (idx_user_color_ccf_level)
+                          GROUP BY 1, 2`
+                },
+                topAuthors: {
+                    sql: `SELECT t.author_id AS id,
+                                 u.name AS name,
+                                 u.color AS color,
+                                 u.ccf_level AS ccf_level,
+                                 u.xcpc_level AS xcpc_level,
+                                 u.badge AS badge,
+                                 t.article_count AS article_count,
+                                 t.total_upvotes AS total_upvotes,
+                                 t.total_views AS total_views
+                          FROM (
+                              SELECT author_id,
+                                     COUNT(*) AS article_count,
+                                     COALESCE(SUM(upvote), 0) AS total_upvotes,
+                                     COALESCE(SUM(view_count), 0) AS total_views
+                              FROM article FORCE INDEX (idx_articles_stats_author_metrics)
+                              WHERE deleted = 0
+                              GROUP BY author_id
+                              ORDER BY article_count DESC, total_upvotes DESC, author_id ASC
+                              LIMIT 10
+                          ) t
+                          LEFT JOIN \`user\` u ON u.id = t.author_id
+                          ORDER BY t.article_count DESC, t.total_upvotes DESC, t.author_id ASC`
+                },
+                topUpvote: { sql: topArticlesSql('upvote', 'idx_articles_deleted_upvote') },
+                topView: { sql: topArticlesSql('view_count', 'idx_articles_deleted_view_count') }
             },
-            {
-                sql: `SELECT a.id, a.title, a.category, a.upvote, a.favor_count, a.view_count,
-                             u.id AS author_id, u.name AS author_name, u.color AS author_color,
-                             u.ccf_level AS author_ccf_level, u.xcpc_level AS author_xcpc_level, u.badge AS author_badge
-                      FROM (
-                          SELECT id, title, category, upvote, favor_count, view_count, author_id
-                          FROM article FORCE INDEX (idx_articles_deleted_upvote)
-                          WHERE deleted = 0
-                          ORDER BY upvote DESC, id DESC
-                          LIMIT 8
-                      ) a
-                      LEFT JOIN \`user\` u ON u.id = a.author_id
-                      ORDER BY a.upvote DESC, a.id DESC`
-            },
-            {
-                sql: `SELECT a.id, a.title, a.category, a.upvote, a.favor_count, a.view_count,
-                             u.id AS author_id, u.name AS author_name, u.color AS author_color,
-                             u.ccf_level AS author_ccf_level, u.xcpc_level AS author_xcpc_level, u.badge AS author_badge
-                      FROM (
-                          SELECT id, title, category, upvote, favor_count, view_count, author_id
-                          FROM article FORCE INDEX (idx_articles_deleted_view_count)
-                          WHERE deleted = 0
-                          ORDER BY view_count DESC, id DESC
-                          LIMIT 8
-                      ) a
-                      LEFT JOIN \`user\` u ON u.id = a.author_id
-                      ORDER BY a.view_count DESC, a.id DESC`
-            }
-        ];
-
-        const results: unknown[] = new Array(queries.length);
-        await runWithConcurrency(queries, SITE_STATS_QUERY_CONCURRENCY, async (q, index) => {
-            results[index] = q.params
-                ? await manager.query(q.sql, q.params)
-                : await manager.query(q.sql);
-        });
-
-        const [
-            categoryProblemRows,
-            pasteCountRows,
-            totalRevisionRows,
-            deletedRevisionRows,
-            totalCommentRows,
-            deletedCommentRows,
-            judgementCountRows,
-            dailyRows,
-            publishTimeRows,
-            userEcoRows,
-            topAuthorRows,
-            topUpvoteRows,
-            topViewRows
-        ] = results as [
-            CategoryProblemRow[],
-            CountRow[],
-            CountRow[],
-            CountRow[],
-            CountRow[],
-            CountRow[],
-            CountRow[],
-            DailyRow[],
-            PublishTimeRow[],
-            UserEcoRow[],
-            TopAuthorRow[],
-            TopArticleRow[],
-            TopArticleRow[]
-        ];
+            SITE_STATS_QUERY_CONCURRENCY
+        );
 
         const categoryMap = new Map<number, CategoryStatItem>();
         const problemMap = new Map<string, number>();
-        for (const row of categoryProblemRows) {
+        let articles = 0;
+        let totalViews = 0;
+        let totalUpvotes = 0;
+        let totalFavors = 0;
+
+        for (const row of rows.categoryProblem) {
             const category = Number(row.category);
             const count = Number(row.count);
             const views = Number(row.total_views);
             const upvotes = Number(row.total_upvotes);
             const favors = Number(row.total_favors);
+            articles += count;
+            totalViews += views;
+            totalUpvotes += upvotes;
+            totalFavors += favors;
 
             const existing = categoryMap.get(category);
             if (existing) {
@@ -488,135 +462,113 @@ export class SiteStatsService {
                     totalFavors: favors
                 });
             }
-
-            if (row.pid) {
-                problemMap.set(row.pid, (problemMap.get(row.pid) ?? 0) + count);
-            }
+            if (row.pid) incMap(problemMap, row.pid, count);
         }
 
         const categories = Array.from(categoryMap.values()).sort(
             (a, b) => b.count - a.count || a.category - b.category
         );
-        const topProblems: TopProblemStatItem[] = [];
-        for (const [pid, solutionCount] of problemMap) {
-            if (
-                topProblems.length < 10 ||
-                solutionCount > topProblems[topProblems.length - 1].solutionCount ||
-                (solutionCount === topProblems[topProblems.length - 1].solutionCount &&
-                    pid.localeCompare(topProblems[topProblems.length - 1].pid) < 0)
-            ) {
-                let insertAt = topProblems.length;
-                while (
-                    insertAt > 0 &&
-                    (solutionCount > topProblems[insertAt - 1].solutionCount ||
-                        (solutionCount === topProblems[insertAt - 1].solutionCount &&
-                            pid.localeCompare(topProblems[insertAt - 1].pid) < 0))
-                ) {
-                    insertAt -= 1;
-                }
-                topProblems.splice(insertAt, 0, { pid, solutionCount });
-                if (topProblems.length > 10) topProblems.pop();
-            }
-        }
+        const topProblems: TopProblemStatItem[] = Array.from(
+            problemMap,
+            ([pid, solutionCount]) => ({ pid, solutionCount })
+        )
+            .sort((a, b) => b.solutionCount - a.solutionCount || a.pid.localeCompare(b.pid))
+            .slice(0, 10);
 
-        const dailyMap = new Map<string, number>();
-        for (const row of dailyRows) {
-            dailyMap.set(String(row.day), Number(row.count));
-        }
-        const recentDailyArchives: DailyArchivePoint[] = [];
-        for (let i = 0; i < RECENT_ARCHIVE_DAYS; i++) {
-            const d = new Date(
-                windowStart.getFullYear(),
-                windowStart.getMonth(),
-                windowStart.getDate() + i
-            );
-            const dateKey = formatLocalDate(d);
-            recentDailyArchives.push({
-                date: dateKey,
-                count: dailyMap.get(dateKey) ?? 0
-            });
-        }
+        const dailyMap = new Map(rows.daily.map(row => [String(row.day), Number(row.count)]));
+        const recentDailyArchives: DailyArchivePoint[] = Array.from(
+            { length: RECENT_ARCHIVE_DAYS },
+            (_, i) => {
+                const dateKey = formatLocalDate(
+                    new Date(
+                        windowStart.getFullYear(),
+                        windowStart.getMonth(),
+                        windowStart.getDate() + i
+                    )
+                );
+                return { date: dateKey, count: dailyMap.get(dateKey) ?? 0 };
+            }
+        );
 
         const hourMap = new Map<number, number>();
         const yearMap = new Map<number, number>();
-        for (const row of publishTimeRows) {
+        let publishedTimeKnown = 0;
+        for (const row of rows.publishTime) {
             const year = Number(row.year);
             const hour = Number(row.hour);
             const count = Number(row.count);
-            if (Number.isInteger(year)) {
-                yearMap.set(year, (yearMap.get(year) ?? 0) + count);
-            }
+            if (Number.isInteger(year)) incMap(yearMap, year, count);
             if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
-                hourMap.set(hour, (hourMap.get(hour) ?? 0) + count);
+                incMap(hourMap, hour, count);
+                publishedTimeKnown += count;
             }
         }
         const publishHourDistribution: HourlyPublishPoint[] = Array.from(
             { length: 24 },
-            (_, hour) => ({
-                hour,
-                count: hourMap.get(hour) ?? 0
-            })
+            (_, hour) => ({ hour, count: hourMap.get(hour) ?? 0 })
         );
-        const publishYearDistribution: YearlyPublishPoint[] = Array.from(yearMap.entries())
-            .map(([year, count]) => ({ year, count }))
-            .sort((a, b) => a.year - b.year);
+        const publishYearDistribution: YearlyPublishPoint[] = Array.from(
+            yearMap,
+            ([year, count]) => ({ year, count })
+        ).sort((a, b) => a.year - b.year);
 
         const colorMap = new Map<string, number>();
         const ccfMap = new Map<number, number>();
-        for (const row of userEcoRows) {
+        let users = 0;
+        for (const row of rows.userEco) {
             const color = row.color?.trim() || 'Gray';
             const level = Number(row.level ?? 0);
             const count = Number(row.count);
-            colorMap.set(color, (colorMap.get(color) ?? 0) + count);
-            if (Number.isInteger(level) && level > 0) {
-                ccfMap.set(level, (ccfMap.get(level) ?? 0) + count);
-            }
+            users += count;
+            incMap(colorMap, color, count);
+            if (Number.isInteger(level) && level > 0) incMap(ccfMap, level, count);
         }
-        const userColors: UserColorStatItem[] = Array.from(colorMap.entries())
-            .map(([color, count]) => ({ color, count }))
-            .sort((a, b) => b.count - a.count || a.color.localeCompare(b.color));
-        const ccfLevels: CcfLevelStatItem[] = Array.from(ccfMap.entries())
-            .map(([level, count]) => ({ level, count }))
-            .sort((a, b) => a.level - b.level);
+        const userColors: UserColorStatItem[] = Array.from(colorMap, ([color, count]) => ({
+            color,
+            count
+        })).sort((a, b) => b.count - a.count || a.color.localeCompare(b.color));
+        const ccfLevels: CcfLevelStatItem[] = Array.from(ccfMap, ([level, count]) => ({
+            level,
+            count
+        })).sort((a, b) => a.level - b.level);
 
-        const topAuthors: TopAuthorStatItem[] = topAuthorRows.map(row => ({
-            id: Number(row.id),
-            name: row.name || '未知用户',
-            color: row.color?.trim() || 'Gray',
-            ccfLevel: Number(row.ccf_level ?? 0),
-            xcpcLevel: Number(row.xcpc_level ?? 0),
-            badge: row.badge ?? null,
+        const topAuthors: TopAuthorStatItem[] = rows.topAuthors.map(row => ({
+            ...toAuthorIdentity({
+                id: row.id,
+                name: row.name || '未知用户',
+                color: row.color,
+                ccfLevel: row.ccf_level,
+                xcpcLevel: row.xcpc_level,
+                badge: row.badge
+            }),
             articleCount: Number(row.article_count),
             totalUpvotes: Number(row.total_upvotes),
             totalViews: Number(row.total_views)
         }));
 
-        const articleRevisions = Math.max(
-            0,
-            Number(totalRevisionRows[0]?.count ?? 0) - Number(deletedRevisionRows[0]?.count ?? 0)
-        );
-        const comments = Math.max(
-            0,
-            Number(totalCommentRows[0]?.count ?? 0) - Number(deletedCommentRows[0]?.count ?? 0)
-        );
-
-        const summary: SiteStatsSummary = {
-            articles: categories.reduce((sum, item) => sum + item.count, 0),
-            pastes: Number(pasteCountRows[0]?.count ?? 0),
-            users: userColors.reduce((sum, item) => sum + item.count, 0),
-            articleRevisions,
-            comments,
-            judgements: Number(judgementCountRows[0]?.count ?? 0),
-            totalViews: categories.reduce((sum, item) => sum + item.totalViews, 0),
-            totalUpvotes: categories.reduce((sum, item) => sum + item.totalUpvotes, 0),
-            totalFavors: categories.reduce((sum, item) => sum + item.totalFavors, 0),
-            publishedTimeKnown: publishHourDistribution.reduce((sum, item) => sum + item.count, 0)
-        };
-
         const payload: SiteStatsOverviewResponse = {
             generatedAt: now.toISOString(),
             cachedTtlSeconds: SITE_STATS_CACHE_TTL_SECONDS,
-            summary,
+            summary: {
+                articles,
+                pastes: Number(rows.pasteCount[0]?.count ?? 0),
+                users,
+                articleRevisions: Math.max(
+                    0,
+                    Number(rows.totalRevisions[0]?.count ?? 0) -
+                        Number(rows.deletedRevisions[0]?.count ?? 0)
+                ),
+                comments: Math.max(
+                    0,
+                    Number(rows.totalComments[0]?.count ?? 0) -
+                        Number(rows.deletedComments[0]?.count ?? 0)
+                ),
+                judgements: Number(rows.judgementCount[0]?.count ?? 0),
+                totalViews,
+                totalUpvotes,
+                totalFavors,
+                publishedTimeKnown
+            },
             categories,
             recentDailyArchives,
             publishHourDistribution,
@@ -625,12 +577,11 @@ export class SiteStatsService {
             ccfLevels,
             topProblems,
             topAuthors,
-            topArticlesByUpvote: mapTopArticleRows(topUpvoteRows),
-            topArticlesByView: mapTopArticleRows(topViewRows)
+            topArticlesByUpvote: mapTopArticleRows(rows.topUpvote),
+            topArticlesByView: mapTopArticleRows(rows.topView)
         };
 
         this.lastOverview = payload;
-
         try {
             await redisClient.set(
                 SITE_STATS_CACHE_KEY,

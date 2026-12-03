@@ -3,6 +3,7 @@ import { Context, DefaultState } from 'koa';
 import { config } from '@/config';
 import { AuthService, type StoredOAuthState } from '@/services/auth.service';
 import { RegisteredUserService } from '@/services/registered-user.service';
+import { requiresAuth } from '@/middlewares/authorization';
 import { normalizeUserRole } from '@/shared/permission';
 import { logger } from '@/lib/logger';
 
@@ -152,12 +153,7 @@ router.post('/cp/exchange', async (ctx: Context) => {
     });
 });
 
-router.get('/me', async (ctx: Context) => {
-    if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
-        return;
-    }
-
+router.get('/me', requiresAuth, async (ctx: Context) => {
     const registeredUser = await RegisteredUserService.getById(ctx.user.id);
     ctx.success({
         uid: ctx.user.id,
@@ -166,22 +162,12 @@ router.get('/me', async (ctx: Context) => {
     });
 });
 
-router.post('/logout', async (ctx: Context) => {
-    if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
-        return;
-    }
-
+router.post('/logout', requiresAuth, async (ctx: Context) => {
     await RegisteredUserService.revokeToken(ctx.user.id);
     ctx.success({ loggedOut: true });
 });
 
-router.post('/whats-new/dismiss', async (ctx: Context) => {
-    if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
-        return;
-    }
-
+router.post('/whats-new/dismiss', requiresAuth, async (ctx: Context) => {
     const body = (ctx.request.body || {}) as { releaseId?: unknown };
     const releaseId = typeof body.releaseId === 'string' ? body.releaseId.trim() : '';
     if (!releaseId || releaseId.length > 64) {

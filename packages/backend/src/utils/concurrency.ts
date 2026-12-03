@@ -5,12 +5,18 @@ export async function runWithConcurrency<T>(
 ) {
     const workerCount = Math.min(Math.max(1, Math.floor(concurrency)), items.length);
     let cursor = 0;
+    let failed = false;
 
     const runners = Array.from({ length: workerCount }, async () => {
-        while (cursor < items.length) {
+        while (!failed && cursor < items.length) {
             const index = cursor;
             cursor += 1;
-            await worker(items[index], index);
+            try {
+                await worker(items[index], index);
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
         }
     });
 

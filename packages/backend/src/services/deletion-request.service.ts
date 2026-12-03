@@ -1,4 +1,4 @@
-import { In } from 'typeorm';
+import { FindOptionsWhere, In } from 'typeorm';
 import {
     DeletionRequest,
     type DeletionRequestHandlerKind,
@@ -14,10 +14,12 @@ import { UserNotificationService } from '@/services/user-notification.service';
 import { SearchService } from '@/services/search.service';
 import { EmbeddingService } from '@/services/embedding.service';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import { httpError } from '@/utils/http-error';
 import { clampInt } from '@/utils/number';
 
 const TARGET_DELETE_REASON = '应用户申请删除';
 const AUTOMATIC_APPROVAL_COMMENT = '自动通过';
+const VALID_STATUS_FILTERS = new Set(['pending', 'approved', 'rejected', 'all']);
 
 type CreateRequestInput = {
     targetType?: unknown;
@@ -43,6 +45,64 @@ type AdminDeletionRequestItem = DeletionRequestItem & {
     requesterIsAuthor: boolean;
 };
 
+type TargetMeta = {
+    id: string;
+    deleted: boolean;
+    authorId: number;
+    title?: string | null;
+};
+
+type TargetStrategy = {
+    label: string;
+    invalidIdMsg: string;
+    notFoundMsg: string;
+    findMeta: (id: string) => Promise<TargetMeta | null>;
+    setDeletion: (
+        id: string,
+        deleted: boolean,
+        reason: string | null | undefined,
+        authorId?: number
+    ) => Promise<void>;
+    restoreReason: null | undefined;
+    afterDeletionChange: (id: string, deleted: boolean) => Promise<void>;
+};
+
+const TARGET_STRATEGIES: Record<DeletionRequestTargetType, TargetStrategy> = {
+    article: {
+        label: '文章',
+        invalidIdMsg: 'Valid article id is required',
+        notFoundMsg: 'Article not found',
+        findMeta: id =>
+            getServiceRepository<Article>(Article).findOne({
+                where: { id },
+                select: ['id', 'deleted', 'authorId', 'title']
+            }),
+        setDeletion: (id, deleted, reason, authorId) =>
+            ArticleService.setDeletionState(id, deleted, reason, authorId),
+        restoreReason: null,
+        afterDeletionChange: async (id, deleted) => {
+            await Promise.all([
+                SearchService.upsertArticleById(id),
+                EmbeddingService.updateArticleDeletionState(id, deleted)
+            ]);
+        }
+    },
+    paste: {
+        label: '剪贴板',
+        invalidIdMsg: 'Valid paste id is required',
+        notFoundMsg: 'Paste not found',
+        findMeta: id =>
+            getServiceRepository<Paste>(Paste).findOne({
+                where: { id },
+                select: ['id', 'deleted', 'authorId']
+            }),
+        setDeletion: (id, deleted, reason) => PasteService.setDeletionState(id, deleted, reason),
+        // Restoration must leave paste.delete_reason untouched per deletion-request-system.spec.md §3.7.
+        restoreReason: undefined,
+        afterDeletionChange: async () => {}
+    }
+};
+
 export class DeletionRequestService {
     static async createRequest(
         requesterId: number,
@@ -50,45 +110,32 @@ export class DeletionRequestService {
     ): Promise<DeletionRequestItem> {
         const targetType = input.targetType;
         if (targetType !== 'article' && targetType !== 'paste') {
-            throw Object.assign(new Error('Invalid target type'), { status: 400 });
+            throw httpError(400, 'Invalid target type');
         }
 
         const targetId = String(input.targetId ?? '').trim();
         if (!targetId || targetId.length > 8) {
-            throw Object.assign(new Error('Valid targetId is required'), { status: 400 });
+            throw httpError(400, 'Valid targetId is required');
         }
 
         const reason = String(input.reason ?? '').trim();
-        if (!reason) {
-            throw Object.assign(new Error('Reason is required'), { status: 400 });
-        }
-        if (reason.length > 500) {
-            throw Object.assign(new Error('Reason is too long (max 500 chars)'), { status: 400 });
-        }
+        if (!reason) throw httpError(400, 'Reason is required');
+        if (reason.length > 500) throw httpError(400, 'Reason is too long (max 500 chars)');
 
-        const target = await this.findTarget(targetType, targetId);
-        if (!target) {
-            throw Object.assign(new Error('Target content not found'), { status: 404 });
-        }
-        if (target.deleted) {
-            throw Object.assign(new Error('Target content already deleted'), { status: 400 });
-        }
+        const target = await TARGET_STRATEGIES[targetType].findMeta(targetId);
+        if (!target) throw httpError(404, 'Target content not found');
+        if (target.deleted) throw httpError(400, 'Target content already deleted');
 
-        const pendingDuplicate = await getServiceRepository<DeletionRequest>(
-            DeletionRequest
-        ).findOne({
+        const repository = getServiceRepository<DeletionRequest>(DeletionRequest);
+        const pendingDuplicate = await repository.findOne({
             where: { targetType, targetId, requesterId, status: 'pending' }
         });
-        if (pendingDuplicate) {
-            throw Object.assign(new Error('A pending deletion request already exists'), {
-                status: 409
-            });
-        }
+        if (pendingDuplicate) throw httpError(409, 'A pending deletion request already exists');
 
         const requester = await getServiceRepository<RegisteredUser>(RegisteredUser).findOne({
-            where: { id: requesterId }
+            where: { id: requesterId },
+            select: ['id', 'luoguUid']
         });
-        const repository = getServiceRepository<DeletionRequest>(DeletionRequest);
         const request = await repository.save(
             repository.create({
                 targetType,
@@ -126,24 +173,9 @@ export class DeletionRequestService {
         page: number;
         pageSize: number;
     }> {
-        const normalizedPage = clampInt(page, 1, 1, Number.MAX_SAFE_INTEGER);
-        const normalizedPageSize = clampInt(pageSize, 20, 1, 100);
-
-        const [rows, total] = await getServiceRepository<DeletionRequest>(
-            DeletionRequest
-        ).findAndCount({
-            where: { requesterId },
-            order: { createdAt: 'DESC', id: 'DESC' },
-            skip: (normalizedPage - 1) * normalizedPageSize,
-            take: normalizedPageSize
-        });
-
-        return {
-            requests: rows.map(row => this.toItem(row)),
-            total,
-            page: normalizedPage,
-            pageSize: normalizedPageSize
-        };
+        return this.paginateRequests({ requesterId }, page, pageSize, async rows =>
+            rows.map(row => this.toItem(row))
+        );
     }
 
     static async listAdminRequests(
@@ -157,28 +189,12 @@ export class DeletionRequestService {
         pageSize: number;
     }> {
         const statusFilter = String(status ?? 'pending');
-        if (!['pending', 'approved', 'rejected', 'all'].includes(statusFilter)) {
-            throw Object.assign(new Error('Invalid status filter'), { status: 400 });
+        if (!VALID_STATUS_FILTERS.has(statusFilter)) {
+            throw httpError(400, 'Invalid status filter');
         }
-
-        const normalizedPage = clampInt(page, 1, 1, Number.MAX_SAFE_INTEGER);
-        const normalizedPageSize = clampInt(pageSize, 20, 1, 100);
-
-        const [rows, total] = await getServiceRepository<DeletionRequest>(
-            DeletionRequest
-        ).findAndCount({
-            where: statusFilter === 'all' ? {} : { status: statusFilter as DeletionRequestStatus },
-            order: { createdAt: 'DESC', id: 'DESC' },
-            skip: (normalizedPage - 1) * normalizedPageSize,
-            take: normalizedPageSize
-        });
-
-        return {
-            requests: await this.buildAdminItems(rows),
-            total,
-            page: normalizedPage,
-            pageSize: normalizedPageSize
-        };
+        const where: FindOptionsWhere<DeletionRequest> =
+            statusFilter === 'all' ? {} : { status: statusFilter as DeletionRequestStatus };
+        return this.paginateRequests(where, page, pageSize, rows => this.buildAdminItems(rows));
     }
 
     static async approveRequest(
@@ -188,54 +204,19 @@ export class DeletionRequestService {
     ): Promise<AdminDeletionRequestItem> {
         const resolutionComment = this.normalizeComment(comment);
         const request = await this.findPendingRequest(requestId);
-
-        const target = await this.findTarget(request.targetType, request.targetId);
-        if (!target) {
-            throw Object.assign(new Error('Target content not found'), { status: 404 });
-        }
+        const target = await TARGET_STRATEGIES[request.targetType].findMeta(request.targetId);
+        if (!target) throw httpError(404, 'Target content not found');
 
         await this.approveTargetAndFinalize(request, target, handlerId, 'user', resolutionComment);
         return (await this.buildAdminItems([request]))[0];
     }
 
     static async restoreArticle(articleId: unknown): Promise<{ id: string; restored: boolean }> {
-        const normalizedId = String(articleId ?? '').trim();
-        if (!normalizedId || normalizedId.length > 8) {
-            throw Object.assign(new Error('Valid article id is required'), { status: 400 });
-        }
-
-        const article = await ArticleService.getArticleByIdWithoutCache(normalizedId);
-        if (!article) {
-            throw Object.assign(new Error('Article not found'), { status: 404 });
-        }
-
-        const restored = Boolean(article.deleted);
-        if (restored) {
-            article.deleted = false;
-            article.deleteReason = null;
-            await ArticleService.saveArticle(article);
-        }
-        await this.syncArticleDeletionState(article);
-        return { id: article.id, restored };
+        return this.restoreTarget('article', articleId);
     }
 
     static async restorePaste(pasteId: unknown): Promise<{ id: string; restored: boolean }> {
-        const normalizedId = String(pasteId ?? '').trim();
-        if (!normalizedId || normalizedId.length > 8) {
-            throw Object.assign(new Error('Valid paste id is required'), { status: 400 });
-        }
-
-        const paste = await PasteService.getPasteByIdWithoutCache(normalizedId);
-        if (!paste) {
-            throw Object.assign(new Error('Paste not found'), { status: 404 });
-        }
-
-        const restored = Boolean(paste.deleted);
-        if (restored) {
-            paste.deleted = false;
-            await PasteService.savePaste(paste);
-        }
-        return { id: paste.id, restored };
+        return this.restoreTarget('paste', pasteId);
     }
 
     static async rejectRequest(
@@ -250,16 +231,59 @@ export class DeletionRequestService {
         return (await this.buildAdminItems([request]))[0];
     }
 
+    private static async restoreTarget(
+        type: DeletionRequestTargetType,
+        rawId: unknown
+    ): Promise<{ id: string; restored: boolean }> {
+        const strategy = TARGET_STRATEGIES[type];
+        const normalizedId = String(rawId ?? '').trim();
+        if (!normalizedId || normalizedId.length > 8) {
+            throw httpError(400, strategy.invalidIdMsg);
+        }
+
+        const target = await strategy.findMeta(normalizedId);
+        if (!target) throw httpError(404, strategy.notFoundMsg);
+
+        const restored = Boolean(target.deleted);
+        if (restored) {
+            await strategy.setDeletion(target.id, false, strategy.restoreReason, target.authorId);
+        }
+        await strategy.afterDeletionChange(target.id, false);
+        return { id: target.id, restored };
+    }
+
+    private static async paginateRequests<T>(
+        where: FindOptionsWhere<DeletionRequest>,
+        page: unknown,
+        pageSize: unknown,
+        mapRows: (rows: DeletionRequest[]) => Promise<T[]>
+    ): Promise<{ requests: T[]; total: number; page: number; pageSize: number }> {
+        const normalizedPage = clampInt(page, 1, 1, Number.MAX_SAFE_INTEGER);
+        const normalizedPageSize = clampInt(pageSize, 20, 1, 100);
+
+        const [rows, total] = await getServiceRepository<DeletionRequest>(
+            DeletionRequest
+        ).findAndCount({
+            where,
+            order: { createdAt: 'DESC', id: 'DESC' },
+            skip: (normalizedPage - 1) * normalizedPageSize,
+            take: normalizedPageSize
+        });
+
+        return {
+            requests: await mapRows(rows),
+            total,
+            page: normalizedPage,
+            pageSize: normalizedPageSize
+        };
+    }
+
     private static async findPendingRequest(requestId: number): Promise<DeletionRequest> {
         const request = await getServiceRepository<DeletionRequest>(DeletionRequest).findOne({
             where: { id: requestId }
         });
-        if (!request) {
-            throw Object.assign(new Error('Deletion request not found'), { status: 404 });
-        }
-        if (request.status !== 'pending') {
-            throw Object.assign(new Error('Deletion request already handled'), { status: 409 });
-        }
+        if (!request) throw httpError(404, 'Deletion request not found');
+        if (request.status !== 'pending') throw httpError(409, 'Deletion request already handled');
         return request;
     }
 
@@ -298,27 +322,18 @@ export class DeletionRequestService {
 
     private static async approveTargetAndFinalize(
         request: DeletionRequest,
-        target: Article | Paste,
+        target: TargetMeta,
         handlerId: number | null,
         handlerKind: DeletionRequestHandlerKind,
         resolutionComment: string | null
     ): Promise<void> {
-        // The soft delete goes through the owning service (outside the transaction
-        // below) so its @CacheEvict keys are dropped. If the later request update
-        // fails, re-approving is safe: an already-deleted target is left untouched.
+        const strategy = TARGET_STRATEGIES[request.targetType];
+        // The soft delete runs outside the request transaction so owning-service cache eviction
+        // completes before approval finalization; re-approving an already-deleted target is idempotent.
         if (!target.deleted) {
-            target.deleted = true;
-            target.deleteReason = TARGET_DELETE_REASON;
-            if (request.targetType === 'article') {
-                await ArticleService.saveArticle(target as Article);
-            } else {
-                await PasteService.savePaste(target as Paste);
-            }
+            await strategy.setDeletion(target.id, true, TARGET_DELETE_REASON, target.authorId);
         }
-        if (request.targetType === 'article') {
-            await this.syncArticleDeletionState(target as Article);
-        }
-
+        await strategy.afterDeletionChange(target.id, true);
         await this.finalizeRequest(request, 'approved', handlerId, handlerKind, resolutionComment);
     }
 
@@ -326,10 +341,7 @@ export class DeletionRequestService {
         request: DeletionRequest,
         outcome: 'approved' | 'rejected'
     ): string {
-        const targetLabel =
-            request.targetType === 'article'
-                ? `文章 ${request.targetId}`
-                : `剪贴板 ${request.targetId}`;
+        const targetLabel = `${TARGET_STRATEGIES[request.targetType].label} ${request.targetId}`;
         const body =
             outcome === 'approved'
                 ? `您对${targetLabel}的删除申请已通过，相关内容已被删除。`
@@ -340,71 +352,55 @@ export class DeletionRequestService {
     private static normalizeComment(comment: unknown): string | null {
         const normalized = String(comment ?? '').trim();
         if (normalized.length > 500) {
-            throw Object.assign(new Error('Comment is too long (max 500 chars)'), { status: 400 });
+            throw httpError(400, 'Comment is too long (max 500 chars)');
         }
         return normalized || null;
-    }
-
-    private static async findTarget(
-        targetType: DeletionRequestTargetType,
-        targetId: string
-    ): Promise<Article | Paste | null> {
-        if (targetType === 'article') {
-            return await ArticleService.getArticleByIdWithoutCache(targetId);
-        }
-        return await getServiceRepository<Paste>(Paste).findOne({ where: { id: targetId } });
-    }
-
-    private static async syncArticleDeletionState(article: Article): Promise<void> {
-        await Promise.all([
-            SearchService.upsertArticleById(article.id),
-            EmbeddingService.updateArticleDeletionState(article.id, Boolean(article.deleted))
-        ]);
     }
 
     private static async buildAdminItems(
         rows: DeletionRequest[]
     ): Promise<AdminDeletionRequestItem[]> {
+        if (rows.length === 0) return [];
         const userIds = new Set<number>();
+        const articleIdSet = new Set<string>();
+        const pasteIdSet = new Set<string>();
         for (const row of rows) {
             userIds.add(row.requesterId);
             if (row.handlerId) userIds.add(row.handlerId);
+            if (row.targetType === 'article') articleIdSet.add(row.targetId);
+            else pasteIdSet.add(row.targetId);
         }
-        const users = userIds.size
-            ? await getServiceRepository<RegisteredUser>(RegisteredUser).find({
-                  where: { id: In([...userIds]) }
-              })
-            : [];
-        const userById = new Map(users.map(user => [user.id, user]));
 
-        const articleIds = [
-            ...new Set(rows.filter(r => r.targetType === 'article').map(r => r.targetId))
-        ];
-        const pasteIds = [
-            ...new Set(rows.filter(r => r.targetType === 'paste').map(r => r.targetId))
-        ];
-        const articles = articleIds.length
-            ? await getServiceRepository<Article>(Article).find({
-                  select: ['id', 'deleted', 'title', 'authorId'],
-                  where: { id: In(articleIds) }
-              })
-            : [];
-        const pastes = pasteIds.length
-            ? await getServiceRepository<Paste>(Paste).find({
-                  select: ['id', 'deleted', 'authorId'],
-                  where: { id: In(pasteIds) }
-              })
-            : [];
-        const articleById = new Map(articles.map(article => [article.id, article]));
-        const pasteById = new Map(pastes.map(paste => [paste.id, paste]));
+        const [users, articles, pastes] = await Promise.all([
+            userIds.size
+                ? getServiceRepository<RegisteredUser>(RegisteredUser).find({
+                      select: ['id', 'name', 'luoguUid', 'avatarUrl'],
+                      where: { id: In([...userIds]) }
+                  })
+                : Promise.resolve([]),
+            articleIdSet.size
+                ? getServiceRepository<Article>(Article).find({
+                      select: ['id', 'deleted', 'title', 'authorId'],
+                      where: { id: In([...articleIdSet]) }
+                  })
+                : Promise.resolve([]),
+            pasteIdSet.size
+                ? getServiceRepository<Paste>(Paste).find({
+                      select: ['id', 'deleted', 'authorId'],
+                      where: { id: In([...pasteIdSet]) }
+                  })
+                : Promise.resolve([])
+        ]);
+
+        const userById = new Map(users.map(user => [user.id, user]));
+        const targetByKey = new Map<string, TargetMeta>();
+        for (const article of articles) targetByKey.set(`article:${article.id}`, article);
+        for (const paste of pastes) targetByKey.set(`paste:${paste.id}`, paste);
 
         return rows.map(row => {
             const requester = userById.get(row.requesterId) ?? null;
             const handler = row.handlerId ? (userById.get(row.handlerId) ?? null) : null;
-            const target =
-                row.targetType === 'article'
-                    ? (articleById.get(row.targetId) ?? null)
-                    : (pasteById.get(row.targetId) ?? null);
+            const target = targetByKey.get(`${row.targetType}:${row.targetId}`) ?? null;
 
             return {
                 ...this.toItem(row),
@@ -425,7 +421,7 @@ export class DeletionRequestService {
                 target: {
                     exists: Boolean(target),
                     deleted: Boolean(target?.deleted),
-                    title: row.targetType === 'article' && target ? (target as Article).title : null
+                    title: row.targetType === 'article' && target ? (target.title ?? null) : null
                 },
                 requesterIsAuthor: Boolean(
                     requester && target && requester.luoguUid === target.authorId

@@ -11,9 +11,8 @@ const entities = vi.hoisted(() => {
 });
 
 const mocks = vi.hoisted(() => ({
-    articleGet: vi.fn(),
-    articleSave: vi.fn(),
-    pasteSave: vi.fn(),
+    articleSetDeletion: vi.fn(),
+    pasteSetDeletion: vi.fn(),
     findOne: vi.fn(),
     findMany: vi.fn(),
     getRepository: vi.fn(),
@@ -24,8 +23,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/services/article.service', () => ({
     ArticleService: {
-        getArticleByIdWithoutCache: mocks.articleGet,
-        saveArticle: mocks.articleSave
+        setDeletionState: mocks.articleSetDeletion
     }
 }));
 
@@ -36,7 +34,7 @@ vi.mock('@/entities/deletion-request', () => ({ DeletionRequest: entities.Deleti
 
 vi.mock('@/services/paste.service', () => ({
     PasteService: {
-        savePaste: mocks.pasteSave
+        setDeletionState: mocks.pasteSetDeletion
     }
 }));
 
@@ -95,8 +93,8 @@ describe('DeletionRequestService author auto-approval', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.createNotification.mockResolvedValue({});
-        mocks.articleSave.mockImplementation(async article => article);
-        mocks.pasteSave.mockImplementation(async paste => paste);
+        mocks.articleSetDeletion.mockResolvedValue(undefined);
+        mocks.pasteSetDeletion.mockResolvedValue(undefined);
         mocks.searchUpsert.mockResolvedValue({ exists: true, indexed: true });
         mocks.embeddingUpdate.mockResolvedValue(undefined);
         DeletionRequest.transaction = vi.fn(async run => run({}));
@@ -109,12 +107,11 @@ describe('DeletionRequestService author auto-approval', () => {
             id: 'article1',
             title: 'Title',
             authorId: 42,
-            deleted: false,
-            deleteReason: null
+            deleted: false
         });
 
-        mocks.articleGet.mockResolvedValue(article);
         mocks.findOne.mockImplementation(async entity => {
+            if (entity === Article) return article;
             if (entity === DeletionRequest) return null;
             if (entity === RegisteredUser) return requester;
             return null;
@@ -127,8 +124,12 @@ describe('DeletionRequestService author auto-approval', () => {
         });
 
         expect(result.status).toBe('approved');
-        expect(article.deleted).toBe(true);
-        expect(mocks.articleSave).toHaveBeenCalledWith(article);
+        expect(mocks.articleSetDeletion).toHaveBeenCalledWith(
+            'article1',
+            true,
+            '应用户申请删除',
+            42
+        );
         expect(mocks.embeddingUpdate).toHaveBeenCalledWith('article1', true);
         expect(mocks.createNotification).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -159,12 +160,12 @@ describe('DeletionRequestService author auto-approval', () => {
     });
 
     it('automatically approves a paste author request', async () => {
+        createRepository();
         const requester = createRequester(42);
         const paste = Object.assign(new Paste(), {
             id: 'paste001',
             authorId: 42,
-            deleted: false,
-            deleteReason: '管理员删除'
+            deleted: false
         });
 
         mocks.findOne.mockImplementation(async entity => {
@@ -181,13 +182,13 @@ describe('DeletionRequestService author auto-approval', () => {
         });
 
         expect(result.status).toBe('approved');
-        expect(paste.deleted).toBe(true);
-        expect(mocks.pasteSave).toHaveBeenCalledWith(paste);
+        expect(mocks.pasteSetDeletion).toHaveBeenCalledWith('paste001', true, '应用户申请删除');
         expect(mocks.searchUpsert).not.toHaveBeenCalled();
         expect(mocks.embeddingUpdate).not.toHaveBeenCalled();
     });
 
     it('leaves a non-author request pending', async () => {
+        createRepository();
         const requester = createRequester(99);
         const article = Object.assign(new Article(), {
             id: 'article1',
@@ -195,8 +196,8 @@ describe('DeletionRequestService author auto-approval', () => {
             deleted: false
         });
 
-        mocks.articleGet.mockResolvedValue(article);
         mocks.findOne.mockImplementation(async entity => {
+            if (entity === Article) return article;
             if (entity === DeletionRequest) return null;
             if (entity === RegisteredUser) return requester;
             return null;
@@ -209,7 +210,7 @@ describe('DeletionRequestService author auto-approval', () => {
         });
 
         expect(result.status).toBe('pending');
-        expect(mocks.articleSave).not.toHaveBeenCalled();
+        expect(mocks.articleSetDeletion).not.toHaveBeenCalled();
         expect(mocks.createNotification).not.toHaveBeenCalled();
     });
 });

@@ -130,12 +130,13 @@ Postconditions:
 
 ### 4.1 PasteService
 
-| Method                              | Cache TTL | Cache Key Pattern | Eviction                          |
-| ----------------------------------- | --------- | ----------------- | --------------------------------- |
-| `getPasteById(id)`                  | 600s      | `paste:${id}`     | -                                 |
-| `getPasteCount()`                   | 600s      | `paste:count`     | -                                 |
-| `savePaste(paste)`                  | evicts    | -                 | `paste:${id}`, `paste:count`      |
-| `saveLuoguPaste(data, forceUpdate)` | evicts    | -                 | `paste:${data.id}`, `paste:count` |
+| Method                                   | Cache TTL | Cache Key Pattern | Eviction                          |
+| ---------------------------------------- | --------- | ----------------- | --------------------------------- |
+| `getPasteById(id)`                       | 600s      | `paste:${id}`     | -                                 |
+| `getPasteCount()`                        | 600s      | `paste:count`     | -                                 |
+| `savePaste(paste)`                       | evicts    | -                 | `paste:${id}`, `paste:count`      |
+| `setDeletionState(id, deleted, reason?)` | evicts    | -                 | `paste:${id}`, `paste:count`      |
+| `saveLuoguPaste(data, forceUpdate)`      | evicts    | -                 | `paste:${data.id}`, `paste:count` |
 
 Each PasteService read/write method that accepts an optional `manager` argument SHALL use that `EntityManager` for database access when it is provided.
 When a cached read method receives a manager argument, it SHALL bypass Redis cache reads and writes.
@@ -149,7 +150,7 @@ PasteService SHALL perform repository operations directly through
 
 1. Check Redis cache for key `paste:${id}`.
 2. If cache hit, deserialize and return the paste.
-3. If cache miss, query database with `author` relation.
+3. If cache miss, query database projecting public `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`).
 4. Cache the result for 600 seconds.
 5. Return the paste or null.
 
@@ -184,7 +185,7 @@ specification: `t` equals `data.time` when that value is an integer satisfying
 4. Return `{ skipped: false, content }` where `content` equals the saved paste content.
 5. A missing paste row SHALL be inserted before any pessimistic row lock is requested.
 6. MariaDB deadlock and lock-wait timeout errors SHALL retry the complete paste transaction at most three times.
-7. When step 2 skips and `t` is not `null`, execute exactly one additional statement inside the same transaction: `UPDATE paste SET publish_time = :t WHERE id = :id AND publish_time IS NULL`. It SHALL leave `updated_at` unchanged and SHALL affect zero rows once `publish_time` is set.
+7. When step 2 skips, coalesce the `checked_at` update of step 11 and any non-null `publish_time` backfill into one statement inside the same transaction: `UPDATE paste SET checked_at = :c, publish_time = :t, updated_at = updated_at WHERE id = :id` (omitting `publish_time` when `t` is `null` or when the locked row already has a non-null `publish_time`). It SHALL leave `updated_at` unchanged and SHALL NOT overwrite an existing non-null `publish_time`.
 8. After the method returns successfully, evict Redis keys `paste:${data.id}` and `paste:count`,
    including when the result has `skipped=true`.
 9. A successful hashed-content save SHALL always provide a non-null paste entity. Paste unchanged
@@ -193,9 +194,8 @@ specification: `t` equals `data.time` when that value is an integer satisfying
 10. Redis eviction failures SHALL be logged without changing the successful save result. A failed
     transaction SHALL roll back the paste write and SHALL NOT evict the paste or count cache.
 11. Let `c` be the instant at which the transaction attempt started. The insert or update of step 3
-    SHALL write `checked_at = c`. When step 2 skips, the transaction SHALL execute
-    `UPDATE paste SET checked_at = :c, updated_at = updated_at WHERE id = :id` after the backfill of
-    step 7, so `updated_at` does not change.
+    SHALL write `checked_at = c`. When step 2 skips, `checked_at = c` is written by the combined
+    statement of step 7 so `updated_at` does not change.
 
 ## 5. Raw Markdown Delivery
 
@@ -238,7 +238,7 @@ The default value for `delete_reason` is `'管理员删除'` (Administrator dele
 
 ## 7. Invariants
 
-1. Full paste retrieval queries (`getPasteById`, `getPasteByIdWithoutCache`) include the `author` relation. Lightweight existence and metadata lookups (`pasteExists`, admin deletion-request batch metadata) omit `content` and `author`.
+1. Full paste retrieval queries (`getPasteById`, `getPasteByIdWithoutCache`) project public `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`). Lightweight existence and metadata lookups (`pasteExists`, admin deletion-request batch metadata) omit `content` and `author`.
 2. Non-deleted pastes (`deleted = false`) are counted in `getPasteCount()`.
 3. Deleted pastes remain queryable. Their detail endpoint returns 200 for an authenticated
    administrator and 403 for every other requester.

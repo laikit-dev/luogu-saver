@@ -35,15 +35,9 @@ export type LLMChatOptions = {
 class LLMService {
     private clients: Map<string, OpenAI> = new Map();
 
-    private getClient(providerId: string): OpenAI {
-        if (this.clients.has(providerId)) {
-            return this.clients.get(providerId)!;
-        }
-
-        const provider = config.llm.providers.find(p => p.id === providerId);
-        if (!provider) {
-            throw new Error(`LLM Provider with ID ${providerId} not found`);
-        }
+    private getClient(provider: (typeof config.llm.providers)[number]): OpenAI {
+        const cached = this.clients.get(provider.id);
+        if (cached) return cached;
 
         const client = new OpenAI({
             baseURL: provider.apiUrl,
@@ -51,64 +45,60 @@ class LLMService {
             timeout: 120_000
         });
 
-        this.clients.set(providerId, client);
+        this.clients.set(provider.id, client);
         return client;
     }
 
     private getContext(scenario: LLMScenario) {
         const scenarios = config.llm.scenarios;
-        let use: string;
-        let modelParams: any = {};
+        const spec: Record<LLMScenario, () => { use: string; modelParams: Record<string, any> }> = {
+            chat: () => ({
+                use: scenarios.chat.use,
+                modelParams: {
+                    temperature: scenarios.chat.temperature,
+                    max_tokens: scenarios.chat.maxTokens,
+                    top_p: scenarios.chat.topP,
+                    frequency_penalty: scenarios.chat.frequencyPenalty,
+                    presence_penalty: scenarios.chat.presencePenalty,
+                    stop:
+                        scenarios.chat.stopSequences.length > 0
+                            ? scenarios.chat.stopSequences
+                            : undefined
+                }
+            }),
+            summary: () => ({
+                use: scenarios.summary.use,
+                modelParams: {
+                    temperature: scenarios.summary.temperature,
+                    max_tokens: scenarios.summary.maxTokens,
+                    top_p: scenarios.summary.topP
+                }
+            }),
+            answer: () => ({
+                use: scenarios.answer?.use || scenarios.chat.use,
+                modelParams: {
+                    temperature: scenarios.answer.temperature,
+                    max_tokens: scenarios.answer.maxTokens,
+                    top_p: scenarios.answer.topP
+                }
+            }),
+            embedding: () => ({ use: scenarios.embedding.use, modelParams: {} }),
+            rerank: () => ({ use: scenarios.rerank?.use || '', modelParams: {} }),
+            censor: () => ({ use: scenarios.censor.use, modelParams: {} })
+        };
 
-        if (scenario === 'chat') {
-            use = scenarios.chat.use;
-            modelParams = {
-                temperature: scenarios.chat.temperature,
-                max_tokens: scenarios.chat.maxTokens,
-                top_p: scenarios.chat.topP,
-                frequency_penalty: scenarios.chat.frequencyPenalty,
-                presence_penalty: scenarios.chat.presencePenalty,
-                stop:
-                    scenarios.chat.stopSequences.length > 0
-                        ? scenarios.chat.stopSequences
-                        : undefined
-            };
-        } else if (scenario === 'summary') {
-            use = scenarios.summary.use;
-            modelParams = {
-                temperature: scenarios.summary.temperature,
-                max_tokens: scenarios.summary.maxTokens,
-                top_p: scenarios.summary.topP
-            };
-        } else if (scenario === 'answer') {
-            use = scenarios.answer?.use || scenarios.chat.use;
-            modelParams = {
-                temperature: scenarios.answer.temperature,
-                max_tokens: scenarios.answer.maxTokens,
-                top_p: scenarios.answer.topP
-            };
-        } else if (scenario === 'embedding') {
-            use = scenarios.embedding.use;
-        } else if (scenario === 'rerank') {
-            use = scenarios.rerank?.use || '';
-        } else if (scenario === 'censor') {
-            use = scenarios.censor.use;
-        } else {
+        const resolver = spec[scenario];
+        if (!resolver) {
             throw new Error(`Unknown scenario: ${scenario}`);
         }
-
+        const { use, modelParams } = resolver();
         if (!use) {
             throw new Error(`No provider configured for scenario: ${scenario}`);
         }
 
-        let providerId = use;
-        let modelId: string | undefined;
-
-        if (use.includes(':')) {
-            const parts = use.split(':');
-            providerId = parts[0];
-            modelId = parts.slice(1).join(':');
-        }
+        const colonIndex = use.indexOf(':');
+        const providerId = colonIndex >= 0 ? use.slice(0, colonIndex) : use;
+        let modelId = colonIndex >= 0 ? use.slice(colonIndex + 1) : undefined;
 
         const provider = config.llm.providers.find(p => p.id === providerId);
         if (!provider) {
@@ -123,11 +113,31 @@ class LLMService {
             }
         }
 
-        return {
-            providerId,
-            modelId,
-            modelParams
-        };
+        return { provider, providerId, modelId, modelParams };
+    }
+
+    private async execute<T>(
+        scenario: LLMScenario,
+        operation: string,
+        debugMeta: Record<string, unknown>,
+        run: (ctx: {
+            client: OpenAI;
+            modelId: string;
+            modelParams: Record<string, any>;
+        }) => Promise<T>,
+        errorMeta: Record<string, unknown> = {}
+    ): Promise<T> {
+        const { provider, providerId, modelId, modelParams } = this.getContext(scenario);
+        const client = this.getClient(provider);
+        logger.debug({ providerId, modelId, ...debugMeta }, `Starting LLM ${operation}`);
+
+        try {
+            return await run({ client, modelId, modelParams });
+        } catch (error) {
+            const reason = normalizeErrorReason(error);
+            logger.error({ reason, providerId, modelId, ...errorMeta }, `LLM ${operation} failed`);
+            throw new Error(reason);
+        }
     }
 
     public async chat(
@@ -135,54 +145,40 @@ class LLMService {
         scenario: 'chat' | 'summary' | 'answer' | 'censor' = 'chat',
         options: LLMChatOptions = {}
     ): Promise<LLMResponse> {
-        const { providerId, modelId, modelParams } = this.getContext(scenario);
-        const client = this.getClient(providerId);
+        return this.execute(
+            scenario,
+            'chat',
+            { scenario, toolCount: options.tools?.length || 0 },
+            async ({ client, modelId, modelParams }) => {
+                const response = await client.chat.completions.create({
+                    model: modelId,
+                    messages,
+                    ...(options.tools
+                        ? {
+                              tools: options.tools,
+                              tool_choice: options.toolChoice || 'auto'
+                          }
+                        : {}),
+                    ...modelParams
+                });
 
-        logger.debug(
-            { providerId, modelId, scenario, toolCount: options.tools?.length || 0 },
-            'Starting LLM chat'
+                return {
+                    content: response.choices[0]?.message?.content,
+                    usage: response.usage,
+                    raw: response
+                };
+            },
+            { scenario }
         );
-
-        try {
-            const response = await client.chat.completions.create({
-                model: modelId!,
-                messages,
-                ...(options.tools
-                    ? {
-                          tools: options.tools,
-                          tool_choice: options.toolChoice || 'auto'
-                      }
-                    : {}),
-                ...modelParams
-            });
-
-            return {
-                content: response.choices[0]?.message?.content,
-                usage: response.usage,
-                raw: response
-            };
-        } catch (error) {
-            const reason = normalizeErrorReason(error);
-            logger.error({ reason, providerId, modelId, scenario }, 'LLM chat failed');
-            throw new Error(reason);
-        }
     }
 
     public async embedding(
         input: string,
         options?: { signal?: AbortSignal }
     ): Promise<EmbeddingResponse> {
-        const { providerId, modelId } = this.getContext('embedding');
-        const client = this.getClient(providerId);
-
-        logger.debug({ providerId, modelId }, 'Starting LLM embedding');
-
-        try {
+        return this.execute('embedding', 'embedding', {}, async ({ client, modelId }) => {
             const response = await client.embeddings.create(
-                {
-                    model: modelId!,
-                    input
-                },
+                { model: modelId, input },
                 options?.signal ? { signal: options.signal } : undefined
             );
 
@@ -191,11 +187,7 @@ class LLMService {
                 usage: response.usage,
                 raw: response
             };
-        } catch (error) {
-            const reason = normalizeErrorReason(error);
-            logger.error({ reason, providerId, modelId }, 'LLM embedding failed');
-            throw new Error(reason);
-        }
+        });
     }
 
     public hasRerank(): boolean {
@@ -207,32 +199,28 @@ class LLMService {
         documents: string[],
         topN: number = documents.length
     ): Promise<RerankResponse> {
-        const { providerId, modelId } = this.getContext('rerank');
-        const client = this.getClient(providerId);
-
-        logger.debug({ providerId, modelId, documents: documents.length }, 'Starting LLM rerank');
-
-        try {
-            const payload = await client.post<any>('/rerank', {
-                body: {
-                    model: modelId!,
-                    query,
-                    documents,
-                    top_n: topN,
-                    return_documents: false,
-                    temperature: config.llm.scenarios.rerank.temperature,
-                    top_p: config.llm.scenarios.rerank.topP
-                }
-            });
-            return {
-                results: this.normalizeRerankResults(payload?.results),
-                raw: payload
-            };
-        } catch (error) {
-            const reason = normalizeErrorReason(error);
-            logger.error({ reason, providerId, modelId }, 'LLM rerank failed');
-            throw new Error(reason);
-        }
+        return this.execute(
+            'rerank',
+            'rerank',
+            { documents: documents.length },
+            async ({ client, modelId }) => {
+                const payload = await client.post<any>('/rerank', {
+                    body: {
+                        model: modelId,
+                        query,
+                        documents,
+                        top_n: topN,
+                        return_documents: false,
+                        temperature: config.llm.scenarios.rerank.temperature,
+                        top_p: config.llm.scenarios.rerank.topP
+                    }
+                });
+                return {
+                    results: this.normalizeRerankResults(payload?.results),
+                    raw: payload
+                };
+            }
+        );
     }
 
     private normalizeRerankResults(results: any): RerankResult[] {

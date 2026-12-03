@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     redisGet: vi.fn(),
     redisSet: vi.fn(),
     redisDel: vi.fn(),
+    redisEval: vi.fn(),
     loggerError: vi.fn()
 }));
 
@@ -20,7 +21,8 @@ vi.mock('@/lib/redis', () => ({
     redisClient: {
         get: mocks.redisGet,
         set: mocks.redisSet,
-        del: mocks.redisDel
+        del: mocks.redisDel,
+        eval: mocks.redisEval
     }
 }));
 
@@ -87,14 +89,14 @@ function stubStandardQueries(tracker?: { active: number; maxActive: number }) {
         [/FROM article_comment FORCE INDEX/, [{ count: '275' }]],
         [/FROM judgement_record/, [{ count: '77' }]],
         [
-            /idx_articles_author_deleted_created_at_id/,
+            /idx_articles_deleted_created_at/,
             [
                 { day: '2026-11-24', count: '6' },
                 { day: '2026-11-26', count: '11' }
             ]
         ],
         [
-            /idx_articles_author_deleted_publish_time_id/,
+            /idx_articles_deleted_publish_time/,
             [
                 { year: 2024, hour: 2, count: '18' },
                 { year: 2024, hour: 22, count: '7' },
@@ -199,10 +201,12 @@ describe('SiteStatsService.getOverview', () => {
         mocks.redisGet.mockReset();
         mocks.redisSet.mockReset();
         mocks.redisDel.mockReset();
+        mocks.redisEval.mockReset();
         mocks.loggerError.mockReset();
         mocks.redisGet.mockResolvedValue(null);
         mocks.redisSet.mockResolvedValue('OK');
         mocks.redisDel.mockResolvedValue(1);
+        mocks.redisEval.mockResolvedValue(1);
     });
 
     it('runs 13 covering-index queries with bounded concurrency=3 and omits updated_at/content', async () => {
@@ -221,7 +225,7 @@ describe('SiteStatsService.getOverview', () => {
         }
 
         const publishCall = mocks.query.mock.calls.find(([sql]) =>
-            String(sql).includes('idx_articles_author_deleted_publish_time_id')
+            String(sql).includes('idx_articles_deleted_publish_time')
         );
         const maxPublishSec = Math.floor(now.getTime() / 1000) + 86400;
         expect(publishCall?.[1]).toEqual([MIN_PUBLISH_TIME_SECONDS, maxPublishSec]);
@@ -340,13 +344,18 @@ describe('SiteStatsService.getOverview', () => {
         expect(result).toEqual(stale);
 
         await vi.waitFor(() => {
-            expect(mocks.redisDel).toHaveBeenCalledWith(SITE_STATS_REFRESH_LOCK_KEY);
+            expect(mocks.redisEval).toHaveBeenCalledWith(
+                expect.stringContaining('DEL'),
+                1,
+                SITE_STATS_REFRESH_LOCK_KEY,
+                expect.any(String)
+            );
         });
         expect(mocks.redisSet).toHaveBeenCalledWith(
             SITE_STATS_REFRESH_LOCK_KEY,
-            '1',
-            'EX',
-            SITE_STATS_REFRESH_LOCK_TTL_SECONDS,
+            expect.any(String),
+            'PX',
+            SITE_STATS_REFRESH_LOCK_TTL_SECONDS * 1000,
             'NX'
         );
         expect(mocks.query).toHaveBeenCalledTimes(13);
@@ -366,15 +375,15 @@ describe('SiteStatsService.getOverview', () => {
         await vi.waitFor(() => {
             expect(mocks.redisSet).toHaveBeenCalledWith(
                 SITE_STATS_REFRESH_LOCK_KEY,
-                '1',
-                'EX',
-                SITE_STATS_REFRESH_LOCK_TTL_SECONDS,
+                expect.any(String),
+                'PX',
+                SITE_STATS_REFRESH_LOCK_TTL_SECONDS * 1000,
                 'NX'
             );
         });
         await Promise.resolve();
         expect(mocks.query).not.toHaveBeenCalled();
-        expect(mocks.redisDel).not.toHaveBeenCalled();
+        expect(mocks.redisEval).not.toHaveBeenCalled();
     });
 
     it('degrades gracefully when Redis read or write fails', async () => {

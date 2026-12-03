@@ -49,7 +49,7 @@ Table name: `judgement_fetch_log`.
 | `raw_response`     | LONGTEXT     | NULLABLE                    | Successful upstream JSON response |
 | `source`           | VARCHAR(16)  | NOT NULL, DEFAULT `luogu`   | `luogu` or `peer`                 |
 
-Every persisted judgement record SHALL reference an existing fetch log. Fetches of the Luogu judgement page write `source = 'luogu'`. Peer import writes one `source = 'peer'` log per applied page that inserts at least one record, with `raw_response = NULL`.
+Every persisted judgement record SHALL reference an existing fetch log. The `judgement_fetch_log` table SHALL index `(source, id)` (`idx_judgement_fetch_log_source_id`). Fetches of the Luogu judgement page write `source = 'luogu'`. Peer import writes one `source = 'peer'` log per applied page that inserts at least one record, with `raw_response = NULL`.
 
 ## 3. Worker Handler Upstream Fetch
 
@@ -143,7 +143,7 @@ For `group=card`, the endpoint SHALL apply all filters before grouping. Two reco
 
 The endpoint SHALL order records by `time DESC, id DESC`, then order groups by their first record in that sequence. It SHALL apply `page` and `limit` to groups. `pagination.total` SHALL equal the number of groups, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain every matching record in each selected group, ordered by `time DESC, id DESC`; its length MAY exceed `limit`. Grouping SHALL execute in SQL (`GROUP BY revoked_permission, added_permission, (reason IS NULL), CAST(CONVERT(reason USING utf8mb4) AS BINARY)` ordered by `MAX(CAST(time AS UNSIGNED) * 4294967296 + CAST(id AS UNSIGNED)) DESC`) so rows and user snapshots outside the requested page are never loaded into Node memory.
 
-The grouped page query SHALL return the group total using `COUNT(*) OVER()` before applying `LIMIT` and `OFFSET`. When the requested group page is non-empty, the service SHALL execute exactly two SQL statements: grouped page selection with its total, then selected-record hydration with log timestamps. When the requested page is empty, the service SHALL execute a grouped count fallback so out-of-range pages retain the correct total, and SHALL NOT query records or logs.
+The grouped page query SHALL return the group total using `COUNT(*) OVER()` before applying `LIMIT` and `OFFSET`. When the requested group page is non-empty, the service SHALL execute exactly two SQL statements: grouped page selection with its total, then selected-record hydration with log timestamps. When `page > 1` and the requested page is empty, the service SHALL execute a grouped count fallback so out-of-range pages retain the correct total, and SHALL NOT query records or logs; when `page === 1` and the requested page is empty, `total` is `0` without a fallback count query.
 
 The frontend SHALL request `group=card` in card mode and omit `group` in table mode. It SHALL reset the page to `1` and reload when the mode changes. In card mode, the total and page-size controls SHALL count cards. Each card SHALL display each UID once and the minimum and maximum event times of its group (one time when equal). Table mode SHALL retain record pagination.
 
@@ -155,7 +155,7 @@ This endpoint SHALL use common pagination, order by `id DESC`, and return fetch-
 
 ### 5.4 GET /judgement/stats
 
-This endpoint SHALL return `totalJudgements`, `totalFetchLogs`, `lastFetchAt`, and `lastFetchStatus`. `lastFetchAt` and `lastFetchStatus` SHALL describe the fetch log with the highest `id` among logs with `source = 'luogu'`. `totalFetchLogs` counts every log.
+This endpoint SHALL return `totalJudgements`, `totalFetchLogs`, `lastFetchAt`, and `lastFetchStatus`. `lastFetchAt` and `lastFetchStatus` SHALL describe the fetch log with the highest `id` among logs with `source = 'luogu'`. `totalFetchLogs` counts every log. `JudgementService.stats()` SHALL cache its result in Redis under key `judgement:stats` for 60 seconds and evict `judgement:stats` on `persistFetchedResult`, `recordFetchFailure`, and peer judgement import.
 
 ## 6. Queue Handler and Scheduler
 

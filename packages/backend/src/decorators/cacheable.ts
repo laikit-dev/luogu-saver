@@ -9,7 +9,8 @@ const inFlightLoads = new Map<string, Promise<unknown>>();
 export function Cacheable<T>(
     ttlSeconds: number = 60,
     keyGenerator: (...args: any[]) => string,
-    EntityClass?: ClassConstructor<T>
+    EntityClass?: ClassConstructor<T>,
+    revive?: (parsed: any) => T | undefined
 ): MethodDecorator {
     return function (target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor) {
         const originalMethod = descriptor.value;
@@ -21,15 +22,19 @@ export function Cacheable<T>(
             const cacheKey = keyGenerator(...args);
             try {
                 const cachedResult = await redisClient.get(cacheKey);
-                if (cachedResult) {
+                if (cachedResult !== null && cachedResult !== undefined) {
                     const parsedResult = JSON.parse(cachedResult);
-                    if (EntityClass) {
+                    if (revive) {
+                        const revived = revive(parsedResult);
+                        if (revived !== undefined) return revived;
+                    } else if (EntityClass) {
                         return plainToInstance(EntityClass, parsedResult);
+                    } else {
+                        return parsedResult;
                     }
-                    return parsedResult;
                 }
             } catch (err) {
-                logger.error({ err }, 'Error accessing Redis cache');
+                logger.error({ err, cacheKey }, 'Error accessing Redis cache');
             }
             const existingLoad = inFlightLoads.get(cacheKey);
             if (existingLoad) {
@@ -41,7 +46,9 @@ export function Cacheable<T>(
                 if (result !== undefined) {
                     redisClient
                         .set(cacheKey, JSON.stringify(result), 'EX', ttlSeconds)
-                        .catch(console.error);
+                        .catch(err => {
+                            logger.error({ err, cacheKey }, 'Error writing Redis cache');
+                        });
                 }
                 return result;
             })();

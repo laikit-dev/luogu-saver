@@ -1,4 +1,5 @@
 import { normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import { httpError } from '@/utils/http-error';
 
 export type ArchiveKind = 'article' | 'version' | 'profile';
 
@@ -30,7 +31,7 @@ const UINT32_MAX = 4_294_967_295;
 const ARCHIVE_KINDS: ArchiveKind[] = ['article', 'version', 'profile'];
 
 function invalidInput(message: string): never {
-    throw Object.assign(new Error(message), { status: 400 });
+    throw httpError(400, message);
 }
 
 function integerInput(raw: unknown, min: number, max: number, message: string): number {

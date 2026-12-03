@@ -5,10 +5,7 @@ import { Type } from 'class-transformer';
 import { CensorTarget } from '@/shared/task';
 
 @Entity({ name: 'censorship' })
-@Index('idx_censor_results_type_target_id', ['type', 'targetId'])
 @Index('idx_censor_results_type_target_id_created_at', ['type', 'targetId', 'createdAt'])
-@Index('idx_censor_results_created_at', ['createdAt'])
-@Index('idx_censor_results_rating', ['rating'])
 export class Censorship extends BaseEntity {
     @PrimaryGeneratedColumn()
     id: number;

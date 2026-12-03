@@ -7,8 +7,7 @@ import { z } from 'zod';
 const fixtures = vi.hoisted(() => ({
     getUser: vi.fn(),
     isStale: vi.fn(),
-    createTask: vi.fn(),
-    dispatchTask: vi.fn()
+    createAndDispatchTask: vi.fn()
 }));
 
 vi.mock('@/services/user.service', () => ({
@@ -16,7 +15,7 @@ vi.mock('@/services/user.service', () => ({
 }));
 vi.mock('@/services/user-profile-history.service', () => ({ UserProfileHistoryService: {} }));
 vi.mock('@/services/task.service', () => ({
-    TaskService: { createTask: fixtures.createTask, dispatchTask: fixtures.dispatchTask }
+    TaskService: { createAndDispatchTask: fixtures.createAndDispatchTask }
 }));
 vi.mock('@/services/registered-user.service', () => ({ RegisteredUserService: {} }));
 vi.mock('@/lib/workflow-templates', () => ({ WORKFLOW_TEMPLATES_PERMISSION: {} }));
@@ -72,13 +71,12 @@ beforeEach(() => {
         updatedAt: new Date('2020-01-01T00:00:00Z')
     });
     fixtures.isStale.mockReturnValue(true);
-    fixtures.createTask.mockResolvedValue({ id: 'task0001' });
-    fixtures.dispatchTask.mockResolvedValue(undefined);
+    fixtures.createAndDispatchTask.mockResolvedValue({ id: 'task0001' });
 });
 
 describe('public profile refresh state', () => {
     it('keeps stored stale data readable without claiming a running refresh when queue submission fails', async () => {
-        fixtures.dispatchTask.mockRejectedValue(new Error('Queue unavailable'));
+        fixtures.createAndDispatchTask.mockRejectedValue(new Error('Queue unavailable'));
         const response = await fetch(`${origin}/user/query/42`);
         expect(response.status).toBe(200);
         const body = responseSchema.parse(await response.json());
@@ -101,7 +99,6 @@ describe('public profile refresh state', () => {
         expect(body.data.badge).toBe('Aya');
         expect(body.data.profileStale).toBe(false);
         expect(body.data.profileRefreshTaskId).toBeNull();
-        expect(fixtures.createTask).not.toHaveBeenCalled();
-        expect(fixtures.dispatchTask).not.toHaveBeenCalled();
+        expect(fixtures.createAndDispatchTask).not.toHaveBeenCalled();
     });
 });

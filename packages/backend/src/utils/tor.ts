@@ -1,10 +1,10 @@
 import axios, { AxiosRequestConfig } from 'axios';
 import net from 'node:net';
-import { randomUUID } from 'node:crypto';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { config } from '@/config';
 import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
+import { acquireRedisLock, releaseRedisLock } from '@/utils/redis-lock';
 
 const NATIVE_429_KEY = 'luogu:tor:native429';
 const NEWNYM_LOCK_KEY = 'luogu:tor:newnym:lock';
@@ -101,10 +101,16 @@ function sendControlCommand(socket: net.Socket, command: string): Promise<string
             clearTimeout(timeout);
             socket.off('data', onData);
             socket.off('error', onError);
+            socket.off('end', onClose);
+            socket.off('close', onClose);
         };
         const onError = (error: Error) => {
             cleanup();
             reject(error);
+        };
+        const onClose = () => {
+            cleanup();
+            reject(new Error(`Tor control socket closed before reply: ${command}`));
         };
         const onData = (chunk: Buffer) => {
             buffer += chunk.toString('utf8');
@@ -122,6 +128,8 @@ function sendControlCommand(socket: net.Socket, command: string): Promise<string
 
         socket.on('data', onData);
         socket.on('error', onError);
+        socket.on('end', onClose);
+        socket.on('close', onClose);
         socket.write(`${command}\r\n`);
     });
 }
@@ -162,38 +170,20 @@ async function logTorExitIp(): Promise<void> {
     }
 }
 
-async function releaseNewnymLock(token: string): Promise<void> {
-    try {
-        await redisClient.eval(
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-            1,
-            NEWNYM_LOCK_KEY,
-            token
-        );
-    } catch (error) {
-        logger.warn({ error }, 'Failed to release Tor NEWNYM lock');
-    }
-}
-
 export async function rotateTorExitIp(): Promise<void> {
     if (!config.network.tor.enabled) return;
 
-    const token = randomUUID();
-    let acquired = false;
+    let token: string | null = null;
     try {
-        const result = await redisClient.set(
+        token = await acquireRedisLock(
             NEWNYM_LOCK_KEY,
-            token,
-            'PX',
-            Math.max(1, config.network.tor.newnymLockTtlMs),
-            'NX'
+            Math.max(1, config.network.tor.newnymLockTtlMs)
         );
-        acquired = result === 'OK';
     } catch (error) {
         logger.warn({ error }, 'Failed to acquire Tor NEWNYM lock');
     }
 
-    if (!acquired) {
+    if (!token) {
         await sleep(config.network.tor.newnymCooldownMs);
         return;
     }
@@ -203,6 +193,10 @@ export async function rotateTorExitIp(): Promise<void> {
         await sleep(config.network.tor.newnymCooldownMs);
         void logTorExitIp();
     } finally {
-        await releaseNewnymLock(token);
+        try {
+            await releaseRedisLock(NEWNYM_LOCK_KEY, token);
+        } catch (error) {
+            logger.warn({ error }, 'Failed to release Tor NEWNYM lock');
+        }
     }
 }

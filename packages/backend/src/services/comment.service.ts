@@ -1,13 +1,26 @@
 import { EntityManager } from 'typeorm';
+import { z } from 'zod';
 
 import { evictCache } from '@/decorators/cache-evict';
 import { Article } from '@/entities/article';
 import { ArticleComment } from '@/entities/article-comment';
+import { PUBLIC_AUTHOR_COLUMNS } from '@/services/helpers/public-author.helper';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import { httpError } from '@/utils/http-error';
 
 const COMMENTS_TTL_MS = 6 * 60 * 60 * 1000;
 export const DEFAULT_COMMENTS_PAGE_LIMIT = 20;
 export const MAX_COMMENTS_PAGE_LIMIT = 50;
+
+const CommentCursorSchema = z.object({
+    t: z.number().int(),
+    id: z.string().regex(/^\d+$/)
+});
+
+const CommentLimitSchema = z
+    .union([z.number(), z.string().regex(/^-?\d+$/)])
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(MAX_COMMENTS_PAGE_LIMIT));
 
 export interface CommentCursor {
     t: number;
@@ -24,10 +37,6 @@ export interface CommentsPageResult {
     nextCursor: string | null;
 }
 
-function invalidCommentsQuery(message: string): never {
-    throw Object.assign(new Error(message), { status: 400 });
-}
-
 export function encodeCommentCursor(time: number | string, id: number | string): string {
     return Buffer.from(JSON.stringify({ t: Number(time), id: String(id) }), 'utf8').toString(
         'base64url'
@@ -41,42 +50,25 @@ export function decodeCommentCursor(raw: unknown): CommentCursor {
         raw.length > 256 ||
         !/^[A-Za-z0-9_-]+$/.test(raw)
     ) {
-        invalidCommentsQuery('Invalid comments cursor');
+        throw httpError(400, 'Invalid comments cursor');
     }
-    let parsed: unknown;
     try {
-        parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+        const parsed = CommentCursorSchema.safeParse(
+            JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+        );
+        if (!parsed.success) throw httpError(400, 'Invalid comments cursor');
+        return parsed.data;
     } catch {
-        invalidCommentsQuery('Invalid comments cursor');
+        throw httpError(400, 'Invalid comments cursor');
     }
-    if (
-        !parsed ||
-        typeof parsed !== 'object' ||
-        Array.isArray(parsed) ||
-        !Number.isInteger((parsed as { t?: unknown }).t) ||
-        typeof (parsed as { id?: unknown }).id !== 'string' ||
-        !/^\d+$/.test((parsed as { id: string }).id)
-    ) {
-        invalidCommentsQuery('Invalid comments cursor');
-    }
-    return {
-        t: (parsed as { t: number }).t,
-        id: (parsed as { id: string }).id
-    };
 }
 
 export function parseCommentsQuery(query: Record<string, unknown>): CommentsPageQuery {
     let limit = DEFAULT_COMMENTS_PAGE_LIMIT;
     if (query.limit !== undefined) {
-        const raw = query.limit;
-        if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^-?\d+$/.test(raw))) {
-            invalidCommentsQuery('Limit must be between 1 and 50');
-        }
-        const parsed = Number(raw);
-        if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_COMMENTS_PAGE_LIMIT) {
-            invalidCommentsQuery('Limit must be between 1 and 50');
-        }
-        limit = parsed;
+        const parsed = CommentLimitSchema.safeParse(query.limit);
+        if (!parsed.success) throw httpError(400, 'Limit must be between 1 and 50');
+        limit = parsed.data;
     }
 
     const cursor = query.cursor === undefined ? undefined : decodeCommentCursor(query.cursor);
@@ -117,14 +109,7 @@ export class CommentService {
         const qb = getServiceRepository<ArticleComment>(ArticleComment, manager)
             .createQueryBuilder('comment')
             .leftJoin('comment.author', 'author')
-            .addSelect([
-                'author.id',
-                'author.name',
-                'author.color',
-                'author.ccfLevel',
-                'author.xcpcLevel',
-                'author.badge'
-            ])
+            .addSelect([...PUBLIC_AUTHOR_COLUMNS])
             .where('comment.articleId = :articleId', { articleId });
 
         if (options.cursor) {

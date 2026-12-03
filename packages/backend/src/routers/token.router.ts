@@ -39,13 +39,12 @@ router.post('/permission', requiresRole(UserRole.ADMIN), async (ctx: Context) =>
     }
 
     try {
-        const registeredUser = await RegisteredUser.findOne({ where: { id: parsedUid } });
-        if (!registeredUser) {
+        const updated = await RegisteredUserService.updateRole(parsedUid, role);
+        if (!updated) {
             ctx.fail(404, 'Registered user not found');
             return;
         }
 
-        await RegisteredUserService.updateRole(parsedUid, role);
         ctx.success({ uid: parsedUid, role });
     } catch (error) {
         ctx.fail(500, error instanceof Error ? error.message : 'Unknown error');
@@ -54,7 +53,10 @@ router.post('/permission', requiresRole(UserRole.ADMIN), async (ctx: Context) =>
 
 router.get('/inspect', requiresRole(UserRole.USER), async (ctx: Context) => {
     try {
-        const registeredUser = await RegisteredUser.findOne({ where: { id: ctx.user.id } });
+        const registeredUser = await RegisteredUser.findOne({
+            where: { id: ctx.user.id },
+            select: ['id', 'role', 'createdAt']
+        });
         if (!registeredUser) {
             ctx.fail(404, 'Registered user not found');
             return;

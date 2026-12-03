@@ -19,6 +19,14 @@ export const authorization = async (ctx: Context, next: Next) => {
     await next();
 };
 
+export const requiresAuth = async (ctx: Context, next: Next) => {
+    if (!ctx.user || ctx.user.id === undefined) {
+        ctx.fail(401, 'Unauthorized');
+        return;
+    }
+    await next();
+};
+
 export const requiresRole = (requiredRole: UserRole) => async (ctx: Context, next: Next) => {
     if (!ctx.user || ctx.user.id === undefined) {
         ctx.fail(401, 'Unauthorized');
@@ -52,21 +60,5 @@ export const checkWorkflowPermission = async (ctx: Context, next: Next) => {
         return;
     }
 
-    if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
-        return;
-    }
-
-    const actualRole = normalizeUserRole(ctx.user.role);
-    if (actualRole === UserRole.BANNED) {
-        ctx.fail(403, 'You have been banned');
-        return;
-    }
-
-    if (!hasRole(actualRole, requiredRole)) {
-        ctx.fail(403, 'Permission denied');
-        return;
-    }
-
-    await next();
+    await requiresRole(requiredRole)(ctx, next);
 };

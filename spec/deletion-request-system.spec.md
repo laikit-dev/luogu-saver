@@ -32,6 +32,7 @@ Table name: `deletion_request`
 - `idx_deletion_request_status_created_at`: (`status`, `created_at`)
 - `idx_deletion_request_target`: (`target_type`, `target_id`)
 - `idx_deletion_request_requester_created_at`: (`requester_id`, `created_at`)
+- `idx_deletion_request_created_at_id`: (`created_at`, `id`)
 
 ### 2.2 State Machine
 
@@ -138,7 +139,7 @@ Preconditions:
 
 Postconditions:
 
-1. If the target row has `deleted=false`: set `deleted=true` and `delete_reason='应用户申请删除'`, then persist through `ArticleService.saveArticle` (articles) or `PasteService.savePaste` (pastes) so the owning subsystem's cache keys are evicted.
+1. If the target row has `deleted=false`: set `deleted=true` and `delete_reason='应用户申请删除'` through `ArticleService.setDeletionState` (articles) or `PasteService.setDeletionState` (pastes) without loading `content` or joining `author`, so the owning subsystem's cache keys are evicted.
 2. If the target row already has `deleted=true`, do not modify the target row.
 3. For an article target, call the runtime deletion-marker synchronization defined by
    `search-system.spec.md` after the database row has `deleted=true`. This call SHALL also occur when
@@ -171,8 +172,9 @@ Preconditions:
 Postconditions:
 
 1. Let `restored` equal the article's `deleted` value before modification.
-2. If `restored=true`, set `deleted=false`, set `delete_reason=NULL`, and persist through
-   `ArticleService.saveArticle` so article cache keys are evicted.
+2. If `restored=true`, set `deleted=false` and `delete_reason=NULL` through
+   `ArticleService.setDeletionState` without loading `content` or joining `author`, so article cache
+   keys are evicted.
 3. If `restored=false`, do not modify the database row.
 4. Call the runtime deletion-marker synchronization defined by `search-system.spec.md` with the
    resulting article state, including when `restored=false`.
@@ -193,8 +195,8 @@ Preconditions:
 Postconditions:
 
 1. Let `restored` equal the paste's `deleted` value before modification.
-2. If `restored=true`, set `deleted=false` and persist through `PasteService.savePaste` so paste
-   cache keys are evicted. Do not modify `delete_reason`.
+2. If `restored=true`, set `deleted=false` through `PasteService.setDeletionState` without loading
+   `content` or joining `author`, so paste cache keys are evicted. Do not modify `delete_reason`.
 3. If `restored=false`, do not modify the database row.
 4. Return `{ id: paste.id, restored }`.
 
@@ -287,7 +289,7 @@ article/paste restoration SHALL require `UserRole.MODERATOR` (satisfied by `MODE
 1. At most one `pending` deletion request exists per (`target_type`, `target_id`, `requester_id`) except under concurrent creation races; the uniqueness check is service-level, not a database constraint.
 2. A non-pending request is immutable through this subsystem's endpoints.
 3. Approving a request whose target is already soft-deleted succeeds without modifying the target row and retries article search-marker synchronization.
-4. Cache eviction for soft-deleted targets is delegated to `ArticleService.saveArticle` / `PasteService.savePaste`.
+4. Cache eviction for soft-deleted and restored targets is delegated to `ArticleService.setDeletionState` / `PasteService.setDeletionState`.
 5. Soft deletion and restoration SHALL NOT physically delete article rows, Meilisearch documents,
    Chroma vectors, Chroma documents, or embeddings.
 6. Restoring an article SHALL NOT change the terminal state of any deletion request.

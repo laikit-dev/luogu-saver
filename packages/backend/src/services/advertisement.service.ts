@@ -1,40 +1,8 @@
 import { Advertisement } from '@/entities/advertisement';
 import { Cacheable } from '@/decorators/cacheable';
-import { evictCache } from '@/decorators/cache-evict';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
-
-type AdvertisementInput = {
-    id?: unknown;
-    imageUrl?: unknown;
-    altText?: unknown;
-    targetUrl?: unknown;
-    enabled?: unknown;
-    sortOrder?: unknown;
-};
-
-type ReplaceAdvertisementsInput = {
-    advertisements?: unknown;
-};
-
-type NormalizedAdvertisementInput = {
-    id: number | null;
-    imageUrl: string;
-    altText: string;
-    targetUrl: string | null;
-    enabled: boolean;
-    sortOrder: number;
-};
-
-export type AdminAdvertisementItem = {
-    id: number;
-    imageUrl: string;
-    altText: string;
-    targetUrl: string | null;
-    enabled: boolean;
-    sortOrder: number;
-    createdAt: Date;
-    updatedAt: Date;
-};
+import { replaceManagedList } from '@/services/helpers/managed-list.helper';
+import { httpError } from '@/utils/http-error';
 
 export type CurrentAdvertisementItem = {
     id: number;
@@ -44,60 +12,64 @@ export type CurrentAdvertisementItem = {
     sortOrder: number;
 };
 
+export type AdminAdvertisementItem = CurrentAdvertisementItem & {
+    enabled: boolean;
+    createdAt: Date;
+    updatedAt: Date;
+};
+
+type NormalizedAdvertisementInput = Omit<CurrentAdvertisementItem, 'id'> & {
+    id: number | null;
+    enabled: boolean;
+};
+
 const MAX_ADVERTISEMENTS = 10;
 const MAX_URL_LENGTH = 2048;
 const MAX_ALT_TEXT_LENGTH = 255;
+const ADVERTISEMENT_ORDER = { sortOrder: 'ASC', id: 'ASC' } as const;
 
 export class AdvertisementService {
     static async getAdminAdvertisements(): Promise<AdminAdvertisementItem[]> {
-        const rows = await this.findOrderedAdvertisements();
-        return rows.map(row => this.toAdminItem(row));
+        const rows = await getServiceRepository<Advertisement>(Advertisement).find({
+            order: ADVERTISEMENT_ORDER
+        });
+        return rows.map(row => ({
+            id: row.id,
+            imageUrl: row.imageUrl,
+            altText: row.altText,
+            targetUrl: row.targetUrl,
+            enabled: Boolean(row.enabled),
+            sortOrder: row.sortOrder,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt
+        }));
     }
 
-    static async replaceAdminAdvertisements(
-        input: ReplaceAdvertisementsInput
-    ): Promise<AdminAdvertisementItem[]> {
+    static async replaceAdminAdvertisements(input: {
+        advertisements?: unknown;
+    }): Promise<AdminAdvertisementItem[]> {
         if (!Array.isArray(input.advertisements)) {
-            throw Object.assign(new Error('advertisements must be an array'), { status: 400 });
+            throw httpError(400, 'advertisements must be an array');
         }
         if (input.advertisements.length > MAX_ADVERTISEMENTS) {
-            throw Object.assign(
-                new Error(`advertisements must contain at most ${MAX_ADVERTISEMENTS} items`),
-                {
-                    status: 400
-                }
-            );
+            throw httpError(400, `advertisements must contain at most ${MAX_ADVERTISEMENTS} items`);
         }
 
         const normalized = input.advertisements.map(item => this.normalizeInput(item));
-
-        await Advertisement.transaction(async manager => {
-            const repository = getServiceRepository<Advertisement>(Advertisement, manager);
-            const existing = await repository.find();
-            const existingById = new Map(existing.map(row => [row.id, row]));
-            const keptIds = new Set<number>();
-
-            for (const item of normalized) {
-                const advertisement =
-                    item.id && existingById.has(item.id)
-                        ? existingById.get(item.id)!
-                        : repository.create();
-
-                advertisement.imageUrl = item.imageUrl;
-                advertisement.altText = item.altText;
-                advertisement.targetUrl = item.targetUrl;
-                advertisement.enabled = item.enabled;
-                advertisement.sortOrder = item.sortOrder;
-
-                await repository.save(advertisement);
-                keptIds.add(advertisement.id);
-            }
-
-            const deleteIds = existing.map(row => row.id).filter(id => !keptIds.has(id));
-            if (deleteIds.length > 0) await repository.delete(deleteIds);
+        await replaceManagedList({
+            entity: Advertisement,
+            items: normalized,
+            apply: (target, item) => {
+                target.imageUrl = item.imageUrl;
+                target.altText = item.altText;
+                target.targetUrl = item.targetUrl;
+                target.enabled = item.enabled;
+                target.sortOrder = item.sortOrder;
+                return true;
+            },
+            cacheKey: 'advertisement:current'
         });
 
-        await evictCache('advertisement:current');
         return await this.getAdminAdvertisements();
     }
 
@@ -105,34 +77,27 @@ export class AdvertisementService {
     static async getCurrentAdvertisements(): Promise<CurrentAdvertisementItem[]> {
         const rows = await getServiceRepository<Advertisement>(Advertisement).find({
             where: { enabled: true },
-            order: { sortOrder: 'ASC', id: 'ASC' },
+            order: ADVERTISEMENT_ORDER,
             take: MAX_ADVERTISEMENTS
         });
-        return rows.map(row => this.toCurrentItem(row));
-    }
-
-    private static async findOrderedAdvertisements() {
-        return await getServiceRepository<Advertisement>(Advertisement).find({
-            order: { sortOrder: 'ASC', id: 'ASC' }
-        });
+        return rows.map(row => ({
+            id: row.id,
+            imageUrl: row.imageUrl,
+            altText: row.altText,
+            targetUrl: row.targetUrl,
+            sortOrder: row.sortOrder
+        }));
     }
 
     private static normalizeInput(input: unknown): NormalizedAdvertisementInput {
-        const item = (input && typeof input === 'object' ? input : {}) as AdvertisementInput;
+        const item = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
         const id = Number(item.id);
         const sortOrder = Number(item.sortOrder);
         const altText = String(item.altText ?? '').trim();
 
-        if (!altText) {
-            throw Object.assign(new Error('altText is required'), { status: 400 });
-        }
+        if (!altText) throw httpError(400, 'altText is required');
         if (altText.length > MAX_ALT_TEXT_LENGTH) {
-            throw Object.assign(
-                new Error(`altText must contain at most ${MAX_ALT_TEXT_LENGTH} characters`),
-                {
-                    status: 400
-                }
-            );
+            throw httpError(400, `altText must contain at most ${MAX_ALT_TEXT_LENGTH} characters`);
         }
 
         return {
@@ -149,52 +114,23 @@ export class AdvertisementService {
         const input = String(value ?? '').trim();
         if (!input) {
             if (allowEmpty) return null;
-            throw Object.assign(new Error(`${field} is required`), { status: 400 });
+            throw httpError(400, `${field} is required`);
         }
 
         let url: URL;
         try {
             url = new URL(input);
         } catch {
-            throw Object.assign(new Error(`${field} must be a valid HTTP(S) URL`), { status: 400 });
+            throw httpError(400, `${field} must be a valid HTTP(S) URL`);
         }
-
         if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-            throw Object.assign(new Error(`${field} must be a valid HTTP(S) URL`), { status: 400 });
+            throw httpError(400, `${field} must be a valid HTTP(S) URL`);
         }
 
         const normalized = url.toString();
         if (normalized.length > MAX_URL_LENGTH) {
-            throw Object.assign(
-                new Error(`${field} must contain at most ${MAX_URL_LENGTH} characters`),
-                {
-                    status: 400
-                }
-            );
+            throw httpError(400, `${field} must contain at most ${MAX_URL_LENGTH} characters`);
         }
         return normalized;
-    }
-
-    private static toAdminItem(row: Advertisement): AdminAdvertisementItem {
-        return {
-            id: row.id,
-            imageUrl: row.imageUrl,
-            altText: row.altText,
-            targetUrl: row.targetUrl,
-            enabled: Boolean(row.enabled),
-            sortOrder: row.sortOrder,
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt
-        };
-    }
-
-    private static toCurrentItem(row: Advertisement): CurrentAdvertisementItem {
-        return {
-            id: row.id,
-            imageUrl: row.imageUrl,
-            altText: row.altText,
-            targetUrl: row.targetUrl,
-            sortOrder: row.sortOrder
-        };
     }
 }

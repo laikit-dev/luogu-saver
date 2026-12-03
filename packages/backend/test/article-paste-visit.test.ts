@@ -11,8 +11,7 @@ const fixtures = vi.hoisted(() => ({
     isCommentsStale: vi.fn(),
     getCommentsPageByArticle: vi.fn(),
     parseCommentsQuery: vi.fn(),
-    createTask: vi.fn(),
-    dispatchTask: vi.fn()
+    createAndDispatchTask: vi.fn()
 }));
 
 vi.mock('@/services/article.service', () => ({
@@ -38,8 +37,7 @@ vi.mock('@/services/comment.service', () => ({
 }));
 vi.mock('@/services/task.service', () => ({
     TaskService: {
-        createTask: fixtures.createTask,
-        dispatchTask: fixtures.dispatchTask
+        createAndDispatchTask: fixtures.createAndDispatchTask
     }
 }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
@@ -117,8 +115,7 @@ beforeEach(() => {
         nextCursor: null
     });
     fixtures.incrementViewCount.mockResolvedValue(undefined);
-    fixtures.createTask.mockResolvedValue({ id: 'task-comments-1' });
-    fixtures.dispatchTask.mockResolvedValue(undefined);
+    fixtures.createAndDispatchTask.mockResolvedValue({ id: 'task-comments-1' });
 });
 
 describe('article and paste visit endpoints do not auto-update', () => {
@@ -129,8 +126,7 @@ describe('article and paste visit endpoints do not auto-update', () => {
         expect(body.code).toBe(200);
         expect(body.data.id).toBe('abc12345');
         expect(fixtures.incrementViewCount).toHaveBeenCalledWith('abc12345');
-        expect(fixtures.createTask).not.toHaveBeenCalled();
-        expect(fixtures.dispatchTask).not.toHaveBeenCalled();
+        expect(fixtures.createAndDispatchTask).not.toHaveBeenCalled();
     });
 
     it('GET /article/comments/:id returns stored comments without auto-refreshing even when stale', async () => {
@@ -151,8 +147,7 @@ describe('article and paste visit endpoints do not auto-update', () => {
         expect(body.data.nextCursor).toBeNull();
         expect(body.data.commentsStale).toBe(true);
         expect(body.data.commentsFetchedAt).toBe('2020-01-01T00:00:00.000Z');
-        expect(fixtures.createTask).not.toHaveBeenCalled();
-        expect(fixtures.dispatchTask).not.toHaveBeenCalled();
+        expect(fixtures.createAndDispatchTask).not.toHaveBeenCalled();
     });
 
     it('POST /article/comments/:id/refresh still explicitly dispatches a comments refresh task', async () => {
@@ -163,12 +158,11 @@ describe('article and paste visit endpoints do not auto-update', () => {
         const body = (await response.json()) as { code: number; data: { taskId: string } };
         expect(body.code).toBe(200);
         expect(body.data.taskId).toBe('task-comments-1');
-        expect(fixtures.createTask).toHaveBeenCalledWith(TaskType.SAVE, {
+        expect(fixtures.createAndDispatchTask).toHaveBeenCalledWith(TaskType.SAVE, {
             target: SaveTarget.COMMENTS,
             targetId: 'abc12345',
             metadata: {}
         });
-        expect(fixtures.dispatchTask).toHaveBeenCalledWith('task-comments-1');
     });
 
     it('GET /article/query/:id rejects a soft-deleted article even if cached body is stale', async () => {
@@ -250,7 +244,6 @@ describe('article and paste visit endpoints do not auto-update', () => {
         const body = (await response.json()) as { code: number; data: { id: string } };
         expect(body.code).toBe(200);
         expect(body.data.id).toBe('pst12345');
-        expect(fixtures.createTask).not.toHaveBeenCalled();
-        expect(fixtures.dispatchTask).not.toHaveBeenCalled();
+        expect(fixtures.createAndDispatchTask).not.toHaveBeenCalled();
     });
 });

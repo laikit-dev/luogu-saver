@@ -1,19 +1,38 @@
 import { Cacheable } from '@/decorators/cacheable';
 import { Paste } from '@/entities/paste';
-import { CacheEvict } from '@/decorators/cache-evict';
+import { CacheEvict, evictCache } from '@/decorators/cache-evict';
 import { EntityManager } from 'typeorm';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
-import { markContentChecked, saveHashedContent } from '@/services/helpers/hashed-content.helper';
-import { backfillPublishTime, normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import {
+    recordSkippedContentCheck,
+    saveHashedContent
+} from '@/services/helpers/hashed-content.helper';
+import { normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import { PUBLIC_AUTHOR_SELECT } from '@/services/helpers/public-author.helper';
 import type { Paste as LuoguPaste } from '@/types/luogu-api';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
+
+const PASTE_DETAIL_SELECT = {
+    id: true,
+    content: true,
+    authorId: true,
+    deleted: true,
+    publishTime: true,
+    createdAt: true,
+    updatedAt: true,
+    deleteReason: true,
+    contentHash: true,
+    checkedAt: true,
+    author: PUBLIC_AUTHOR_SELECT
+} as const;
 
 export class PasteService {
     @Cacheable(600, id => `paste:${id}`, Paste)
     static async getPasteById(id: string, manager?: EntityManager): Promise<Paste | null> {
         return await getServiceRepository<Paste>(Paste, manager).findOne({
             where: { id },
-            relations: ['author']
+            relations: { author: true },
+            select: PASTE_DETAIL_SELECT
         });
     }
 
@@ -39,6 +58,22 @@ export class PasteService {
     @CacheEvict((paste: Paste) => [`paste:${paste.id}`, `paste:count`])
     static async savePaste(paste: Paste, manager?: EntityManager): Promise<Paste> {
         return await getServiceRepository<Paste>(Paste, manager).save(paste);
+    }
+
+    static async setDeletionState(
+        id: string,
+        deleted: boolean,
+        deleteReason?: string | null,
+        manager?: EntityManager
+    ): Promise<void> {
+        const patch: Partial<Paste> = {
+            deleted,
+            ...(typeof deleteReason === 'string' ? { deleteReason } : {})
+        };
+        await getServiceRepository<Paste>(Paste, manager).update({ id }, patch);
+        if (!manager) {
+            await evictCache([`paste:${id}`, 'paste:count']);
+        }
     }
 
     @CacheEvict((paste: LuoguPaste) => [`paste:${paste.id}`, `paste:count`])
@@ -69,8 +104,14 @@ export class PasteService {
                 });
 
                 if (saveResult.skipped) {
-                    await backfillPublishTime(manager, Paste, data.id, data.time);
-                    await markContentChecked(manager, Paste, data.id, checkedAt);
+                    await recordSkippedContentCheck(
+                        manager,
+                        Paste,
+                        data.id,
+                        checkedAt,
+                        data.time,
+                        saveResult.entity.publishTime
+                    );
                     return { skipped: true, content: '' };
                 }
 

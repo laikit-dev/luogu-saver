@@ -22,9 +22,9 @@ export class TaskService {
         }, 5);
     }
 
-    static async dispatchTask(taskId: string) {
-        const task = await this.getTaskById(taskId);
-        if (!task) throw new Error(`Task with ID ${taskId} not found.`);
+    static async dispatchTask(taskOrId: Task | string) {
+        const task = typeof taskOrId === 'string' ? await this.getTaskById(taskOrId) : taskOrId;
+        if (!task) throw new Error(`Task with ID ${String(taskOrId)} not found.`);
         const queue = getQueueByType(task.type);
         if (!queue) throw new Error(`No queue found for task type ${task.type}`);
 
@@ -38,6 +38,16 @@ export class TaskService {
             { jobId: task.id }
         );
         ContentRefreshStateService.markActive(task.id, task.type, task.payload);
+    }
+
+    static async createAndDispatchTask(
+        type: TaskType,
+        payload: any,
+        manager?: EntityManager
+    ): Promise<Task> {
+        const task = await this.createTask(type, payload, manager);
+        await this.dispatchTask(task);
+        return task;
     }
 
     static async updateTask(

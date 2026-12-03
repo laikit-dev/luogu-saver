@@ -35,15 +35,14 @@ Table name: `article`
 
 ### 2.2 Indexes
 
-- `idx_articles_author`: (`author_id`)
 - `idx_articles_deleted_priority_updated_at`: (`deleted`, `priority`, `updated_at`)
 - `idx_articles_deleted_view_count`: (`deleted`, `view_count`)
 - `idx_articles_deleted_upvote`: (`deleted`, `upvote`)
 - `idx_articles_deleted_favor_count`: (`deleted`, `favor_count`)
-- `idx_created_at`: (`created_at`)
-- `idx_priority`: (`priority`)
 - `idx_updated_at`: (`updated_at`)
 - `idx_articles_deleted_updated_at_id`: (`deleted`, `updated_at`, `id`)
+- `idx_articles_deleted_created_at`: (`deleted`, `created_at`)
+- `idx_articles_deleted_publish_time`: (`deleted`, `publish_time`)
 - `idx_articles_author_deleted_created_at_id`: (`author_id`, `deleted`, `created_at`, `id`)
 - `idx_articles_author_deleted_publish_time_id`: (`author_id`, `deleted`, `publish_time`, `id`)
 - `idx_article_checked_at_id`: (`checked_at`, `id`)
@@ -56,8 +55,9 @@ Table name: `article`
 `NULL` was last saved before the column existed; readers SHALL use `updated_at` in its place.
 `idx_article_checked_at_id`, `idx_article_checked_at_updated_at_id`, and
 `idx_article_comments_fetched_at_id` serve the peering feed (`peering-system.spec.md`).
-`idx_articles_stats_category_pid` and `idx_articles_stats_author_metrics` provide index-only scans
-for site statistics (`site-stats-system.spec.md`).
+`idx_articles_stats_category_pid`, `idx_articles_stats_author_metrics`,
+`idx_articles_deleted_created_at`, and `idx_articles_deleted_publish_time` provide covering
+index-only scans for site statistics (`site-stats-system.spec.md`).
 
 ### 2.3 ArticleCategory Enum
 
@@ -214,19 +214,20 @@ These read endpoints SHALL NOT create archive tasks, contact Luogu, mutate view 
 
 ### 5.1 ArticleService
 
-| Method                                | Cache TTL | Cache Key Pattern                                                                               |
-| ------------------------------------- | --------- | ----------------------------------------------------------------------------------------------- |
-| `getArticleById(id)`                  | 600s      | `article:${id}`                                                                                 |
-| `getRecentArticles(count, after?)`    | 600s      | `article:recent:${count}:all` (when `after` is absent; uncached when `after` is supplied)       |
-| `getArticleCount()`                   | 600s      | `article:count`                                                                                 |
-| `getArticleTitlesByAuthor(authorId)`  | 300s      | `article:author_titles:${authorId}`                                                             |
-| `saveArticle(article)`                | evicts    | `article:${id}`, `article:count`, `article:author_titles:${authorId}` (when `authorId` present) |
-| `saveLuoguArticle(data, forceUpdate)` | evicts    | `article:${data.lid}`, `article:count`, `article:author_titles:${data.author.uid}`              |
-| `updateArticleSummary(id, summary)`   | evicts    | `article:${id}`                                                                                 |
+| Method                                              | Cache TTL | Cache Key Pattern                                                                               |
+| --------------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------- |
+| `getArticleById(id)`                                | 600s      | `article:${id}`                                                                                 |
+| `getRecentArticles(count, after?)`                  | 600s      | `article:recent:${count}:all` (when `after` is absent; uncached when `after` is supplied)       |
+| `getArticleCount()`                                 | 600s      | `article:count`                                                                                 |
+| `getArticleTitlesByAuthor(authorId)`                | 300s      | `article:author_titles:${authorId}`                                                             |
+| `saveArticle(article)`                              | evicts    | `article:${id}`, `article:count`, `article:author_titles:${authorId}` (when `authorId` present) |
+| `setDeletionState(id, deleted, reason?, authorId?)` | evicts    | `article:${id}`, `article:count`, `article:author_titles:${authorId}` (when `authorId` present) |
+| `saveLuoguArticle(data, forceUpdate)`               | evicts    | `article:${data.lid}`, `article:count`, `article:author_titles:${data.author.uid}`              |
+| `updateArticleSummary(id, summary)`                 | evicts    | `article:${id}`                                                                                 |
 
-`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality.
+`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), project only public `author` identity/timestamp columns (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality.
 
-`getArticleAccessMeta(id, manager?)` SHALL return `{ id, deleted, deleteReason, title, authorId, commentsFetchedAt } | null` without loading `content` or joining `author`. `articleExists(id, manager?)` SHALL check existence selecting only `id`. `getArticleEmbeddingMeta(id, manager?)` SHALL select only `id`, `title`, `authorId`, `category`, `tags`, and `deleted` without `content` or `author`. `updateArticleSummary(id, summary, manager?)` SHALL return `false` when the article does not exist; otherwise it SHALL update only the `summary` column without loading `content`, evict `article:${id}` (without evicting `article:count`) when `manager` is omitted, and return `true`.
+`getArticleAccessMeta(id, manager?)` SHALL return `{ id, deleted, deleteReason, title, authorId, commentsFetchedAt } | null` without loading `content` or joining `author`. `articleExists(id, manager?)` SHALL check existence selecting only `id`. `getArticleEmbeddingMeta(id, manager?)` SHALL select only `id`, `title`, `authorId`, `category`, `tags`, and `deleted` without `content` or `author`. `updateArticleSummary(id, summary, manager?)` SHALL return `false` when the article does not exist; otherwise it SHALL update only the `summary` column without loading `content`, evict `article:${id}` (without evicting `article:count`) when `manager` is omitted, and return `true`. `setDeletionState(id, deleted, deleteReason?, authorId?, manager?)` SHALL update `deleted` (and `deleteReason` when explicitly provided) directly without loading `content` or `author`, and evict `article:${id}`, `article:count`, and `article:author_titles:${authorId}` (when `authorId` is provided) when `manager` is omitted.
 
 `getArticlesForSearchReindex` and `getArticlesForSearchIndex` SHALL project only `author.id` and `author.name` on the `author` relation instead of full `user` profile columns (`introduction`, `prizes`, `slogan`).
 
@@ -234,15 +235,17 @@ Each ArticleService read/write method that accepts an optional `manager` argumen
 When a cached read method receives a manager argument, it SHALL bypass Redis cache reads and writes.
 
 `getArticleById(id, manager?)` SHALL delegate its database lookup to
-`getArticleByIdWithoutCache(id, manager?)`. The uncached method SHALL query by ID with the `author`
-relation using the supplied manager when present and SHALL NOT read or write Redis. It SHALL be
-the only uncached full single-article lookup method (alongside the lightweight metadata/existence
-projections `getArticleAccessMeta`, `articleExists`, and `getArticleEmbeddingMeta`).
+`getArticleByIdWithoutCache(id, manager?)`. The uncached method SHALL query by ID with public
+`author` projection (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`,
+`updatedAt`, omitting `introduction`, `prizes`, and `slogan`) using the supplied manager when
+present and SHALL NOT read or write Redis. It SHALL be the only uncached full single-article lookup
+method (alongside the lightweight metadata/existence projections `getArticleAccessMeta`,
+`articleExists`, and `getArticleEmbeddingMeta`).
 
-`getArticlesForContentRebuild(afterId, take, manager?)` SHALL load non-deleted articles with the
-`author` relation in ascending `id` order, restricted to `id > afterId` when `afterId` is non-null,
-with at most `take` rows. Summary and embedding rebuilds SHALL use this one selector. Search
-reindexing SHALL retain its separate `(updatedAt, id)` cursor selector.
+`getArticlesForContentRebuild(afterId, take, manager?)` SHALL load non-deleted articles without
+joining the `author` relation in ascending `id` order, restricted to `id > afterId` when `afterId`
+is non-null, with at most `take` rows. Summary and embedding rebuilds SHALL use this one selector.
+Search reindexing SHALL retain its separate `(updatedAt, id)` cursor selector.
 
 ### 5.2 ArticleHistoryService
 
@@ -324,8 +327,10 @@ When saving an article:
    remain article-specific and SHALL NOT be part of the shared hashed-content helper.
 10. Let `c` be the instant at which the transaction attempt started. The insert of step 4 and the
     update of step 7 SHALL write `checked_at = c`. When step 3 skips, the transaction SHALL execute
-    `UPDATE article SET checked_at = :c, updated_at = updated_at WHERE id = :id` after the backfill
-    of section 7.1, so `updated_at` does not change.
+    one statement assigning `checked_at = :c`, `updated_at = updated_at`, and (when `t` from section
+    7.1 is non-null and the locked row's existing `publish_time` is `NULL`) `publish_time = :t`
+    where `id = :id`, so `updated_at` does not change and existing non-null `publish_time` values
+    are preserved.
 
 Article candidate methods used by recommendation SHALL select article IDs only. They SHALL NOT
 select `content`, `summary`, or author relations:
@@ -352,17 +357,18 @@ so that a malformed `time` neither inserts nor overwrites a value.
 
 Step 3 returns without writing, so a row whose stored `contentHash` and `title` both match the
 incoming values keeps whatever `publish_time` it already had, including `NULL` for a row inserted
-before this column existed. When step 3 skips and `t` is not `null`, `saveLuoguArticle` SHALL
-therefore execute exactly one additional statement, inside the transaction that already holds the
-pessimistic lock of step 5:
+before this column existed. When step 3 skips, `saveLuoguArticle` SHALL coalesce the `checked_at`
+update of section 7 step 10 and any non-null `publish_time` backfill into one statement inside the
+transaction that already holds the pessimistic lock of step 5:
 
 ```sql
-UPDATE article SET publish_time = :t WHERE id = :id AND publish_time IS NULL
+UPDATE article SET checked_at = :c, publish_time = :t, updated_at = updated_at WHERE id = :id
 ```
 
-That statement SHALL leave `updated_at` unchanged, SHALL NOT create an `article_history` version,
-and SHALL affect zero rows once `publish_time` is set. It is therefore idempotent, and repeating a
-skipped save does not move the article in any ordering by `updated_at`.
+(omitting the `publish_time` assignment when `t` is `null` or when the locked row already has a non-null `publish_time`). That statement SHALL leave `updated_at`
+unchanged, SHALL NOT overwrite an existing non-null `publish_time`, and SHALL NOT create an
+`article_history` version. Repeating a skipped save therefore does not move the article in any
+ordering by `updated_at`.
 
 `publish_time` SHALL NOT be written from any source other than the `time` field of the Luogu article
 payload.
@@ -372,8 +378,11 @@ payload.
 1. Within one article, `version` numbers increase strictly with list position. Local saves append
    `max(version) + 1`; peer import renumbers the list from 1 (section 5.3).
 2. Non-deleted articles (`deleted = false`) are returned in queries unless explicitly filtered.
-3. Full single-article lookups (`getArticleById`, `getArticleByIdWithoutCache`) and content-rebuild
-   selectors SHALL include the `author` relation. Lightweight metadata and existence projections
+3. Full single-article lookups (`getArticleById`, `getArticleByIdWithoutCache`) and recent article
+   lookups (`getRecentArticles`) SHALL project public `author` identity/timestamp fields (`id`,
+   `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting
+   `introduction`, `prizes`, and `slogan`). Content-rebuild selectors (`getArticlesForContentRebuild`)
+   SHALL omit the `author` relation. Lightweight metadata and existence projections
    (`getArticleAccessMeta`, `articleExists`, `getArticleEmbeddingMeta`) SHALL omit `content` and
    `author`. Recommendation candidate queries SHALL select IDs only, and recommendation hydration
    SHALL omit full `content` and `user` profile text/JSON fields, as defined in section 7.

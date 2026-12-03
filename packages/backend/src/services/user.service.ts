@@ -32,28 +32,27 @@ function normalizeBadge(badge: unknown): string | null | undefined {
     return typeof badge === 'string' ? badge.trim() || null : badge === null ? null : undefined;
 }
 
+function buildInlineUser(
+    data: Partial<User>,
+    fallbackBadge?: string | null
+): Partial<User> & { id: number } {
+    if (data.id === undefined) {
+        throw new Error('User ID is required');
+    }
+    const badge = normalizeBadge(data.badge);
+    const effectiveBadge = badge !== undefined ? badge : fallbackBadge;
+    return {
+        id: data.id,
+        name: data.name,
+        color: data.color,
+        ccfLevel: data.ccfLevel ?? 0,
+        xcpcLevel: data.xcpcLevel ?? 0,
+        ...(effectiveBadge === undefined ? {} : { badge: effectiveBadge })
+    };
+}
+
 function profilesEqual(left: ProfileSnapshotData, right: ProfileSnapshotData): boolean {
-    return (
-        left.id === right.id &&
-        left.name === right.name &&
-        left.color === right.color &&
-        left.ccfLevel === right.ccfLevel &&
-        left.xcpcLevel === right.xcpcLevel &&
-        left.slogan === right.slogan &&
-        left.introduction === right.introduction &&
-        left.prizes.length === right.prizes.length &&
-        left.prizes.every((prize, index) => {
-            const other = right.prizes[index];
-            return (
-                prize.year === other.year &&
-                prize.contest === other.contest &&
-                prize.event === other.event &&
-                prize.prize === other.prize &&
-                prize.score === other.score &&
-                prize.rank === other.rank
-            );
-        })
-    );
+    return JSON.stringify(toProfileSnapshot(left)) === JSON.stringify(toProfileSnapshot(right));
 }
 
 export class UserService {
@@ -100,21 +99,8 @@ export class UserService {
      */
     @CacheEvict((data: Partial<User>) => (data.id === undefined ? [] : `user:${data.id}`))
     static async upsertLuoguUser(data: Partial<User>, manager?: EntityManager): Promise<User> {
-        if (data.id === undefined) {
-            throw new Error('User ID is required');
-        }
-
         const repository = getServiceRepository<User>(User, manager);
-        const badge = normalizeBadge(data.badge);
-        const restricted: Partial<User> = {
-            id: data.id,
-            name: data.name,
-            color: data.color,
-            ccfLevel: data.ccfLevel ?? 0,
-            xcpcLevel: data.xcpcLevel ?? 0,
-            ...(badge === undefined ? {} : { badge })
-        };
-        const user = repository.create(restricted);
+        const user = repository.create(buildInlineUser(data));
         await repository.upsert(user, {
             conflictPaths: ['id'],
             skipUpdateIfNoValuesChanged: true
@@ -133,20 +119,9 @@ export class UserService {
         const deduplicated = new Map<number, Partial<User>>();
 
         for (const data of items) {
-            if (data.id === undefined) {
-                throw new Error('User ID is required');
-            }
-            const badge = normalizeBadge(data.badge);
-            const prev = deduplicated.get(data.id);
-            const effectiveBadge = badge !== undefined ? badge : prev?.badge;
-            deduplicated.set(data.id, {
-                id: data.id,
-                name: data.name,
-                color: data.color,
-                ccfLevel: data.ccfLevel ?? 0,
-                xcpcLevel: data.xcpcLevel ?? 0,
-                ...(effectiveBadge === undefined ? {} : { badge: effectiveBadge })
-            });
+            const prev = data.id === undefined ? undefined : deduplicated.get(data.id);
+            const restricted = buildInlineUser(data, prev?.badge);
+            deduplicated.set(restricted.id, restricted);
         }
 
         const withBadge: User[] = [];
@@ -190,7 +165,10 @@ export class UserService {
                 const repository = manager.getRepository(User);
                 const historyRepository = manager.getRepository(UserProfileHistory);
                 const observedAt = new Date();
-                let user = await repository.findOne({ where: { id: input.uid } });
+                let user = await repository.findOne({
+                    where: { id: input.uid },
+                    select: { id: true }
+                });
                 let created = false;
 
                 if (!user) {

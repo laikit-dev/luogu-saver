@@ -39,7 +39,7 @@ vi.mock('@/utils/fetch', () => ({ fetch: mocks.fetch }));
 vi.mock('@/lib/workflow-templates', () => ({ WORKFLOW_TEMPLATES_PERMISSION: {} }));
 vi.mock('@/services/registered-user.service', () => ({ RegisteredUserService: {} }));
 vi.mock('@/services/task.service', () => ({
-    TaskService: { createTask: vi.fn(), dispatchTask: vi.fn() }
+    TaskService: { createAndDispatchTask: vi.fn() }
 }));
 vi.mock('@/lib/redis', () => ({
     redisClient: {

@@ -16,15 +16,14 @@ import { User } from './user';
 import { ArticleCategory } from '@/shared/article';
 
 @Entity({ name: 'article' })
-@Index('idx_articles_author', ['authorId'])
 @Index('idx_articles_deleted_priority_updated_at', ['deleted', 'priority', 'updatedAt'])
 @Index('idx_articles_deleted_view_count', ['deleted', 'viewCount'])
 @Index('idx_articles_deleted_upvote', ['deleted', 'upvote'])
 @Index('idx_articles_deleted_favor_count', ['deleted', 'favorCount'])
-@Index('idx_created_at', ['createdAt'])
-@Index('idx_priority', ['priority'])
 @Index('idx_updated_at', ['updatedAt'])
 @Index('idx_articles_deleted_updated_at_id', ['deleted', 'updatedAt', 'id'])
+@Index('idx_articles_deleted_created_at', ['deleted', 'createdAt'])
+@Index('idx_articles_deleted_publish_time', ['deleted', 'publishTime'])
 @Index('idx_articles_author_deleted_created_at_id', ['authorId', 'deleted', 'createdAt', 'id'])
 @Index('idx_articles_author_deleted_publish_time_id', ['authorId', 'deleted', 'publishTime', 'id'])
 @Index('idx_article_checked_at_id', ['checkedAt', 'id'])

@@ -9,11 +9,13 @@ import {
     QueryDeepPartialEntity
 } from 'typeorm';
 import { isDuplicateKeyError } from '@/utils/db-errors';
+import { normalizePublishTime } from '@/services/helpers/publish-time.helper';
 
 type HashedContentEntity = ObjectLiteral & {
     id: string;
     content: string;
     contentHash?: string;
+    publishTime?: number | null;
 };
 
 type SaveHashedContentOptions<TEntity extends HashedContentEntity> = {
@@ -29,25 +31,39 @@ type SaveHashedContentOptions<TEntity extends HashedContentEntity> = {
 };
 
 /**
- * Records that an unchanged archived document was compared with Luogu at `checkedAt`.
- *
- * Assigning the update date column to itself suppresses the `= CURRENT_TIMESTAMP` that
- * UpdateQueryBuilder appends otherwise: a comparison that found no change is not an update of the
- * archived document and must not reorder listings sorted by `updated_at`.
+ * Assigns an entity's `@UpdateDateColumn` to itself so TypeORM's `UpdateQueryBuilder` does not
+ * append `= CURRENT_TIMESTAMP` on non-content maintenance updates.
  */
-export async function markContentChecked(
+export function withPreservedUpdatedAt(
+    manager: EntityManager,
+    entity: EntityTarget<ObjectLiteral>,
+    values: ObjectLiteral
+): ObjectLiteral {
+    const updateDateColumn = manager.connection.getMetadata(entity).updateDateColumn;
+    if (!updateDateColumn) return values;
+    const column = manager.connection.driver.escape(updateDateColumn.databaseName);
+    return { ...values, [updateDateColumn.propertyName]: () => column };
+}
+
+/**
+ * Coalesces `checked_at` recording and null-only `publish_time` backfill for a skipped save into
+ * one `UPDATE` statement while holding the row's pessimistic write lock, leaving `updated_at`
+ * unchanged.
+ */
+export async function recordSkippedContentCheck(
     manager: EntityManager,
     entity: EntityTarget<ObjectLiteral>,
     id: string,
-    checkedAt: Date
+    checkedAt: Date,
+    rawPublishTime: unknown,
+    existingPublishTime: number | null | undefined
 ): Promise<void> {
-    const values: ObjectLiteral = { checkedAt };
-    const updateDateColumn = manager.connection.getMetadata(entity).updateDateColumn;
-    if (updateDateColumn) {
-        const column = manager.connection.driver.escape(updateDateColumn.databaseName);
-        values[updateDateColumn.propertyName] = () => column;
-    }
-    await manager.update(entity, { id }, values);
+    const publishTime = existingPublishTime == null ? normalizePublishTime(rawPublishTime) : null;
+    const values: ObjectLiteral = {
+        checkedAt,
+        ...(publishTime === null ? {} : { publishTime })
+    };
+    await manager.update(entity, { id }, withPreservedUpdatedAt(manager, entity, values));
 }
 
 export async function saveHashedContent<TEntity extends HashedContentEntity>(
@@ -55,7 +71,7 @@ export async function saveHashedContent<TEntity extends HashedContentEntity>(
 ): Promise<{ skipped: boolean; entity: TEntity }> {
     const repository = options.manager.getRepository<TEntity>(options.entity);
     const hash = createHash('sha256').update(options.content).digest('hex');
-    const select = { id: true, contentHash: true } as FindOptionsSelect<TEntity>;
+    const select = { id: true, contentHash: true, publishTime: true } as FindOptionsSelect<TEntity>;
     for (const field of options.comparisonFields || []) {
         (select as Record<keyof TEntity, boolean>)[field] = true;
     }

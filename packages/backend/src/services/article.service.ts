@@ -5,8 +5,15 @@ import { EntityManager, In } from 'typeorm';
 import { ArticleHistoryService } from './article-history.service';
 import { ArticleCategory } from '@/shared/article';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
-import { markContentChecked, saveHashedContent } from '@/services/helpers/hashed-content.helper';
-import { backfillPublishTime, normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import {
+    recordSkippedContentCheck,
+    saveHashedContent
+} from '@/services/helpers/hashed-content.helper';
+import { normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import {
+    PUBLIC_AUTHOR_COLUMNS,
+    PUBLIC_AUTHOR_SELECT
+} from '@/services/helpers/public-author.helper';
 import type { Article as LuoguArticle } from '@/types/luogu-api';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
 import { logger } from '@/lib/logger';
@@ -43,16 +50,29 @@ end
 return entries
 `;
 
-const PUBLIC_AUTHOR_COLUMNS = [
-    'author.id',
-    'author.name',
-    'author.color',
-    'author.ccfLevel',
-    'author.xcpcLevel',
-    'author.badge',
-    'author.createdAt',
-    'author.updatedAt'
-];
+const ARTICLE_DETAIL_SELECT = {
+    id: true,
+    title: true,
+    content: true,
+    authorId: true,
+    category: true,
+    upvote: true,
+    favorCount: true,
+    solutionForPid: true,
+    priority: true,
+    deleted: true,
+    tags: true,
+    publishTime: true,
+    createdAt: true,
+    updatedAt: true,
+    deleteReason: true,
+    contentHash: true,
+    viewCount: true,
+    summary: true,
+    commentsFetchedAt: true,
+    checkedAt: true,
+    author: PUBLIC_AUTHOR_SELECT
+} as const;
 
 const RECENT_ARTICLE_COLUMNS = [
     'article.id',
@@ -74,20 +94,13 @@ const RECENT_ARTICLE_COLUMNS = [
     'article.summary',
     'article.commentsFetchedAt',
     'article.checkedAt',
-    'author'
+    ...PUBLIC_AUTHOR_COLUMNS
 ];
 
 export class ArticleService {
     private static viewCountFlushTimer: NodeJS.Timeout | null = null;
     private static viewCountFlushPromise: Promise<number> | null = null;
-    /*
-     * Get article by ID.
-     *
-     * Result will be cached for 10 minutes.
-     *
-     * @param id Article ID
-     * @return Article or null if not found
-     */
+
     @Cacheable(600, id => `article:${id}`, Article)
     static async getArticleById(id: string, manager?: EntityManager): Promise<Article | null> {
         return await this.getArticleByIdWithoutCache(id, manager);
@@ -99,7 +112,8 @@ export class ArticleService {
     ): Promise<Article | null> {
         return await getServiceRepository<Article>(Article, manager).findOne({
             where: { id },
-            relations: ['author']
+            relations: { author: true },
+            select: ARTICLE_DETAIL_SELECT
         });
     }
 
@@ -147,8 +161,7 @@ export class ArticleService {
         manager?: EntityManager
     ): Promise<boolean> {
         const repo = getServiceRepository<Article>(Article, manager);
-        const exists = await this.articleExists(id, manager);
-        if (!exists) return false;
+        if (!(await this.articleExists(id, manager))) return false;
         await repo.update({ id }, { summary });
         if (!manager) {
             await evictCache(`article:${id}`);
@@ -156,15 +169,35 @@ export class ArticleService {
         return true;
     }
 
-    /*
+    /**
+     * Updates soft-deletion fields directly without loading `mediumtext` `content` or joining `author`.
+     */
+    static async setDeletionState(
+        id: string,
+        deleted: boolean,
+        deleteReason?: string | null,
+        authorId?: number,
+        manager?: EntityManager
+    ): Promise<void> {
+        const patch: Partial<Article> = {
+            deleted,
+            ...(deleteReason !== undefined ? { deleteReason } : {})
+        };
+        await getServiceRepository<Article>(Article, manager).update({ id }, patch);
+        if (!manager) {
+            await evictCache([
+                `article:${id}`,
+                'article:count',
+                ...(authorId ? [`article:author_titles:${authorId}`] : [])
+            ]);
+        }
+    }
+
+    /**
      * Get recent articles ordered by priority and updatedAt.
      *
-     * Projects `LEFT(content, 600)` in SQL so full `mediumtext` bodies are not transferred or cached.
-     * Caches only requests without `updatedAfter` to prevent unbounded cache-key cardinality.
-     *
-     * @param count Number of articles to retrieve
-     * @param updatedAfter Optional date to filter articles updated after this date
-     * @return List of recent articles
+     * Projects `LEFT(content, 600)` and public author columns in SQL so full `mediumtext` bodies
+     * and author profiles are not transferred or cached.
      */
     static async getRecentArticles(
         count: number = 20,
@@ -189,7 +222,7 @@ export class ArticleService {
     ): Promise<Article[]> {
         const qb = getServiceRepository<Article>(Article, manager)
             .createQueryBuilder('article')
-            .leftJoinAndSelect('article.author', 'author')
+            .leftJoin('article.author', 'author')
             .select(RECENT_ARTICLE_COLUMNS)
             .addSelect(`LEFT(article.content, ${RECENT_CONTENT_PREVIEW_CHARS})`, 'contentPreview')
             .where('article.deleted = :deleted', { deleted: false })
@@ -214,13 +247,6 @@ export class ArticleService {
         return entities;
     }
 
-    /*
-     * Get total count of non-deleted articles.
-     *
-     * Result will be cached for 10 minutes.
-     *
-     * @return Total article count
-     */
     @Cacheable(600, () => 'article:count')
     static async getArticleCount(manager?: EntityManager): Promise<number> {
         return await getServiceRepository<Article>(Article, manager).count({
@@ -229,7 +255,7 @@ export class ArticleService {
     }
 
     private static async getTopArticleIdsByMetric(
-        metricColumn: 'viewCount' | 'upvote' | 'favorCount',
+        metricColumn: 'viewCount' | 'upvote' | 'favorCount' | 'updatedAt',
         limit: number,
         manager?: EntityManager
     ): Promise<string[]> {
@@ -284,9 +310,7 @@ export class ArticleService {
                 b.favorCount * 5 -
                 (a.viewCount + a.upvote * 3 + a.favorCount * 5);
             if (scoreDiff !== 0) return scoreDiff;
-            const timeDiff = b.updatedAt.getTime() - a.updatedAt.getTime();
-            if (timeDiff !== 0) return timeDiff;
-            return b.id.localeCompare(a.id);
+            return b.updatedAt.getTime() - a.updatedAt.getTime() || b.id.localeCompare(a.id);
         });
 
         return candidates.slice(0, count).map(article => article.id);
@@ -319,8 +343,6 @@ export class ArticleService {
             };
             const updateDateColumn = repo.metadata.updateDateColumn;
             if (updateDateColumn) {
-                // Assigning the update date column to itself prevents MariaDB from advancing
-                // `updated_at` on a view-count increment.
                 const column = repo.manager.connection.driver.escape(updateDateColumn.databaseName);
                 values[updateDateColumn.propertyName] = () => column;
             }
@@ -390,20 +412,15 @@ export class ArticleService {
             let flushedCount = 0;
             for (let i = 0; i < updates.length; i += VIEW_COUNT_FLUSH_CHUNK_SIZE) {
                 const chunk = updates.slice(i, i + VIEW_COUNT_FLUSH_CHUNK_SIZE);
-                const caseParts: string[] = [];
-                const params: unknown[] = [];
-                const idPlaceholders: string[] = [];
-                for (const [id, delta] of chunk) {
-                    caseParts.push('WHEN ? THEN ?');
-                    params.push(id, delta);
-                    idPlaceholders.push('?');
-                }
-                for (const [id] of chunk) {
-                    params.push(id);
-                }
+                const caseSql = chunk.map(() => 'WHEN ? THEN ?').join(' ');
+                const idSql = chunk.map(() => '?').join(', ');
+                const params: unknown[] = [
+                    ...chunk.flatMap(([id, delta]) => [id, delta]),
+                    ...chunk.map(([id]) => id)
+                ];
                 try {
                     await repo.query(
-                        `UPDATE article SET view_count = view_count + CASE id ${caseParts.join(' ')} ELSE 0 END, updated_at = updated_at WHERE id IN (${idPlaceholders.join(', ')}) AND deleted = 0`,
+                        `UPDATE article SET view_count = view_count + CASE id ${caseSql} ELSE 0 END, updated_at = updated_at WHERE id IN (${idSql}) AND deleted = 0`,
                         params
                     );
                     flushedCount += chunk.length;
@@ -433,39 +450,11 @@ export class ArticleService {
         }
     }
 
-    /*
-     * Get recent articles without caching
-     *
-     * Result will not be cached
-     *
-     * @param count Number of articles to retrieve
-     * @return List of recent articles
-     */
-    static async getRecentArticlesWithoutCache(
-        count: number = 10,
-        manager?: EntityManager
-    ): Promise<Article[]> {
-        return await getServiceRepository<Article>(Article, manager)
-            .createQueryBuilder('article')
-            .where('article.deleted = :deleted', { deleted: false })
-            .orderBy('article.updatedAt', 'DESC')
-            .limit(count)
-            .getMany();
-    }
-
     static async getRecentArticleIdsWithoutCache(
         count: number = 10,
         manager?: EntityManager
     ): Promise<string[]> {
-        const rows = await getServiceRepository<Article>(Article, manager)
-            .createQueryBuilder('article')
-            .select('article.id', 'id')
-            .where('article.deleted = :deleted', { deleted: false })
-            .orderBy('article.updatedAt', 'DESC')
-            .addOrderBy('article.id', 'DESC')
-            .limit(count)
-            .getRawMany<{ id: string }>();
-        return rows.map(row => row.id);
+        return this.getTopArticleIdsByMetric('updatedAt', count, manager);
     }
 
     @Cacheable(60, () => `article:recommendation:recent_pool:${RECENT_ID_POOL_SIZE}`)
@@ -488,16 +477,29 @@ export class ArticleService {
     ): string[] {
         return sampleWithoutReplacement(pool, count, exclude);
     }
+
+    static async getRandomArticleIds(
+        count: number = 10,
+        exclude?: ReadonlySet<string>
+    ): Promise<string[]> {
+        const recentIds = await this.getRecentArticleIdPool();
+        return this.sampleArticleIds(recentIds, count, exclude);
+    }
+
+    private static createSearchIndexQuery(manager?: EntityManager) {
+        return getServiceRepository<Article>(Article, manager)
+            .createQueryBuilder('article')
+            .leftJoin('article.author', 'author')
+            .addSelect(['author.id', 'author.name']);
+    }
+
     static async getArticlesForSearchReindex(
         afterUpdatedAt: Date | null,
         afterId: string | null,
         take: number,
         manager?: EntityManager
     ): Promise<Article[]> {
-        const query = getServiceRepository<Article>(Article, manager)
-            .createQueryBuilder('article')
-            .leftJoin('article.author', 'author')
-            .addSelect(['author.id', 'author.name'])
+        const query = this.createSearchIndexQuery(manager)
             .orderBy('article.updatedAt', 'ASC')
             .addOrderBy('article.id', 'ASC')
             .take(take);
@@ -533,10 +535,7 @@ export class ArticleService {
         manager?: EntityManager
     ): Promise<Article[]> {
         if (ids.length === 0) return [];
-        return await getServiceRepository<Article>(Article, manager)
-            .createQueryBuilder('article')
-            .leftJoin('article.author', 'author')
-            .addSelect(['author.id', 'author.name'])
+        return await this.createSearchIndexQuery(manager)
             .where('article.id IN (:...ids)', { ids })
             .getMany();
     }
@@ -562,7 +561,6 @@ export class ArticleService {
     ): Promise<Article[]> {
         const query = getServiceRepository<Article>(Article, manager)
             .createQueryBuilder('article')
-            .leftJoinAndSelect('article.author', 'author')
             .where('article.deleted = :deleted', { deleted: false })
             .orderBy('article.id', 'ASC')
             .take(take);
@@ -572,33 +570,6 @@ export class ArticleService {
         }
 
         return await query.getMany();
-    }
-
-    static async getRandomArticleIds(
-        count: number = 10,
-        exclude?: ReadonlySet<string>
-    ): Promise<string[]> {
-        const recentIds = await this.getRecentArticleIdPool();
-        return this.sampleArticleIds(recentIds, count, exclude);
-    }
-
-    /*
-     * Get articles by a list of IDs
-     *
-     * Result will not be cached
-     *
-     * @param ids List of article IDs
-     * @return List of articles matching the IDs
-     */
-    static async getArticlesByIds(ids: string[], manager?: EntityManager) {
-        if (!ids || ids.length === 0) return [];
-
-        const articles = await getServiceRepository<Article>(Article, manager).find({
-            where: { id: In(ids), deleted: false },
-            relations: ['author']
-        });
-        const articleMap = new Map(articles.map(a => [a.id, a]));
-        return ids.map(id => articleMap.get(id)).filter(article => !!article);
     }
 
     /**
@@ -629,37 +600,25 @@ export class ArticleService {
             .andWhere('article.deleted = :deleted', { deleted: false })
             .getMany();
 
-        const articleMap = new Map<string, RecommendationArticleRow>();
-        for (const article of entities) {
-            articleMap.set(article.id, {
-                id: article.id,
-                title: article.title,
-                category: article.category,
-                updatedAt: article.updatedAt,
-                tags: article.tags,
-                summary: article.summary,
-                viewCount: article.viewCount ?? 0,
-                author: article.author
-            });
-        }
+        const articleMap = new Map<string, RecommendationArticleRow>(
+            entities.map(article => [
+                article.id,
+                {
+                    id: article.id,
+                    title: article.title,
+                    category: article.category,
+                    updatedAt: article.updatedAt,
+                    tags: article.tags,
+                    summary: article.summary,
+                    viewCount: article.viewCount ?? 0,
+                    author: article.author
+                }
+            ])
+        );
 
         return ids
             .map(id => articleMap.get(id))
             .filter((row): row is RecommendationArticleRow => row !== undefined);
-    }
-    /*
-     * Get articles by author ID
-     *
-     * Result will not be cached
-     *
-     * @param authorId Author ID
-     * @return List of articles by the author
-     */
-    static async getArticlesByAuthor(authorId: number, manager?: EntityManager) {
-        return await getServiceRepository<Article>(Article, manager).find({
-            where: { authorId: authorId, deleted: false },
-            relations: ['author']
-        });
     }
 
     @Cacheable(300, (authorId: number) => `article:author_titles:${authorId}`)
@@ -687,20 +646,9 @@ export class ArticleService {
             .where('article.id IN (:...ids)', { ids: uniqueIds })
             .andWhere('article.deleted = :deleted', { deleted: false })
             .getMany();
-        const titleById = new Map<string, string>();
-        for (const row of rows) {
-            titleById.set(row.id, row.title);
-        }
-        return titleById;
+        return new Map(rows.map(row => [row.id, row.title]));
     }
 
-    /*
-     * Save an article
-     *
-     * Will evict cache for the specific article ID
-     *
-     * @param article Article to save
-     */
     @CacheEvict((article: Article) => [
         `article:${article.id}`,
         `article:count`,
@@ -753,8 +701,14 @@ export class ArticleService {
                 });
 
                 if (saveResult.skipped) {
-                    await backfillPublishTime(manager, Article, data.lid, data.time);
-                    await markContentChecked(manager, Article, data.lid, checkedAt);
+                    await recordSkippedContentCheck(
+                        manager,
+                        Article,
+                        data.lid,
+                        checkedAt,
+                        data.time,
+                        saveResult.entity.publishTime
+                    );
                     return { skipped: true, content: '' };
                 }
 

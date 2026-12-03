@@ -1,6 +1,7 @@
 import { EntityManager, In, IsNull } from 'typeorm';
 import { UserNotification } from '@/entities/user-notification';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import { httpError } from '@/utils/http-error';
 import { clampInt } from '@/utils/number';
 
 type CreateNotificationInput = {
@@ -27,26 +28,27 @@ export class UserNotificationService {
         manager?: EntityManager
     ): Promise<UserNotification> {
         if (!Number.isInteger(input.recipientId) || input.recipientId <= 0) {
-            throw Object.assign(new Error('Valid recipientId is required'), { status: 400 });
+            throw httpError(400, 'Valid recipientId is required');
         }
 
         const type = String(input.type ?? '').trim();
         const title = String(input.title ?? '').trim();
         if (!type || !title) {
-            throw Object.assign(new Error('Valid type and title are required'), { status: 400 });
+            throw httpError(400, 'Valid type and title are required');
         }
 
         const content = String(input.content ?? '').trim();
         const repository = getServiceRepository<UserNotification>(UserNotification, manager);
-        const notification = repository.create({
-            recipientId: input.recipientId,
-            type,
-            title,
-            content: content || null,
-            metadata: input.metadata ?? null,
-            readAt: null
-        });
-        return await repository.save(notification);
+        return await repository.save(
+            repository.create({
+                recipientId: input.recipientId,
+                type,
+                title,
+                content: content || null,
+                metadata: input.metadata ?? null,
+                readAt: null
+            })
+        );
     }
 
     static async listNotifications(
@@ -63,18 +65,26 @@ export class UserNotificationService {
         const normalizedPage = clampInt(page, 1, 1, Number.MAX_SAFE_INTEGER);
         const normalizedPageSize = clampInt(pageSize, 20, 1, 100);
 
-        const [rows, total] = await getServiceRepository<UserNotification>(
-            UserNotification
-        ).findAndCount({
-            where: { recipientId: userId },
-            order: { createdAt: 'DESC', id: 'DESC' },
-            skip: (normalizedPage - 1) * normalizedPageSize,
-            take: normalizedPageSize
-        });
-        const unreadCount = await this.getUnreadCount(userId);
+        const [[rows, total], unreadCount] = await Promise.all([
+            getServiceRepository<UserNotification>(UserNotification).findAndCount({
+                where: { recipientId: userId },
+                order: { createdAt: 'DESC', id: 'DESC' },
+                skip: (normalizedPage - 1) * normalizedPageSize,
+                take: normalizedPageSize
+            }),
+            this.getUnreadCount(userId)
+        ]);
 
         return {
-            notifications: rows.map(row => this.toItem(row)),
+            notifications: rows.map(row => ({
+                id: row.id,
+                type: row.type,
+                title: row.title,
+                content: row.content ?? null,
+                metadata: row.metadata ?? null,
+                read: row.readAt !== null,
+                createdAt: row.createdAt
+            })),
             total,
             unreadCount,
             page: normalizedPage,
@@ -95,33 +105,27 @@ export class UserNotificationService {
             ids.length <= 100 &&
             ids.every(id => Number.isInteger(id) && id > 0);
         if (!isValidIdArray) {
-            throw Object.assign(new Error('Valid ids array is required'), { status: 400 });
+            throw httpError(400, 'Valid ids array is required');
         }
-
-        const result = await getServiceRepository<UserNotification>(UserNotification).update(
-            { id: In(ids as number[]), recipientId: userId, readAt: IsNull() },
-            { readAt: new Date() }
-        );
-        return { updated: result.affected ?? 0 };
+        return this.markUnreadRows(userId, ids as number[]);
     }
 
     static async markAllRead(userId: number): Promise<{ updated: number }> {
+        return this.markUnreadRows(userId);
+    }
+
+    private static async markUnreadRows(
+        userId: number,
+        ids?: number[]
+    ): Promise<{ updated: number }> {
         const result = await getServiceRepository<UserNotification>(UserNotification).update(
-            { recipientId: userId, readAt: IsNull() },
+            {
+                ...(ids ? { id: In(ids) } : {}),
+                recipientId: userId,
+                readAt: IsNull()
+            },
             { readAt: new Date() }
         );
         return { updated: result.affected ?? 0 };
-    }
-
-    private static toItem(row: UserNotification): NotificationItem {
-        return {
-            id: row.id,
-            type: row.type,
-            title: row.title,
-            content: row.content ?? null,
-            metadata: row.metadata ?? null,
-            read: row.readAt !== null,
-            createdAt: row.createdAt
-        };
     }
 }

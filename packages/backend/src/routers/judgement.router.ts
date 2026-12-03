@@ -9,23 +9,26 @@ import {
 
 const router = new Router<DefaultState, Context>({ prefix: '/judgement' });
 
-router.get('/', async (ctx: Context) => {
-    try {
-        ctx.success(await JudgementService.list(parseJudgementQuery(ctx.query)));
-    } catch (error) {
-        if (!(error instanceof JudgementQueryError)) throw error;
-        ctx.fail(error.status, error.message);
-    }
-});
+function handleValidated(run: (ctx: Context) => Promise<unknown>) {
+    return async (ctx: Context) => {
+        try {
+            ctx.success(await run(ctx));
+        } catch (error) {
+            if (!(error instanceof JudgementQueryError)) throw error;
+            ctx.fail(error.status, error.message);
+        }
+    };
+}
 
-router.get('/logs', async (ctx: Context) => {
-    try {
-        ctx.success(await JudgementService.listLogs(parseJudgementPagination(ctx.query)));
-    } catch (error) {
-        if (!(error instanceof JudgementQueryError)) throw error;
-        ctx.fail(error.status, error.message);
-    }
-});
+router.get(
+    '/',
+    handleValidated(ctx => JudgementService.list(parseJudgementQuery(ctx.query)))
+);
+
+router.get(
+    '/logs',
+    handleValidated(ctx => JudgementService.listLogs(parseJudgementPagination(ctx.query)))
+);
 
 router.get('/stats', async (ctx: Context) => {
     ctx.success(await JudgementService.stats());

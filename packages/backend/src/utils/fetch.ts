@@ -68,16 +68,10 @@ const axiosConfig: AxiosRequestConfig = {
     validateStatus: () => true
 };
 
+const RETRIABLE_ERROR_CODES = new Set(['ECONNABORTED', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET']);
+
 function isRetriableRequestError(err: any): boolean {
-    const code = err.code;
-    const msg = err.message || '';
-    return (
-        code === 'ECONNABORTED' ||
-        code === 'ETIMEDOUT' ||
-        code === 'ECONNREFUSED' ||
-        code === 'ECONNRESET' ||
-        msg.includes('timeout')
-    );
+    return RETRIABLE_ERROR_CODES.has(err?.code) || String(err?.message || '').includes('timeout');
 }
 
 function handleRequestError(err: any): never {
@@ -86,76 +80,34 @@ function handleRequestError(err: any): never {
     throw new UnrecoverableError(err.message || 'Unknown network error');
 }
 
-function mergeSetCookieToHeaders(response: AxiosResponse, headers: Record<string, string>) {
+function serializeCookieJar(jar: Record<string, string>): string | undefined {
+    const entries = Object.entries(jar);
+    return entries.length > 0 ? entries.map(([k, v]) => `${k}=${v}`).join('; ') : undefined;
+}
+
+function mergeSetCookie(response: AxiosResponse, jar: Record<string, string>) {
     const setCookie: string[] | undefined = response.headers['set-cookie'];
     if (!setCookie) return;
-    const existingCookies = headers['Cookie']
-        ? headers['Cookie'].split('; ').reduce(
-              (acc, cur) => {
-                  const parts = cur.split('=');
-                  if (parts.length >= 2) {
-                      const k = parts[0];
-                      const v = parts.slice(1).join('=');
-                      acc[k] = v;
-                  }
-                  return acc;
-              },
-              {} as Record<string, string>
-          )
-        : {};
-
-    setCookie.forEach(cookieStr => {
+    for (const cookieStr of setCookie) {
         const [cookiePair] = cookieStr.split(';');
-        const parts = cookiePair.split('=');
-        if (parts.length >= 2) {
-            const k = parts[0];
-            const v = parts.slice(1).join('=');
-            existingCookies[k] = v;
-        }
-    });
-
-    headers['Cookie'] = Object.entries(existingCookies)
-        .map(([k, v]) => `${k}=${v}`)
-        .join('; ');
-}
-
-async function handleLegacyC3VK(
-    response: AxiosResponse,
-    url: string,
-    headers: Record<string, string>,
-    timeout: number,
-    transportConfig: AxiosRequestConfig = {}
-): Promise<AxiosResponse> {
-    if (typeof response.data === 'string') {
-        const m = response.data.match(/C3VK=([a-zA-Z0-9]+);/);
-        if (m) {
-            const c3vkValue = m[1];
-            const newCookie = headers['Cookie']
-                ? `${headers['Cookie']}; C3VK=${c3vkValue}`
-                : `C3VK=${c3vkValue}`;
-            const newHeaders = { ...headers, Cookie: newCookie };
-            logger.debug({ url, c3vk: c3vkValue }, 'Detected Legacy C3VK token, retrying request');
-            return await axios.get(url, {
-                ...axiosConfig,
-                ...transportConfig,
-                headers: newHeaders,
-                timeout
-            });
+        const eqIdx = cookiePair.indexOf('=');
+        if (eqIdx > 0) {
+            jar[cookiePair.slice(0, eqIdx)] = cookiePair.slice(eqIdx + 1);
         }
     }
-    return response;
 }
 
-async function requestLuoguOnce(
+async function httpGet(
     url: string,
-    mode: C3vkMode,
-    headers: Record<string, string>,
+    baseHeaders: Record<string, string>,
+    cookieJar: Record<string, string>,
     timeout: number,
     transportConfig: AxiosRequestConfig = {}
 ): Promise<AxiosResponse> {
-    let resp: AxiosResponse;
+    const cookieHeader = serializeCookieJar(cookieJar);
+    const headers = cookieHeader ? { ...baseHeaders, Cookie: cookieHeader } : baseHeaders;
     try {
-        resp = await axios.get(url, {
+        return await axios.get(url, {
             ...axiosConfig,
             ...transportConfig,
             headers,
@@ -164,30 +116,32 @@ async function requestLuoguOnce(
     } catch (err: any) {
         handleRequestError(err);
     }
+}
 
-    if (mode === C3vkMode.LEGACY) {
-        resp = await handleLegacyC3VK(resp, url, headers, timeout, transportConfig);
-    }
-    if (mode === C3vkMode.MODERN && resp.status === 302 && resp.headers.location) {
-        mergeSetCookieToHeaders(resp, headers);
+async function requestLuoguOnce(
+    url: string,
+    mode: C3vkMode,
+    baseHeaders: Record<string, string>,
+    cookieJar: Record<string, string>,
+    timeout: number,
+    transportConfig: AxiosRequestConfig = {}
+): Promise<AxiosResponse> {
+    let resp = await httpGet(url, baseHeaders, cookieJar, timeout, transportConfig);
+
+    if (mode === C3vkMode.LEGACY && typeof resp.data === 'string') {
+        const match = resp.data.match(/C3VK=([a-zA-Z0-9]+);/);
+        if (match) {
+            const nextJar = { ...cookieJar, C3VK: match[1] };
+            logger.debug({ url, c3vk: match[1] }, 'Detected Legacy C3VK token, retrying request');
+            resp = await httpGet(url, baseHeaders, nextJar, timeout, transportConfig);
+        }
+    } else if (mode === C3vkMode.MODERN && resp.status === 302 && resp.headers.location) {
+        mergeSetCookie(resp, cookieJar);
         logger.debug(
-            {
-                url,
-                location: resp.headers.location,
-                status: resp.status
-            },
+            { url, location: resp.headers.location, status: resp.status },
             'Detected New C3VK redirect, merging cookies and retrying'
         );
-        try {
-            resp = await axios.get(url, {
-                ...axiosConfig,
-                ...transportConfig,
-                headers,
-                timeout
-            });
-        } catch (err: any) {
-            handleRequestError(err);
-        }
+        resp = await httpGet(url, baseHeaders, cookieJar, timeout, transportConfig);
     }
 
     return resp;
@@ -196,12 +150,20 @@ async function requestLuoguOnce(
 async function requestViaTorWithRotation(
     url: string,
     mode: C3vkMode,
-    headers: Record<string, string>,
+    baseHeaders: Record<string, string>,
+    cookieJar: Record<string, string>,
     timeout: number
 ): Promise<AxiosResponse> {
     const torTransportConfig = getTorAxiosConfig();
     try {
-        const resp = await requestLuoguOnce(url, mode, headers, timeout, torTransportConfig);
+        const resp = await requestLuoguOnce(
+            url,
+            mode,
+            baseHeaders,
+            cookieJar,
+            timeout,
+            torTransportConfig
+        );
         if (resp.status !== 429) return resp;
 
         logger.warn({ url, status: resp.status }, 'Tor request was rate limited, rotating exit IP');
@@ -216,7 +178,7 @@ async function requestViaTorWithRotation(
         logger.warn({ error }, 'Failed to rotate Tor exit IP before retry');
     }
 
-    return await requestLuoguOnce(url, mode, headers, timeout, torTransportConfig);
+    return await requestLuoguOnce(url, mode, baseHeaders, cookieJar, timeout, torTransportConfig);
 }
 
 /**
@@ -224,7 +186,7 @@ async function requestViaTorWithRotation(
  * @param url URL to fetch
  * @param mode C3VK mode
  * @param cookie Cookie object
- * @returns Page content as string
+ * @returns Page content as parsed JSON
  */
 export async function fetch(
     url: string,
@@ -232,54 +194,52 @@ export async function fetch(
     cookie?: Record<string, string>
 ): Promise<any> {
     const timeout = config.network.timeout;
-
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
         'User-Agent': USER_AGENT,
         Accept: 'application/json; charset=UTF-8',
         'x-luogu-type': 'content-only',
-        'x-lentille-request': 'content-only',
-        ...(cookie
-            ? {
-                  Cookie: Object.entries(cookie)
-                      .map(([k, v]) => `${k}=${v}`)
-                      .join('; ')
-              }
-            : {})
+        'x-lentille-request': 'content-only'
     };
+    const cookieJar: Record<string, string> = cookie ? { ...cookie } : {};
 
     logger.debug({ url, mode }, 'Fetching the page');
     let resp: AxiosResponse;
     if (await isNative429TorOnly()) {
         logger.debug({ url }, 'Fetching the page through Tor due to native 429 marker');
-        resp = await requestViaTorWithRotation(url, mode, headers, timeout);
+        resp = await requestViaTorWithRotation(url, mode, baseHeaders, cookieJar, timeout);
     } else {
+        let fallbackToTor = false;
         try {
-            resp = await requestLuoguOnce(url, mode, headers, timeout);
+            resp = await requestLuoguOnce(url, mode, baseHeaders, cookieJar, timeout);
+            if (resp.status === 429 && config.network.tor.enabled) {
+                await markNative429TorOnly();
+                logger.warn(
+                    { url, status: resp.status },
+                    'Native request was rate limited, falling back to Tor'
+                );
+                fallbackToTor = true;
+            }
         } catch (error) {
             if (!config.network.tor.enabled || error instanceof UnrecoverableError) throw error;
             logger.warn({ error, url }, 'Native request failed, falling back to Tor');
-            resp = await requestViaTorWithRotation(url, mode, headers, timeout);
+            fallbackToTor = true;
+            resp = undefined as unknown as AxiosResponse;
         }
-
-        if (resp.status === 429 && config.network.tor.enabled) {
-            await markNative429TorOnly();
-            logger.warn(
-                { url, status: resp.status },
-                'Native request was rate limited, falling back to Tor'
-            );
-            resp = await requestViaTorWithRotation(url, mode, headers, timeout);
+        if (fallbackToTor) {
+            resp = await requestViaTorWithRotation(url, mode, baseHeaders, cookieJar, timeout);
         }
     }
+
     logger.debug({ url, status: resp.status }, 'Page fetch completed');
-    if (resp.status === 401) {
+    if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
         const meta = extractLuoguErrorMeta(resp.data);
-        logger.warn(
-            { url, cookie: headers['Cookie'], ...meta },
-            "Can't fetch the page. Is the cookie expired? Received 401 Unauthorized."
-        );
-        throw new LuoguHttpError(401, 'Unauthorized fetch', meta);
-    } else if (resp.status === 429 || resp.status === 403) {
-        const meta = extractLuoguErrorMeta(resp.data);
+        if (resp.status === 401) {
+            logger.warn(
+                { url, cookie: serializeCookieJar(cookieJar), ...meta },
+                "Can't fetch the page. Is the cookie expired? Received 401 Unauthorized."
+            );
+            throw new LuoguHttpError(401, 'Unauthorized fetch', meta);
+        }
         logger.warn(
             { url, status: resp.status, ...meta },
             `Access to the page is blocked. Received ${resp.status} status.`

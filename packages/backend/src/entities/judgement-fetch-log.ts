@@ -1,10 +1,11 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { BaseEntity } from './base';
 
 export type JudgementFetchStatus = 'success' | 'error';
 export type JudgementFetchSource = 'luogu' | 'peer';
 
 @Entity({ name: 'judgement_fetch_log' })
+@Index('idx_judgement_fetch_log_source_id', ['source', 'id'])
 export class JudgementFetchLog extends BaseEntity {
     @PrimaryGeneratedColumn({ type: 'int', unsigned: true })
     id: number;

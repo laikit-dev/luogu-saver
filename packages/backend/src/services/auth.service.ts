@@ -89,10 +89,6 @@ export class AuthService {
         return discovery;
     }
 
-    private static getStateKey(state: string): string {
-        return `${STATE_KEY_PREFIX}${state}`;
-    }
-
     private static base64url(buffer: Buffer): string {
         return buffer.toString('base64url');
     }
@@ -118,42 +114,34 @@ export class AuthService {
         }
     }
 
-    private static async storeState(state: string, data: StoredOAuthState) {
-        await redisClient.set(
-            this.getStateKey(state),
-            JSON.stringify(data),
-            'EX',
-            this.cpOAuthConfig.stateExpireSeconds
-        );
+    private static async storeEphemeral(key: string, data: unknown, ttlSeconds: number) {
+        await redisClient.set(key, JSON.stringify(data), 'EX', ttlSeconds);
     }
 
-    static async consumeState(state: string): Promise<StoredOAuthState | null> {
-        const key = this.getStateKey(state);
-        const rawState = await redisClient.getdel(key);
-        if (!rawState) return null;
+    private static async consumeEphemeral<T extends { frontendOrigin: string }>(
+        key: string
+    ): Promise<T | null> {
+        const raw = await redisClient.getdel(key);
+        if (!raw) return null;
 
-        const storedState = JSON.parse(rawState) as StoredOAuthState;
-        return this.isAllowedFrontendOrigin(storedState.frontendOrigin) ? storedState : null;
+        const stored = JSON.parse(raw) as T;
+        return this.isAllowedFrontendOrigin(stored.frontendOrigin) ? stored : null;
+    }
+
+    static consumeState(state: string): Promise<StoredOAuthState | null> {
+        return this.consumeEphemeral<StoredOAuthState>(`${STATE_KEY_PREFIX}${state}`);
     }
 
     static async createExchangeCode(data: StoredExchangeCode): Promise<string> {
         const code = this.base64url(crypto.randomBytes(32));
-        await redisClient.set(
-            `${EXCHANGE_KEY_PREFIX}${code}`,
-            JSON.stringify(data),
-            'EX',
-            EXCHANGE_CODE_TTL_SECONDS
-        );
+        await this.storeEphemeral(`${EXCHANGE_KEY_PREFIX}${code}`, data, EXCHANGE_CODE_TTL_SECONDS);
         return code;
     }
 
-    static async consumeExchangeCode(code: string): Promise<StoredExchangeCode | null> {
-        const raw = await redisClient.getdel(`${EXCHANGE_KEY_PREFIX}${code}`);
-        if (!raw) return null;
-
-        const stored = JSON.parse(raw) as StoredExchangeCode;
-        return this.isAllowedFrontendOrigin(stored.frontendOrigin) ? stored : null;
+    static consumeExchangeCode(code: string): Promise<StoredExchangeCode | null> {
+        return this.consumeEphemeral<StoredExchangeCode>(`${EXCHANGE_KEY_PREFIX}${code}`);
     }
+
     static async createAuthorizationUrl(
         redirect: unknown,
         frontendOrigin: string
@@ -170,20 +158,28 @@ export class AuthService {
             crypto.createHash('sha256').update(codeVerifier).digest()
         );
 
-        await this.storeState(state, {
-            codeVerifier,
-            redirect: this.normalizeRedirect(redirect),
-            frontendOrigin
-        });
+        await this.storeEphemeral(
+            `${STATE_KEY_PREFIX}${state}`,
+            {
+                codeVerifier,
+                redirect: this.normalizeRedirect(redirect),
+                frontendOrigin
+            } satisfies StoredOAuthState,
+            this.cpOAuthConfig.stateExpireSeconds
+        );
 
         const authorizationUrl = new URL(discovery.authorization_endpoint);
-        authorizationUrl.searchParams.set('response_type', 'code');
-        authorizationUrl.searchParams.set('client_id', this.cpOAuthConfig.clientId);
-        authorizationUrl.searchParams.set('redirect_uri', this.cpOAuthConfig.redirectUri);
-        authorizationUrl.searchParams.set('scope', this.cpOAuthConfig.scopes.join(' '));
-        authorizationUrl.searchParams.set('state', state);
-        authorizationUrl.searchParams.set('code_challenge', codeChallenge);
-        authorizationUrl.searchParams.set('code_challenge_method', 'S256');
+        for (const [key, value] of Object.entries({
+            response_type: 'code',
+            client_id: this.cpOAuthConfig.clientId,
+            redirect_uri: this.cpOAuthConfig.redirectUri,
+            scope: this.cpOAuthConfig.scopes.join(' '),
+            state,
+            code_challenge: codeChallenge,
+            code_challenge_method: 'S256'
+        })) {
+            authorizationUrl.searchParams.set(key, value);
+        }
 
         return authorizationUrl.toString();
     }

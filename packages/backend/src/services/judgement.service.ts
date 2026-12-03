@@ -1,9 +1,13 @@
 import { AppDataSource } from '@/data-source';
+import { Cacheable } from '@/decorators/cacheable';
+import { evictCache } from '@/decorators/cache-evict';
 import { JudgementFetchLog } from '@/entities/judgement-fetch-log';
 import { createJudgementDedupKey, JudgementRecord } from '@/entities/judgement-record';
 import { logger } from '@/lib/logger';
 import { normalizeErrorReason } from '@/utils/error-reason';
-import { Brackets, In } from 'typeorm';
+import { In } from 'typeorm';
+
+const JUDGEMENT_STATS_CACHE_KEY = 'judgement:stats';
 
 export interface JudgementPaginationQuery {
     page: number;
@@ -61,6 +65,18 @@ interface JudgementListRecord {
     fetchLogId: number;
     fetchLog?: { fetchedAt: Date } | null;
     createdAt: Date;
+}
+
+function escapeLike(value: string): string {
+    return `%${value.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%`;
+}
+
+function buildPagination(page: number, limit: number, total: number) {
+    return { page, limit, total, totalPages: Math.ceil(total / limit) };
+}
+
+function combineBitmasks(masks: number[]): number {
+    return masks.reduce((acc, mask) => (acc | mask) >>> 0, 0);
 }
 
 function toJudgementListItem(record: JudgementListRecord) {
@@ -155,6 +171,7 @@ export class JudgementService {
             };
         });
 
+        await evictCache(JUDGEMENT_STATS_CACHE_KEY);
         logger.info(result, 'Judgement synchronization completed');
         return result;
     }
@@ -168,6 +185,7 @@ export class JudgementService {
             errorMessage: normalizeErrorReason(reason),
             rawResponse: null
         });
+        await evictCache(JUDGEMENT_STATS_CACHE_KEY);
     }
 
     private static async hydrateFetchLogs(records: JudgementRecord[]): Promise<void> {
@@ -202,13 +220,11 @@ export class JudgementService {
 
         if (query.uids.length) builder.andWhere('record.uid IN (:...uids)', { uids: query.uids });
         if (query.name) {
-            builder.andWhere("record.name LIKE :name ESCAPE '!'", {
-                name: `%${query.name.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%`
-            });
+            builder.andWhere("record.name LIKE :name ESCAPE '!'", { name: escapeLike(query.name) });
         }
         if (query.reason) {
             builder.andWhere("record.reason LIKE :reason ESCAPE '!'", {
-                reason: `%${query.reason.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%`
+                reason: escapeLike(query.reason)
             });
         }
         if (query.startTime !== undefined) {
@@ -221,18 +237,17 @@ export class JudgementService {
             builder.andWhere('record.revoked_permission = 0');
             builder.andWhere('record.added_permission = 0');
         }
-        query.revokedPermissions.forEach((mask, index) => {
-            builder.andWhere(
-                `(record.revoked_permission & :revokedMask${index}) = :revokedMask${index}`,
-                { [`revokedMask${index}`]: mask }
-            );
-        });
-        query.addedPermissions.forEach((mask, index) => {
-            builder.andWhere(
-                `(record.added_permission & :addedMask${index}) = :addedMask${index}`,
-                { [`addedMask${index}`]: mask }
-            );
-        });
+        // Checking every bit in a combined mask is algebraically equivalent to checking each mask.
+        if (query.revokedPermissions.length) {
+            const revokedMask = combineBitmasks(query.revokedPermissions);
+            builder.andWhere('(record.revoked_permission & :revokedMask) = :revokedMask', {
+                revokedMask
+            });
+        }
+        if (query.addedPermissions.length) {
+            const addedMask = combineBitmasks(query.addedPermissions);
+            builder.andWhere('(record.added_permission & :addedMask) = :addedMask', { addedMask });
+        }
 
         let records: JudgementRecord[];
         let total: number;
@@ -241,6 +256,8 @@ export class JudgementService {
             // CONVERT(... USING utf8mb4) + BINARY preserves exact case, trailing whitespace, and
             // NULL vs '' semantics regardless of table charset; time * 2^32 + id is an exact bijection.
             const binaryReasonExpr = 'CAST(CONVERT(record.reason USING utf8mb4) AS BINARY)';
+            const nonNullBinaryReasonExpr =
+                "CAST(CONVERT(COALESCE(record.reason, '') USING utf8mb4) AS BINARY)";
             const groupOrderExpr =
                 'MAX(CAST(record.time AS UNSIGNED) * 4294967296 + CAST(record.id AS UNSIGNED))';
             const pageGroupsQb = builder
@@ -269,52 +286,39 @@ export class JudgementService {
 
             total = Number(pageGroups[0]?.total ?? 0);
             if (pageGroups.length === 0) {
-                // A window total disappears with an out-of-range page; count only in this case.
-                const [groupSubSql, groupSubParams] = pageGroupsQb
-                    .clone()
-                    .select('1', 'g')
-                    .orderBy()
-                    .limit(undefined)
-                    .offset(undefined)
-                    .getQueryAndParameters();
-                const countRows: Array<{ total: string | number }> =
-                    await JudgementRecord.getRepository().query(
-                        `SELECT COUNT(*) AS total FROM (${groupSubSql}) AS card_groups`,
-                        groupSubParams
-                    );
-                total = Number(countRows[0]?.total ?? 0);
+                if (query.page > 1) {
+                    // A window total disappears on out-of-range pages; count only when page > 1.
+                    const [groupSubSql, groupSubParams] = pageGroupsQb
+                        .clone()
+                        .select('1', 'g')
+                        .orderBy()
+                        .limit(undefined)
+                        .offset(undefined)
+                        .getQueryAndParameters();
+                    const countRows: Array<{ total: string | number }> =
+                        await JudgementRecord.getRepository().query(
+                            `SELECT COUNT(*) AS total FROM (${groupSubSql}) AS card_groups`,
+                            groupSubParams
+                        );
+                    total = Number(countRows[0]?.total ?? 0);
+                }
                 records = [];
             } else {
-                const groupRecordsQb = builder.clone().andWhere(
-                    new Brackets(qb => {
-                        pageGroups.forEach((group, index) => {
-                            const rpParam = `cardRevoked${index}`;
-                            const apParam = `cardAdded${index}`;
-                            const isNull =
-                                Number(group.reasonIsNull) === 1 || group.reason === null;
-                            if (isNull) {
-                                qb.orWhere(
-                                    `(record.revoked_permission = :${rpParam} AND record.added_permission = :${apParam} AND record.reason IS NULL)`,
-                                    {
-                                        [rpParam]: Number(group.revokedPermission),
-                                        [apParam]: Number(group.addedPermission)
-                                    }
-                                );
-                            } else {
-                                const rsParam = `cardReason${index}`;
-                                qb.orWhere(
-                                    `(record.revoked_permission = :${rpParam} AND record.added_permission = :${apParam} AND ${binaryReasonExpr} = CAST(CONVERT(:${rsParam} USING utf8mb4) AS BINARY))`,
-                                    {
-                                        [rpParam]: Number(group.revokedPermission),
-                                        [apParam]: Number(group.addedPermission),
-                                        [rsParam]: group.reason
-                                    }
-                                );
-                            }
-                        });
-                    })
-                );
-                records = await groupRecordsQb
+                const tupleParams: Record<string, unknown> = {};
+                const tupleClauses = pageGroups.map((group, index) => {
+                    const isNull = Number(group.reasonIsNull) === 1 || group.reason === null;
+                    tupleParams[`cardRp${index}`] = Number(group.revokedPermission);
+                    tupleParams[`cardAp${index}`] = Number(group.addedPermission);
+                    tupleParams[`cardNull${index}`] = isNull ? 1 : 0;
+                    tupleParams[`cardRs${index}`] = isNull ? '' : group.reason;
+                    return `(:cardRp${index}, :cardAp${index}, :cardNull${index}, CAST(CONVERT(:cardRs${index} USING utf8mb4) AS BINARY))`;
+                });
+                records = await builder
+                    .clone()
+                    .andWhere(
+                        `(record.revoked_permission, record.added_permission, (record.reason IS NULL), ${nonNullBinaryReasonExpr}) IN (${tupleClauses.join(', ')})`,
+                        tupleParams
+                    )
                     .leftJoin('record.fetchLog', 'fetchLog')
                     .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
                     .orderBy('record.time', 'DESC')
@@ -332,12 +336,7 @@ export class JudgementService {
         }
         return {
             items: records.map(toJudgementListItem),
-            pagination: {
-                page: query.page,
-                limit: query.limit,
-                total,
-                totalPages: Math.ceil(total / query.limit)
-            }
+            pagination: buildPagination(query.page, query.limit, total)
         };
     }
 
@@ -358,15 +357,18 @@ export class JudgementService {
                 error_message: log.errorMessage,
                 source: log.source
             })),
-            pagination: {
-                page: query.page,
-                limit: query.limit,
-                total,
-                totalPages: Math.ceil(total / query.limit)
-            }
+            pagination: buildPagination(query.page, query.limit, total)
         };
     }
 
+    @Cacheable(60, () => JUDGEMENT_STATS_CACHE_KEY, undefined, parsed =>
+        parsed && typeof parsed === 'object'
+            ? {
+                  ...parsed,
+                  lastFetchAt: parsed.lastFetchAt ? new Date(parsed.lastFetchAt) : null
+              }
+            : undefined
+    )
     static async stats() {
         const [totalJudgements, totalFetchLogs, lastFetch] = await Promise.all([
             JudgementRecord.getRepository().count(),

@@ -13,8 +13,46 @@ import { DeletionRequestService } from '@/services/deletion-request.service';
 
 const router = new Router<DefaultState, Context>({ prefix: '/admin' });
 
+function triggerRebuild(
+    template: string,
+    defaults: { batchSize: number; concurrency?: number },
+    priority: number
+) {
+    return async (ctx: Context) => {
+        const { batchSize, concurrency } = (ctx.request.body || {}) as {
+            batchSize?: number;
+            concurrency?: number;
+        };
+        const params: Record<string, number> = { batchSize: batchSize || defaults.batchSize };
+        if (defaults.concurrency !== undefined) {
+            params.concurrency = concurrency || defaults.concurrency;
+        }
+        ctx.success(
+            await WorkflowService.createWorkflowFromTemplate(template, params, { priority })
+        );
+    };
+}
+
+function handleDeletionReview(
+    action: (id: number, reviewerId: number, comment?: unknown) => Promise<unknown>
+) {
+    return async (ctx: Context) => {
+        const id = Number(ctx.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+            ctx.fail(400, 'Valid id is required');
+            return;
+        }
+
+        const { comment } = (ctx.request.body || {}) as { comment?: unknown };
+        ctx.success(await action(id, ctx.user.id, comment));
+    };
+}
+
 router.get('/users', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
-    const users = await RegisteredUser.find({ order: { createdAt: 'DESC' } });
+    const users = await RegisteredUser.find({
+        select: ['id', 'luoguUid', 'name', 'avatarUrl', 'createdAt', 'updatedAt', 'role'],
+        order: { createdAt: 'DESC' }
+    });
 
     ctx.success(
         users.map(user => ({
@@ -48,65 +86,40 @@ router.patch('/users/:uid/role', requiresRole(UserRole.ADMIN), async (ctx: Conte
         return;
     }
 
-    const registeredUser = await RegisteredUser.findOne({ where: { id: uid } });
-    if (!registeredUser) {
+    const updated = await RegisteredUserService.updateRole(uid, role);
+    if (!updated) {
         ctx.fail(404, 'Registered user not found');
         return;
     }
 
-    await RegisteredUserService.updateRole(uid, role);
     ctx.success({ uid, role });
 });
 
-router.post('/search/reindex', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
-    const { batchSize } = ctx.request.body as { batchSize?: number };
-    const result = await WorkflowService.createWorkflowFromTemplate(
-        'search-reindex-pipeline',
-        {
-            batchSize: batchSize || 100
-        },
-        {
-            priority: WORKFLOW_PRIORITY.AUTHENTICATED
-        }
-    );
-    ctx.success(result);
-});
+router.post(
+    '/search/reindex',
+    requiresRole(UserRole.ADMIN),
+    triggerRebuild('search-reindex-pipeline', { batchSize: 100 }, WORKFLOW_PRIORITY.AUTHENTICATED)
+);
 
-router.post('/articles/summary/rebuild', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
-    const { batchSize, concurrency } = ctx.request.body as {
-        batchSize?: number;
-        concurrency?: number;
-    };
-    const result = await WorkflowService.createWorkflowFromTemplate(
+router.post(
+    '/articles/summary/rebuild',
+    requiresRole(UserRole.ADMIN),
+    triggerRebuild(
         'article-summary-rebuild-pipeline',
-        {
-            batchSize: batchSize || 20,
-            concurrency: concurrency || 5
-        },
-        {
-            priority: WORKFLOW_PRIORITY.AUTHENTICATED
-        }
-    );
-    ctx.success(result);
-});
+        { batchSize: 20, concurrency: 5 },
+        WORKFLOW_PRIORITY.AUTHENTICATED
+    )
+);
 
-router.post('/articles/embedding/rebuild', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
-    const { batchSize, concurrency } = ctx.request.body as {
-        batchSize?: number;
-        concurrency?: number;
-    };
-    const result = await WorkflowService.createWorkflowFromTemplate(
+router.post(
+    '/articles/embedding/rebuild',
+    requiresRole(UserRole.ADMIN),
+    triggerRebuild(
         'article-embedding-rebuild-pipeline',
-        {
-            batchSize: batchSize || 20,
-            concurrency: concurrency || 5
-        },
-        {
-            priority: WORKFLOW_PRIORITY.LOW
-        }
-    );
-    ctx.success(result);
-});
+        { batchSize: 20, concurrency: 5 },
+        WORKFLOW_PRIORITY.LOW
+    )
+);
 
 router.get('/announcement', requiresRole(UserRole.MODERATOR), async (ctx: Context) => {
     const announcement = await AnnouncementService.getAdminAnnouncement();
@@ -154,33 +167,17 @@ router.get('/deletion-requests', requiresRole(UserRole.MODERATOR), async (ctx: C
 router.post(
     '/deletion-requests/:id/approve',
     requiresRole(UserRole.MODERATOR),
-    async (ctx: Context) => {
-        const id = Number(ctx.params.id);
-        if (!Number.isInteger(id) || id <= 0) {
-            ctx.fail(400, 'Valid id is required');
-            return;
-        }
-
-        const { comment } = (ctx.request.body || {}) as { comment?: unknown };
-        const result = await DeletionRequestService.approveRequest(id, ctx.user.id, comment);
-        ctx.success(result);
-    }
+    handleDeletionReview((id, reviewerId, comment) =>
+        DeletionRequestService.approveRequest(id, reviewerId, comment)
+    )
 );
 
 router.post(
     '/deletion-requests/:id/reject',
     requiresRole(UserRole.MODERATOR),
-    async (ctx: Context) => {
-        const id = Number(ctx.params.id);
-        if (!Number.isInteger(id) || id <= 0) {
-            ctx.fail(400, 'Valid id is required');
-            return;
-        }
-
-        const { comment } = (ctx.request.body || {}) as { comment?: unknown };
-        const result = await DeletionRequestService.rejectRequest(id, ctx.user.id, comment);
-        ctx.success(result);
-    }
+    handleDeletionReview((id, reviewerId, comment) =>
+        DeletionRequestService.rejectRequest(id, reviewerId, comment)
+    )
 );
 
 router.post('/articles/:id/restore', requiresRole(UserRole.MODERATOR), async (ctx: Context) => {
