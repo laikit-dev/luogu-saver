@@ -1,10 +1,16 @@
 import type { RenderMarkdownOptions } from '@luogu-saver-next/markdown-renderer';
 
-export type MarkdownWorkerRequest = {
-    id: number;
-    markdown: string;
-    options?: RenderMarkdownOptions;
-};
+export type MarkdownWorkerRequest =
+    | {
+          type?: 'render';
+          id: number;
+          markdown: string;
+          options?: RenderMarkdownOptions;
+      }
+    | {
+          type: 'cancel';
+          id: number;
+      };
 
 export type MarkdownWorkerResponse =
     | {

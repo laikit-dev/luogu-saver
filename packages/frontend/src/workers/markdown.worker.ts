@@ -10,15 +10,33 @@ type MarkdownWorkerScope = {
 };
 
 const workerScope = self as unknown as MarkdownWorkerScope;
+const inFlightIds = new Set<number>();
+const cancelledIds = new Set<number>();
 
 workerScope.addEventListener('message', async event => {
-    const { id, markdown, options } = event.data;
+    const data = event.data;
+    if (data.type === 'cancel') {
+        if (inFlightIds.has(data.id)) {
+            cancelledIds.add(data.id);
+        }
+        return;
+    }
+
+    const { id, markdown, options } = data;
+    inFlightIds.add(id);
+
     try {
-        workerScope.postMessage({ id, html: await renderMarkdown(markdown, options) });
+        const html = await renderMarkdown(markdown, options);
+        if (cancelledIds.delete(id)) return;
+        workerScope.postMessage({ id, html });
     } catch (error) {
+        if (cancelledIds.delete(id)) return;
         workerScope.postMessage({
             id,
             error: error instanceof Error ? error.message : 'Markdown render failed'
         });
+    } finally {
+        inFlightIds.delete(id);
+        cancelledIds.delete(id);
     }
 });
