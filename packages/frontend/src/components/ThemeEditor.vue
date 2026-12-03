@@ -25,7 +25,13 @@ import { Check } from 'lucide-vue-next';
 import ThemePresetGrid from '@/components/ThemePresetGrid.vue';
 import TypographyPreviewCard from '@/components/TypographyPreviewCard.vue';
 import { useCodeFont } from '@/composables/useCodeFont.ts';
-import { useCodeTheme, type CodeThemePreset } from '@/composables/useCodeTheme.ts';
+import {
+    CODE_THEME_PRESETS,
+    DARK_SHIKI_THEME_OPTIONS,
+    LIGHT_SHIKI_THEME_OPTIONS,
+    type CodeThemePreset
+} from '@/composables/codeThemePresets.ts';
+import { useCodeTheme } from '@/composables/useCodeTheme.ts';
 import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
 import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
@@ -156,10 +162,10 @@ watch(autoPanguEnabled, () => {
 
 const { readingFont, readingFontSelectOptions } = useReadingFont();
 const { codeFont, customCodeFont, codeFontOptions } = useCodeFont();
+const codeThemePresets = CODE_THEME_PRESETS;
+const lightShikiThemeOptions = LIGHT_SHIKI_THEME_OPTIONS;
+const darkShikiThemeOptions = DARK_SHIKI_THEME_OPTIONS;
 const {
-    codeThemePresets,
-    lightShikiThemeOptions,
-    darkShikiThemeOptions,
     activeCodeThemePreset,
     lightShikiTheme,
     darkShikiTheme,

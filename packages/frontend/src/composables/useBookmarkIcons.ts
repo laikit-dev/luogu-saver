@@ -16,6 +16,24 @@ const STAR_FILLED_SVG = `
 </svg>
 `;
 
+let starOutlineTemplate: HTMLTemplateElement | null = null;
+let starFilledTemplate: HTMLTemplateElement | null = null;
+
+function cloneStarIcon(filled: boolean): Node {
+    if (filled) {
+        if (!starFilledTemplate) {
+            starFilledTemplate = document.createElement('template');
+            starFilledTemplate.innerHTML = STAR_FILLED_SVG.trim();
+        }
+        return starFilledTemplate.content.cloneNode(true);
+    }
+    if (!starOutlineTemplate) {
+        starOutlineTemplate = document.createElement('template');
+        starOutlineTemplate.innerHTML = STAR_OUTLINE_SVG.trim();
+    }
+    return starOutlineTemplate.content.cloneNode(true);
+}
+
 export function useBookmarkIcons(
     contentContainerSelector: string,
     headingSelector: string,
@@ -26,7 +44,25 @@ export function useBookmarkIcons(
     let observer: MutationObserver | null = null;
     let justBookmarkedId: string | null = null;
     let mutationScheduled = false;
-    const isActive = () => enabled.value === true || enabled.value === 'focus';
+    let disposed = false;
+    const isActive = () => !disposed && (enabled.value === true || enabled.value === 'focus');
+
+    const syncButtonState = (btn: HTMLButtonElement, id: string, isBookmarked: boolean) => {
+        const wasBookmarked = btn.classList.contains('is-bookmarked');
+        const nextClass = isBookmarked
+            ? id === justBookmarkedId
+                ? 'bookmark-heading-btn is-bookmarked is-just-bookmarked'
+                : 'bookmark-heading-btn is-bookmarked'
+            : 'bookmark-heading-btn';
+        if (btn.className !== nextClass) {
+            btn.className = nextClass;
+        }
+        if (wasBookmarked !== isBookmarked || !btn.firstChild) {
+            btn.setAttribute('aria-label', isBookmarked ? '已收藏' : '收藏段落');
+            btn.title = isBookmarked ? '点击取消收藏' : '点击收藏段落';
+            btn.replaceChildren(cloneStarIcon(isBookmarked));
+        }
+    };
 
     const attachIcons = () => {
         const container = document.querySelector(contentContainerSelector);
@@ -39,66 +75,102 @@ export function useBookmarkIcons(
             Boolean(h.getAttribute('id'))
         );
         const bookmarkedIds = new Set(bookmarks.value.map(b => b.headingId));
-        const existingButtons = container.querySelectorAll('.bookmark-heading-btn');
-        const alreadySynced =
-            existingButtons.length === headings.length &&
-            headings.every(heading => {
-                const id = heading.getAttribute('id')!;
-                const btn = heading.querySelector<HTMLButtonElement>(
-                    ':scope > .bookmark-heading-btn'
-                );
-                if (!btn) return false;
-                if (id === justBookmarkedId && !btn.classList.contains('is-just-bookmarked')) {
-                    return false;
+        const validHeadingSet = new Set<Element>(headings);
+
+        let mutated = false;
+        container.querySelectorAll<HTMLButtonElement>('.bookmark-heading-btn').forEach(btn => {
+            if (!btn.parentElement || !validHeadingSet.has(btn.parentElement)) {
+                if (!mutated) {
+                    observer?.disconnect();
+                    mutated = true;
                 }
-                return btn.classList.contains('is-bookmarked') === bookmarkedIds.has(id);
-            });
+                btn.remove();
+            }
+        });
 
-        if (alreadySynced) {
-            justBookmarkedId = null;
-            setupObserver();
-            return;
-        }
-
-        observer?.disconnect();
-        existingButtons.forEach(btn => btn.remove());
-
-        headings.forEach(heading => {
+        for (const heading of headings) {
             const id = heading.getAttribute('id')!;
             const isBookmarked = bookmarkedIds.has(id);
+            const existingBtn = heading.querySelector<HTMLButtonElement>(
+                ':scope > .bookmark-heading-btn'
+            );
+
+            if (existingBtn) {
+                const needsClassUpdate =
+                    existingBtn.classList.contains('is-bookmarked') !== isBookmarked ||
+                    (id === justBookmarkedId &&
+                        !existingBtn.classList.contains('is-just-bookmarked')) ||
+                    (id !== justBookmarkedId &&
+                        existingBtn.classList.contains('is-just-bookmarked'));
+                if (needsClassUpdate) {
+                    if (!mutated) {
+                        observer?.disconnect();
+                        mutated = true;
+                    }
+                    syncButtonState(existingBtn, id, isBookmarked);
+                }
+                continue;
+            }
+
+            if (!mutated) {
+                observer?.disconnect();
+                mutated = true;
+            }
 
             const btn = document.createElement('button');
-            btn.className = isBookmarked
-                ? id === justBookmarkedId
-                    ? 'bookmark-heading-btn is-bookmarked is-just-bookmarked'
-                    : 'bookmark-heading-btn is-bookmarked'
-                : 'bookmark-heading-btn';
-            btn.setAttribute('aria-label', isBookmarked ? '已收藏' : '收藏段落');
-            btn.innerHTML = isBookmarked ? STAR_FILLED_SVG : STAR_OUTLINE_SVG;
-            btn.title = isBookmarked ? '点击取消收藏' : '点击收藏段落';
-
+            btn.type = 'button';
+            syncButtonState(btn, id, isBookmarked);
             btn.addEventListener('click', e => {
                 e.stopPropagation();
-                if (!isBookmarked) {
-                    justBookmarkedId = id;
+                // Read parent heading dynamically in case MarkdownViewer replaces heading tags.
+                const currentHeading = btn.parentElement;
+                const currentId = currentHeading?.getAttribute('id');
+                if (!currentHeading || !currentId) return;
+                if (!btn.classList.contains('is-bookmarked')) {
+                    justBookmarkedId = currentId;
                 }
-                onToggleBookmark(id, getHeadingTitle(heading));
+                onToggleBookmark(currentId, getHeadingTitle(currentHeading));
             });
 
             heading.style.position = 'relative';
             heading.style.paddingLeft = '24px';
             heading.insertBefore(btn, heading.firstChild);
-        });
+        }
 
         justBookmarkedId = null;
+        if (mutated) {
+            observer = null;
+        }
         setupObserver();
+    };
+
+    const isRelevantMutation = (records: MutationRecord[]) => {
+        for (const record of records) {
+            for (const node of record.addedNodes) {
+                if (
+                    node.nodeType === 1 &&
+                    !(node as Element).classList.contains('bookmark-heading-btn')
+                ) {
+                    return true;
+                }
+            }
+            for (const node of record.removedNodes) {
+                if (
+                    node.nodeType === 1 &&
+                    !(node as Element).classList.contains('bookmark-heading-btn')
+                ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     };
 
     const setupObserver = () => {
         if (observer) return;
 
-        observer = new MutationObserver(() => {
-            if (!isActive() || mutationScheduled) return;
+        observer = new MutationObserver(records => {
+            if (!isActive() || mutationScheduled || !isRelevantMutation(records)) return;
             mutationScheduled = true;
             void nextTick(() => {
                 mutationScheduled = false;
@@ -133,6 +205,7 @@ export function useBookmarkIcons(
         [() => enabled.value, bookmarks],
         () => {
             nextTick(() => {
+                if (disposed) return;
                 if (isActive()) {
                     attachIcons();
                 } else {
@@ -143,7 +216,10 @@ export function useBookmarkIcons(
         { deep: true, immediate: true }
     );
 
-    onUnmounted(cleanup);
+    onUnmounted(() => {
+        disposed = true;
+        cleanup();
+    });
 
     return {};
 }

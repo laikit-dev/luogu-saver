@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { isAxiosError } from 'axios';
 import {
@@ -42,11 +42,15 @@ import SidebarWidget from '@/components/SidebarWidget.vue';
 import AuthorArticles from '@/components/AuthorArticles.vue';
 import UserBadge from '@/components/UserBadge.vue';
 import UserPrizeBadge from '@/components/UserPrizeBadge.vue';
-import VersionCompareModal, {
-    type CompareSnapshotContent,
-    type CompareVersionOption
+import type {
+    CompareSnapshotContent,
+    CompareVersionOption
 } from '@/components/VersionCompareModal.vue';
 import ProfileSnapshotContent from './ProfileSnapshotContent.vue';
+
+const VersionCompareModal = defineAsyncComponent(
+    () => import('@/components/VersionCompareModal.vue')
+);
 
 import { useContentSaver } from '@/composables/useContentSaver';
 import {
@@ -664,10 +668,14 @@ watch(
     { immediate: true, flush: 'sync' }
 );
 
+const compareModalMounted = ref(false);
 watch(
     () => [compareOpen.value, compareLeftVersion.value, compareRightVersion.value],
     () => {
-        if (compareOpen.value) void ensureCompareSnapshotsLoaded();
+        if (compareOpen.value) {
+            compareModalMounted.value = true;
+            void ensureCompareSnapshotsLoaded();
+        }
     }
 );
 
@@ -1107,6 +1115,7 @@ onUnmounted(() => {
         </div>
 
         <VersionCompareModal
+            v-if="compareModalMounted"
             v-model:show="compareOpen"
             v-model:left-version="compareLeftVersion"
             v-model:right-version="compareRightVersion"

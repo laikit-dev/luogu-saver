@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { NTooltip } from 'naive-ui';
-
 withDefaults(
     defineProps<{
         content: string;
@@ -15,20 +13,16 @@ withDefaults(
 </script>
 
 <template>
-    <n-tooltip :delay="200">
-        <template #trigger>
-            <span
-                class="user-badge"
-                :style="{
-                    backgroundColor: color || undefined,
-                    maxWidth: `${maxWidth}px`
-                }"
-            >
-                {{ content }}
-            </span>
-        </template>
-        <span class="user-badge-tooltip">{{ content }}</span>
-    </n-tooltip>
+    <span
+        class="user-badge"
+        :title="content"
+        :style="{
+            backgroundColor: color || undefined,
+            maxWidth: `${maxWidth}px`
+        }"
+    >
+        {{ content }}
+    </span>
 </template>
 
 <style scoped>
@@ -44,10 +38,5 @@ withDefaults(
     white-space: nowrap;
     background: var(--luogu-user-color, var(--ui-primary-color));
     vertical-align: middle;
-}
-.user-badge-tooltip {
-    max-width: min(420px, calc(100vw - 32px));
-    white-space: normal;
-    overflow-wrap: anywhere;
 }
 </style>

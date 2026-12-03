@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { isCancel } from 'axios';
 import {
     NAlert,
@@ -58,7 +58,7 @@ type JudgementFilters = Omit<JudgementQueryParams, 'page' | 'limit' | 'group'>;
 
 const loading = ref(false);
 const errorMessage = ref<string | null>(null);
-const judgements = ref<JudgementItem[]>([]);
+const judgements = shallowRef<JudgementItem[]>([]);
 const cardGroups = computed(() => groupJudgementsForCards(judgements.value));
 const total = ref(0);
 const page = ref(1);
@@ -71,8 +71,10 @@ const filterTimeRange = ref<[number, number] | null>(null);
 const filterRevPerm = ref<number[]>([]);
 const filterAddPerm = ref<number[]>([]);
 const filterNoPerm = ref(false);
-const mobileViewport = ref(window.innerWidth < 768);
+const mobileMedia = window.matchMedia('(max-width: 767px)');
+const mobileViewport = ref(mobileMedia.matches);
 let latestRequestId = 0;
+let lastFetchedAt = 0;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
 const defaultDisplayOptions: JudgementDisplayOptions = {
@@ -99,8 +101,8 @@ const displayLayout = computed({
     }
 });
 
-function updateViewport() {
-    mobileViewport.value = window.innerWidth < 768;
+function updateViewport(event: MediaQueryListEvent) {
+    mobileViewport.value = event.matches;
 }
 
 watch(
@@ -205,6 +207,7 @@ async function loadJudgements() {
 
         judgements.value = response.data.items;
         total.value = response.data.pagination.total;
+        lastFetchedAt = Date.now();
     } catch (error) {
         if (requestId !== latestRequestId || isCancel(error)) return;
         console.error('[JudgementView] Failed to load judgements:', error);
@@ -287,11 +290,13 @@ function handleLimitChange(nextLimit: number) {
 const paginationVisible = computed(() => total.value > limit.value);
 
 function handleVisibilityChange() {
-    if (document.visibilityState === 'visible') void loadJudgements();
+    if (document.visibilityState === 'visible' && Date.now() - lastFetchedAt >= 15_000) {
+        void loadJudgements();
+    }
 }
 
 onMounted(() => {
-    window.addEventListener('resize', updateViewport);
+    mobileMedia.addEventListener('change', updateViewport);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     void loadJudgements();
     refreshTimer = setInterval(() => {
@@ -301,7 +306,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     activeController?.abort();
-    window.removeEventListener('resize', updateViewport);
+    mobileMedia.removeEventListener('change', updateViewport);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     if (refreshTimer) clearInterval(refreshTimer);
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import {
     NAlert,
@@ -96,11 +96,17 @@ async function handleClearProfile() {
         clearing.value = false;
     }
 }
+const drawerReady = ref(false);
+onMounted(() => {
+    void nextTick(() => {
+        drawerReady.value = true;
+    });
+});
 </script>
 
 <template>
     <n-drawer
-        :show="show"
+        :show="drawerReady && show"
         width="min(540px, 100vw)"
         placement="right"
         @update:show="value => emit('update:show', value)"

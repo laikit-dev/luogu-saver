@@ -103,7 +103,10 @@ export default defineConfig(({ mode }) => {
                         ) {
                             return 'vendor-ui-core';
                         }
-                        if (/\/node_modules\/(axios|dompurify|uuid)\//.test(normalized)) {
+                        if (/\/node_modules\/pangu\//.test(normalized)) {
+                            return 'vendor-pangu';
+                        }
+                        if (/\/node_modules\/(axios|dompurify)\//.test(normalized)) {
                             return 'vendor-utils';
                         }
                         if (
@@ -113,7 +116,7 @@ export default defineConfig(({ mode }) => {
                         ) {
                             return 'vendor-socket';
                         }
-                        if (/\/node_modules\/(codemirror|@codemirror|@lezer)\//.test(normalized)) {
+                        if (/\/node_modules\/(@codemirror|@lezer)\//.test(normalized)) {
                             return 'vendor-codemirror';
                         }
                     }

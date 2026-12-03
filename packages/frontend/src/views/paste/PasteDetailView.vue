@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { goBackIgnoringHash } from '@/utils/navigation-history';
 import {
@@ -42,12 +42,15 @@ import CardTitle from '@/components/CardTitle.vue';
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue';
 import MarkdownViewer from '@/components/MarkdownViewer.vue';
 import UserLink from '@/components/UserLink.vue';
-import DeletionRequestModal from '@/components/DeletionRequestModal.vue';
-import SourceCodeModal from '@/components/SourceCodeModal.vue';
 import LuoguSourceButton from '@/components/LuoguSourceButton.vue';
 import ViewModeSwitch from '@/components/ViewModeSwitch.vue';
 import FocusSidebar from '@/components/FocusSidebar.vue';
 import TableOfContents from '@/components/TableOfContents.vue';
+
+const DeletionRequestModal = defineAsyncComponent(
+    () => import('@/components/DeletionRequestModal.vue')
+);
+const SourceCodeModal = defineAsyncComponent(() => import('@/components/SourceCodeModal.vue'));
 import { formatDate } from '@/utils/render';
 import { requestErrorMessage } from '@/utils/request';
 import { currentRole, isAuthenticated, startCpOAuthLogin } from '@/utils/auth.ts';
@@ -267,9 +270,11 @@ setupUpdateListener(
     `paste:${pasteId}:refresh-state`
 );
 
+const sourceModalMounted = ref(false);
 const showSource = ref(false);
 const openSource = () => {
     if (!paste.value || paste.value.deleted || forbiddenReason.value) return;
+    sourceModalMounted.value = true;
     showSource.value = true;
 };
 
@@ -289,6 +294,7 @@ const handleUpdate = async () => {
     }
 };
 
+const deletionModalMounted = ref(false);
 const showDeletionModal = ref(false);
 const restoring = ref(false);
 const isAdmin = computed(() => hasRole(currentRole.value, UserRole.MODERATOR));
@@ -304,6 +310,7 @@ const handleDelete = () => {
         });
         return;
     }
+    deletionModalMounted.value = true;
     showDeletionModal.value = true;
 };
 
@@ -584,11 +591,12 @@ const handleRestore = () => {
     </Transition>
 
     <SourceCodeModal
-        v-if="paste && !paste.deleted && !forbiddenReason"
+        v-if="sourceModalMounted && paste && !paste.deleted && !forbiddenReason"
         v-model:show="showSource"
         :source="paste.content || ''"
     />
     <DeletionRequestModal
+        v-if="deletionModalMounted"
         v-model:show="showDeletionModal"
         target-type="paste"
         :target-id="pasteId"

@@ -65,7 +65,7 @@ import {
     type CdnRegionPreference
 } from '@/composables/useCdnRegion.ts';
 import { uiThemeModeKey, uiThemePresetKey } from '@/styles/theme/themeKeys.ts';
-import { THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
+import { THEME_MODE_OPTIONS } from '@/styles/theme/defaultPreset.ts';
 
 const message = useMessage();
 const dialog = useDialog();

@@ -18,7 +18,14 @@ export const SURFACE_STYLE_OPTIONS: readonly UiSurfaceStyleOption[] = [
 
 let surfaceStyleStorage: Ref<UiSurfaceStyle | null> | null = null;
 let initialized = false;
+let flatSurfaceStylesPromise: Promise<unknown> | null = null;
 const syncScope = effectScope(true);
+
+function ensureFlatSurfaceStylesLoaded() {
+    flatSurfaceStylesPromise ??= import('@/styles/flat-surface.css').catch(() => {
+        flatSurfaceStylesPromise = null;
+    });
+}
 
 function isUiSurfaceStyle(value: unknown): value is UiSurfaceStyle {
     return value === 'card' || value === 'flat';
@@ -31,6 +38,9 @@ function normalizeSurfaceStyle(value: unknown): UiSurfaceStyle {
 function applySurfaceStyleToDocument(style: UiSurfaceStyle) {
     if (typeof document !== 'undefined') {
         document.documentElement.dataset.uiSurface = style;
+        if (style === 'flat') {
+            ensureFlatSurfaceStylesLoaded();
+        }
     }
 }
 

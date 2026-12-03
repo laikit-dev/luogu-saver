@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import { NButton, NCard, NModal, useMessage } from 'naive-ui';
 
 const props = defineProps<{ show: boolean; source: string }>();
 const emit = defineEmits<{ 'update:show': [value: boolean] }>();
 const message = useMessage();
+const modalReady = ref(false);
 const copying = ref(false);
+
+onMounted(() => {
+    void nextTick(() => {
+        modalReady.value = true;
+    });
+});
 
 async function copyAll() {
     copying.value = true;
@@ -21,7 +28,7 @@ async function copyAll() {
 </script>
 
 <template>
-    <n-modal :show="show" @update:show="value => emit('update:show', value)">
+    <n-modal :show="modalReady && show" @update:show="value => emit('update:show', value)">
         <n-card
             title="Markdown 源码"
             class="source-modal"

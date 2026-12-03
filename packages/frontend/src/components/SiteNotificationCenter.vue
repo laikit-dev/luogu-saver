@@ -13,23 +13,43 @@ import { sanitizeRichHtml } from '@/utils/html-sanitizer';
 type LocalReadState = Record<string, string>;
 
 const notifications = ref<CurrentNotificationsResponse>({ banners: [], popups: [] });
+const localReadState = ref<LocalReadState>(readLocalState());
+const sanitizedHtmlCache = new Map<string, string>();
 const popupVisible = ref(false);
 const activePopupIndex = ref(0);
 // Bumped whenever a load starts or the account changes; stale responses and syncs are discarded.
 let loadRevision = 0;
+
+function getSanitizedContent(item: SiteNotificationItem): string {
+    const key = `${item.id}:${item.updatedAt}`;
+    let html = sanitizedHtmlCache.get(key);
+    if (html === undefined) {
+        html = sanitizeRichHtml(item.content);
+        sanitizedHtmlCache.set(key, html);
+    }
+    return html;
+}
 
 // Login-only items are re-checked at render time so a logout hides them before the reload lands.
 function isVisible(item: SiteNotificationItem) {
     return !isRead(item) && (!item.loginOnly || isAuthenticated.value);
 }
 
-const visibleBanners = computed(() => notifications.value.banners.filter(isVisible));
+const visibleBanners = computed(() =>
+    notifications.value.banners
+        .filter(isVisible)
+        .map(item => ({ item, html: getSanitizedContent(item) }))
+);
 
 const visiblePopups = computed(() => notifications.value.popups.filter(isVisible));
 
 const visiblePopup = computed(() => {
     return visiblePopups.value[activePopupIndex.value] ?? visiblePopups.value[0] ?? null;
 });
+
+const visiblePopupHtml = computed(() =>
+    visiblePopup.value ? getSanitizedContent(visiblePopup.value) : ''
+);
 
 const popupPositionText = computed(() => {
     if (visiblePopups.value.length <= 1) return '';
@@ -50,17 +70,35 @@ function readLocalState(): LocalReadState {
 // Persisting the dismissal is best-effort: unavailable storage (private mode, quota) must not
 // keep a notification on screen.
 function markLocalRead(item: SiteNotificationItem) {
+    const key = String(item.id);
+    const stored = readLocalState();
+    const merged: LocalReadState = { ...localReadState.value, ...stored, [key]: item.updatedAt };
+    const prev = localReadState.value;
+    const prevKeys = Object.keys(prev);
+    const mergedKeys = Object.keys(merged);
+    const sameAsLocal =
+        prevKeys.length === mergedKeys.length && mergedKeys.every(k => prev[k] === merged[k]);
+    const sameAsStored =
+        stored[key] === item.updatedAt &&
+        Object.keys(stored).length === mergedKeys.length &&
+        mergedKeys.every(k => stored[k] === merged[k]);
+    if (sameAsLocal && sameAsStored) return;
+    localReadState.value = merged;
     try {
-        const state = readLocalState();
-        state[String(item.id)] = item.updatedAt;
-        localStorage.setItem(NOTIFICATION_READ_STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(NOTIFICATION_READ_STORAGE_KEY, JSON.stringify(merged));
     } catch {
         // Ignored: the reactive read flag already hides the item for this session.
     }
 }
 
+function handleStorageSync(event: StorageEvent) {
+    if (event.key === NOTIFICATION_READ_STORAGE_KEY || event.key === null) {
+        localReadState.value = readLocalState();
+    }
+}
+
 function isLocalRead(item: SiteNotificationItem) {
-    return readLocalState()[String(item.id)] === item.updatedAt;
+    return localReadState.value[String(item.id)] === item.updatedAt;
 }
 
 function isRead(item: SiteNotificationItem) {
@@ -96,10 +134,18 @@ async function loadNotifications() {
         const response = await getCurrentNotifications();
         if (revision !== loadRevision) return;
         if (response.code !== 200 || !response.data) return;
+        const nextBanners = response.data.banners ?? [];
+        const nextPopups = response.data.popups ?? [];
         notifications.value = {
-            banners: response.data.banners ?? [],
-            popups: response.data.popups ?? []
+            banners: nextBanners,
+            popups: nextPopups
         };
+        const activeKeys = new Set(
+            [...nextBanners, ...nextPopups].map(item => `${item.id}:${item.updatedAt}`)
+        );
+        for (const key of sanitizedHtmlCache.keys()) {
+            if (!activeKeys.has(key)) sanitizedHtmlCache.delete(key);
+        }
         await syncLocalAndRemoteReadState(revision);
         if (revision !== loadRevision) return;
         clampActivePopupIndex();
@@ -170,10 +216,12 @@ watch(visiblePopups, () => {
 });
 
 onMounted(() => {
+    window.addEventListener('storage', handleStorageSync);
     void loadNotifications();
 });
 
 onBeforeUnmount(() => {
+    window.removeEventListener('storage', handleStorageSync);
     loadRevision++;
 });
 </script>
@@ -187,17 +235,17 @@ onBeforeUnmount(() => {
             class="site-notification-banners"
         >
             <n-alert
-                v-for="item in visibleBanners"
-                :key="item.id"
+                v-for="entry in visibleBanners"
+                :key="entry.item.id"
                 type="info"
-                :title="item.title"
+                :title="entry.item.title"
                 :bordered="true"
                 closable
-                @close="dismissNotification(item)"
+                @close="dismissNotification(entry.item)"
             >
                 <!-- Admin-managed HTML notification content, sanitized with DOMPurify. -->
                 <!-- eslint-disable-next-line vue/no-v-html -->
-                <div class="notification-html" v-html="sanitizeRichHtml(item.content)"></div>
+                <div class="notification-html" v-html="entry.html"></div>
             </n-alert>
         </TransitionGroup>
     </Transition>
@@ -213,10 +261,7 @@ onBeforeUnmount(() => {
         >
             <!-- Admin-managed HTML notification content, sanitized with DOMPurify. -->
             <!-- eslint-disable-next-line vue/no-v-html -->
-            <div
-                class="notification-html popup-content"
-                v-html="sanitizeRichHtml(visiblePopup.content)"
-            ></div>
+            <div class="notification-html popup-content" v-html="visiblePopupHtml"></div>
             <template #footer>
                 <div class="popup-actions">
                     <div v-if="visiblePopups.length > 1" class="popup-switcher">

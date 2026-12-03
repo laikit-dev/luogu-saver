@@ -454,8 +454,14 @@ export async function navigateWithArticleCurtain(
 
         if (cancelled) return;
 
-        // Phase 2: switch route and let the title + loading skeleton mount/paint behind the curtain.
-        await router.push(to);
+        // Phase 2: switch route behind the full-screen curtain so the previous page never vanishes mid-expand.
+        try {
+            await router.push(to);
+        } catch {
+            return;
+        }
+        if (cancelled) return;
+
         await nextTick();
         const scrollEl = document.querySelector<HTMLElement>('.page-scroll-container');
         if (scrollEl && !router.currentRoute.value.hash) {

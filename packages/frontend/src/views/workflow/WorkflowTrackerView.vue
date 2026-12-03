@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { useRoute } from 'vue-router';
 import {
     NAlert,
@@ -40,7 +40,7 @@ type TaskLayer = {
 const route = useRoute();
 const message = useMessage();
 const workflowId = computed(() => String(route.params.id || ''));
-const workflow = ref<WorkflowDetailResponse | null>(null);
+const workflow = shallowRef<WorkflowDetailResponse | null>(null);
 const loading = ref(true);
 const refreshing = ref(false);
 const errorMessage = ref('');
@@ -113,7 +113,12 @@ const layers = computed<TaskLayer[]>(() => {
     const grouped = new Map<number, WorkflowTaskNode[]>();
     for (const task of tasks) {
         const depth = getDepth(task.taskName);
-        grouped.set(depth, [...(grouped.get(depth) || []), task]);
+        let bucket = grouped.get(depth);
+        if (!bucket) {
+            bucket = [];
+            grouped.set(depth, bucket);
+        }
+        bucket.push(task);
     }
 
     return [...grouped.entries()]
@@ -187,8 +192,17 @@ async function loadWorkflow(showSpinner = false) {
 
 function schedulePolling() {
     stopPolling();
-    if (isTerminal.value) return;
+    if (isTerminal.value || document.hidden) return;
     pollTimer = window.setTimeout(() => loadWorkflow(false), 2000);
+}
+
+function handleVisibilityChange() {
+    if (disposed || isTerminal.value || !workflow.value) return;
+    if (document.hidden) {
+        stopPolling();
+    } else {
+        void loadWorkflow(false);
+    }
 }
 
 function stopPolling() {
@@ -246,9 +260,13 @@ async function copyWorkflowId() {
     }
 }
 
-onMounted(() => loadWorkflow(true));
+onMounted(() => {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    void loadWorkflow(true);
+});
 onUnmounted(() => {
     disposed = true;
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
     stopPolling();
 });
 </script>
