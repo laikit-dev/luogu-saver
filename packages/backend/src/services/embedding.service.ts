@@ -8,31 +8,17 @@ import { llm } from '@/lib/llm';
 import type { Article } from '@/entities/article';
 import type { TaskEmbeddingRecord } from '@/workers/types';
 import { clampInt } from '@/utils/number';
+import { withTimeout } from '@/utils/timeout';
 
 type ChromaWhere = Record<string, any>;
 const RECOMMENDATION_READ_TIMEOUT_MS = 3000;
 
 function withReadTimeout<T>(
-    promise: Promise<T>,
+    run: () => Promise<T>,
     label: string,
     timeoutMs: number = RECOMMENDATION_READ_TIMEOUT_MS
 ): Promise<T> {
-    const { promise: raced, resolve, reject } = Promise.withResolvers<T>();
-    const timer = setTimeout(() => {
-        reject(new Error(`Chroma ${label} timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-    timer.unref?.();
-    promise.then(
-        value => {
-            clearTimeout(timer);
-            resolve(value);
-        },
-        error => {
-            clearTimeout(timer);
-            reject(error);
-        }
-    );
-    return raced;
+    return withTimeout(run, timeoutMs, `Chroma ${label} timed out after ${timeoutMs}ms`);
 }
 
 export type ArticleChunk = {
@@ -106,35 +92,18 @@ export class EmbeddingService {
     }
 
     static async getVector(articleId: string): Promise<number[] | null> {
-        if (!config.chroma.enable) return null;
-        try {
-            const targetData = await withReadTimeout(
-                this.getCollection().then(collection =>
-                    collection.get({
-                        ids: [articleId],
-                        include: ['embeddings']
-                    })
-                ),
-                'getVector'
-            );
-            if (!targetData || targetData.ids.length === 0) {
-                return null;
-            }
-            const embedding = targetData.embeddings?.[0];
-            return Array.isArray(embedding) && embedding.length > 0 ? embedding : null;
-        } catch (error) {
-            logger.error({ error, articleId }, `Failed to get vector`);
-            return null;
-        }
+        const vectors = await this.getVectors([articleId]);
+        return vectors.get(articleId) ?? null;
     }
 
     static async getVectors(articleIds: string[]): Promise<Map<string, number[]>> {
         if (!config.chroma.enable || articleIds.length === 0) return new Map();
         try {
             const result = await withReadTimeout(
-                this.getCollection().then(collection =>
-                    collection.get({ ids: articleIds, include: ['embeddings'] })
-                ),
+                () =>
+                    this.getCollection().then(collection =>
+                        collection.get({ ids: articleIds, include: ['embeddings'] })
+                    ),
                 'getVectors'
             );
             const vectors = new Map<string, number[]>();
@@ -203,14 +172,15 @@ export class EmbeddingService {
 
         try {
             const result = await withReadTimeout(
-                this.getCollection().then(collection =>
-                    collection.query({
-                        queryEmbeddings,
-                        nResults: distinctArticleLimit,
-                        where: { $and: [{ deleted: false }, { kind: 'summary' }] },
-                        include: ['metadatas']
-                    })
-                ),
+                () =>
+                    this.getCollection().then(collection =>
+                        collection.query({
+                            queryEmbeddings,
+                            nResults: distinctArticleLimit,
+                            where: { $and: [{ deleted: false }, { kind: 'summary' }] },
+                            include: ['metadatas']
+                        })
+                    ),
                 'getNearestArticleIdsBatch'
             );
 
@@ -246,113 +216,46 @@ export class EmbeddingService {
         document: string,
         embedding: number[]
     ) {
-        if (!config.chroma.enable) return;
-        try {
-            const collection = await this.getCollection();
-            await collection.upsert({
-                ids: [id],
-                metadatas: [metadata],
-                documents: [document],
-                embeddings: [embedding]
-            });
-            logger.info({ id }, 'Upserted vector to Chroma');
-        } catch (error) {
-            logger.error({ error, id }, 'Failed to upsert vector');
-            throw error;
-        }
+        await this.upsertVectors([{ id, metadata, document, embedding }]);
     }
 
     static splitArticleContent(content: string): ArticleChunk[] {
-        const chars = Array.from(content || '');
-        if (chars.length === 0) return [];
+        const text = content || '';
+        if (!text) return [];
+
+        // Map code-point index -> UTF-16 offset so chunk slicing preserves exact code-point offsets
+        // without materializing a per-character string array.
+        const cpOffsets: number[] = [];
+        for (let i = 0; i < text.length; ) {
+            cpOffsets.push(i);
+            i += text.codePointAt(i)! > 0xffff ? 2 : 1;
+        }
+        const totalCp = cpOffsets.length;
+        cpOffsets.push(text.length);
 
         const chunkSize = Math.max(1, config.chroma.chunkSize);
         const overlap = Math.min(Math.max(0, config.chroma.chunkOverlap), chunkSize - 1);
         const step = chunkSize - overlap;
         const chunks: ArticleChunk[] = [];
 
-        for (let start = 0; start < chars.length; start += step) {
-            const end = Math.min(chars.length, start + chunkSize);
+        for (let start = 0; start < totalCp; start += step) {
+            const end = Math.min(totalCp, start + chunkSize);
             chunks.push({
                 index: chunks.length,
                 start,
                 end,
-                text: chars.slice(start, end).join('')
+                text: text.slice(cpOffsets[start], cpOffsets[end])
             });
-            if (end >= chars.length) break;
+            if (end >= totalCp) break;
         }
 
         return chunks;
     }
 
-    static async upsertArticleEmbeddings(article: Article, summary?: string): Promise<number> {
-        const preStates = await ArticleService.getArticleDeletionStates([article.id]);
-        const currentDeleted = preStates.has(article.id)
-            ? Boolean(preStates.get(article.id))
-            : Boolean(article.deleted);
-        const currentArticle = { ...article, deleted: currentDeleted } as Article;
-
-        const summaryDocument =
-            summary?.trim() || currentArticle.summary?.trim() || currentArticle.content;
-        const chunks = this.splitArticleContent(currentArticle.content || '');
-        const summaryEmbedding = (await llm.embedding(summaryDocument)).embedding;
-        const chunkEmbeddings: Array<{ chunk: ArticleChunk; embedding: number[] }> = new Array(
-            chunks.length
-        );
-        // Bound per-article chunk concurrency so multi-article rebuilds do not flood the provider.
-        await runWithConcurrency(chunks, 4, async (chunk, index) => {
-            chunkEmbeddings[index] = {
-                chunk,
-                embedding: (await llm.embedding(chunk.text)).embedding
-            };
-        });
-
-        await this.deleteArticleChunkVectors(currentArticle.id);
-        const vectorRecords = [
-            {
-                id: currentArticle.id,
-                metadata: this.buildArticleMetadata(currentArticle, {
-                    articleId: currentArticle.id,
-                    kind: 'summary'
-                }),
-                document: summaryDocument,
-                embedding: summaryEmbedding
-            },
-            ...chunkEmbeddings.map(({ chunk, embedding }) => ({
-                id: this.getChunkVectorId(currentArticle.id, chunk.index),
-                metadata: this.buildArticleMetadata(currentArticle, {
-                    articleId: currentArticle.id,
-                    kind: 'chunk',
-                    chunkIndex: chunk.index,
-                    start: chunk.start,
-                    end: chunk.end
-                }),
-                document: chunk.text,
-                embedding
-            }))
-        ];
-        await this.upsertVectors(vectorRecords);
-
-        const postStates = await ArticleService.getArticleDeletionStates([currentArticle.id]);
-        if (postStates.has(currentArticle.id)) {
-            const latestDeleted = Boolean(postStates.get(currentArticle.id));
-            if (latestDeleted !== currentDeleted) {
-                await this.updateArticleDeletionState(currentArticle.id, latestDeleted);
-            }
-        }
-
-        const vectorCount = vectorRecords.length;
-        logger.info(
-            { articleId: currentArticle.id, vectorCount, chunkCount: chunkEmbeddings.length },
-            'Rebuilt article embeddings'
-        );
-
-        return vectorCount;
-    }
-
-    static async upsertArticleEmbeddingRecords(
+    private static async persistArticleEmbeddingRecords(
         article: Article,
-        records: TaskEmbeddingRecord[]
+        records: TaskEmbeddingRecord[],
+        logMessage: string
     ): Promise<number> {
         const preStates = await ArticleService.getArticleDeletionStates([article.id]);
         const currentDeleted = preStates.has(article.id)
@@ -415,9 +318,56 @@ export class EmbeddingService {
                 vectorCount: vectorRecords.length,
                 chunkCount: chunkRecords.length
             },
-            'Updated article embeddings from upstream records'
+            logMessage
         );
         return vectorRecords.length;
+    }
+
+    static async upsertArticleEmbeddings(article: Article, summary?: string): Promise<number> {
+        const summaryDocument = summary?.trim() || article.summary?.trim() || article.content;
+        if (!summaryDocument) {
+            throw new Error(`Missing summary embedding record for article ${article.id}`);
+        }
+        const chunks = this.splitArticleContent(article.content || '');
+        const inputs: Array<
+            { kind: 'summary'; text: string } | { kind: 'chunk'; chunk: ArticleChunk }
+        > = [
+            { kind: 'summary', text: summaryDocument },
+            ...chunks.map(chunk => ({ kind: 'chunk' as const, chunk }))
+        ];
+        const records: TaskEmbeddingRecord[] = new Array(inputs.length);
+        // Bound per-article embedding concurrency so multi-article rebuilds do not flood the provider.
+        await runWithConcurrency(inputs, 4, async (item, index) => {
+            if (item.kind === 'summary') {
+                records[index] = {
+                    kind: 'summary',
+                    document: item.text,
+                    embedding: (await llm.embedding(item.text)).embedding
+                };
+            } else {
+                records[index] = {
+                    kind: 'chunk',
+                    document: item.chunk.text,
+                    embedding: (await llm.embedding(item.chunk.text)).embedding,
+                    chunkIndex: item.chunk.index,
+                    start: item.chunk.start,
+                    end: item.chunk.end
+                };
+            }
+        });
+
+        return this.persistArticleEmbeddingRecords(article, records, 'Rebuilt article embeddings');
+    }
+
+    static async upsertArticleEmbeddingRecords(
+        article: Article,
+        records: TaskEmbeddingRecord[]
+    ): Promise<number> {
+        return this.persistArticleEmbeddingRecords(
+            article,
+            records,
+            'Updated article embeddings from upstream records'
+        );
     }
 
     static async upsertVectors(

@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { Task as TaskEntity } from '@/entities/task';
 import { Workflow } from '@/entities/workflow';
 import { logger } from '@/lib/logger';
@@ -6,9 +7,14 @@ import { QUEUE_NAMES, WORKFLOW_PRIORITY } from '@/shared/constants';
 import { TaskStatus, TaskType } from '@/shared/task';
 import type { CommonTask } from '@/workers/types';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import {
+    buildWorkflowTaskMaps,
+    countTaskStatuses,
+    getResultKeys
+} from '@/services/helpers/workflow-shared.helper';
 import { TaskDefinition, WorkflowDefinition } from '@/utils/flow-validator';
 
-type RuntimeWorkflowTask = CommonTask & {
+export type RuntimeWorkflowTask = CommonTask & {
     priority: number;
 };
 
@@ -93,19 +99,10 @@ export class WorkflowRuntimeStore {
         }
         await multi.exec();
 
-        const reportTaskIds = Object.fromEntries(
-            definition.tasks
-                .filter(task => task.report === true)
-                .map(task => [task.name, taskIds[task.name]])
+        const { reportTaskIds, trackTaskIds, entryPointIds } = buildWorkflowTaskMaps(
+            definition,
+            taskIds
         );
-        const trackTaskIds = Object.fromEntries(
-            definition.tasks
-                .filter(task => task.track === true)
-                .map(task => [task.name, taskIds[task.name]])
-        );
-        const entryPointIds = definition.tasks
-            .filter(task => !task.fathers || task.fathers.length === 0)
-            .map(task => taskIds[task.name]);
 
         logger.info(
             {
@@ -144,28 +141,38 @@ export class WorkflowRuntimeStore {
 
         const resultKeys = entries.map(([, taskId]) => this.taskResultKey(taskId));
         const redisResults = await redisClient.mget(resultKeys);
+        const cacheMissIds: string[] = [];
+        for (let index = 0; index < entries.length; index++) {
+            if (!redisResults[index]) cacheMissIds.push(entries[index][1]);
+        }
+
+        let resultById: Map<string, unknown> | undefined;
+        if (cacheMissIds.length > 0) {
+            const rows = await getServiceRepository<TaskEntity>(TaskEntity).find({
+                where: { id: In(cacheMissIds) },
+                select: ['id', 'result']
+            });
+            resultById = new Map(rows.map(row => [row.id, row.result]));
+        }
+
+        // Populate in `entries` order so mixed Redis/DB hits preserve `task.fatherIds` key order.
         const result: Record<string, unknown> = {};
         let redisHitCount = 0;
         let dbHitCount = 0;
         const missingFatherNames: string[] = [];
-
         for (const [index, [fatherName, fatherId]] of entries.entries()) {
             const redisValue = redisResults[index];
             if (redisValue) {
                 result[fatherName] = JSON.parse(redisValue);
                 redisHitCount += 1;
-                continue;
-            }
-
-            const fatherTask = await getServiceRepository<TaskEntity>(TaskEntity).findOne({
-                where: { id: fatherId },
-                select: ['id', 'result']
-            });
-            if (fatherTask?.result !== undefined && fatherTask.result !== null) {
-                result[fatherName] = this.unwrapStoredResult(fatherTask.result);
-                dbHitCount += 1;
             } else {
-                missingFatherNames.push(fatherName);
+                const stored = resultById?.get(fatherId);
+                if (stored !== undefined && stored !== null) {
+                    result[fatherName] = this.unwrapStoredResult(stored);
+                    dbHitCount += 1;
+                } else {
+                    missingFatherNames.push(fatherName);
+                }
             }
         }
 
@@ -191,7 +198,7 @@ export class WorkflowRuntimeStore {
         logger.debug(
             {
                 taskId,
-                resultKeys: this.getResultKeys(result)
+                resultKeys: getResultKeys(result)
             },
             'Stored workflow task result in runtime cache'
         );
@@ -202,7 +209,7 @@ export class WorkflowRuntimeStore {
             {
                 workflowId: workflow.id,
                 taskCount: taskRows.length,
-                statusCounts: this.countTaskStatuses(taskRows)
+                statusCounts: countTaskStatuses(taskRows)
             },
             'Rebuilding workflow runtime state from database rows'
         );
@@ -331,39 +338,6 @@ export class WorkflowRuntimeStore {
             fatherIds,
             priority
         };
-    }
-
-    private static getResultKeys(value: unknown) {
-        if (!value || typeof value !== 'object') return [];
-        return Object.keys(value);
-    }
-
-    private static countTaskStatuses(taskRows: Array<Pick<TaskEntity, 'status'>>) {
-        const counts = {
-            pending: 0,
-            processing: 0,
-            completed: 0,
-            failed: 0
-        };
-
-        for (const task of taskRows) {
-            counts[this.formatTaskStatus(task.status)] += 1;
-        }
-
-        return counts;
-    }
-
-    private static formatTaskStatus(status: TaskStatus) {
-        switch (status) {
-            case TaskStatus.PENDING:
-                return 'pending' as const;
-            case TaskStatus.PROCESSING:
-                return 'processing' as const;
-            case TaskStatus.COMPLETED:
-                return 'completed' as const;
-            case TaskStatus.FAILED:
-                return 'failed' as const;
-        }
     }
 
     private static unwrapStoredResult(value: unknown) {

@@ -1,8 +1,11 @@
+import { Between, In, LessThan, MoreThanOrEqual } from 'typeorm';
 import { config } from '@/config';
 import type { Article } from '@/entities/article';
 import { ArticleService } from '@/services/article.service';
 import { logger } from '@/lib/logger';
 import { clampInt } from '@/utils/number';
+import { sliceCodePoints } from '@/utils/string';
+import { withTimeout } from '@/utils/timeout';
 
 type DynamicImport = (specifier: string) => Promise<any>;
 type MeilisearchConstructor = new (options: {
@@ -90,6 +93,15 @@ type SearchArticlesResult = {
     limit: number;
     total: number;
     processingTimeMs: number;
+};
+
+type NormalizedArticleSearchFilters = {
+    categories: number[];
+    authorId?: number;
+    tags: string[];
+    updatedAfter?: number;
+    updatedBefore?: number;
+    minViews?: number;
 };
 
 const UPSERT_BATCH_TEXT_BYTES = 16 * 1024 * 1024;
@@ -199,9 +211,7 @@ export class SearchService {
     }
 
     private static truncateText(text: string, maxCodePoints: number): string {
-        const codePoints = Array.from(text || '');
-        if (codePoints.length <= maxCodePoints) return text || '';
-        return `${codePoints.slice(0, maxCodePoints).join('')}...`;
+        return sliceCodePoints(text || '', maxCodePoints, '...');
     }
 
     private static truncateMarkedText(text: string, maxCodePoints: number): string {
@@ -239,6 +249,34 @@ export class SearchService {
         return output;
     }
 
+    private static get waitOptions() {
+        return { timeout: config.network.timeout, interval: 100 };
+    }
+
+    private static async addDocumentsAndWait(index: any, articles: Article[]): Promise<void> {
+        if (articles.length === 0) return;
+        await index
+            .addDocuments(
+                articles.map(article => this.toDocument(article)),
+                { primaryKey: 'id' }
+            )
+            .waitTask(this.waitOptions);
+    }
+
+    private static async repairChangedDeletionStates(
+        index: any,
+        writtenDeleted: ReadonlyMap<string, boolean>,
+        loadChanged: (ids: string[]) => Promise<Article[]>
+    ): Promise<void> {
+        if (writtenDeleted.size === 0) return;
+        const latest = await ArticleService.getArticleDeletionStates([...writtenDeleted.keys()]);
+        const changedIds = [...writtenDeleted]
+            .filter(([id, deleted]) => latest.has(id) && latest.get(id) !== deleted)
+            .map(([id]) => id);
+        if (changedIds.length === 0) return;
+        await this.addDocumentsAndWait(index, await loadChanged(changedIds));
+    }
+
     static async upsertArticleById(
         articleId: string
     ): Promise<{ exists: boolean; indexed: boolean }> {
@@ -248,24 +286,18 @@ export class SearchService {
         await this.ensureArticleIndex();
 
         const index = await this.getArticleIndex();
-        await index
-            .addDocuments([this.toDocument(currentArticle)], { primaryKey: 'id' })
-            .waitTask({ timeout: config.network.timeout, interval: 100 });
+        await this.addDocumentsAndWait(index, [currentArticle]);
 
         // A deletion can commit while the Meilisearch task is queued. Check the flag cheaply and
         // only reload the full article document if `deleted` actually changed.
-        const deletionStates = await ArticleService.getArticleDeletionStates([articleId]);
-        if (
-            deletionStates.has(articleId) &&
-            deletionStates.get(articleId) !== Boolean(currentArticle.deleted)
-        ) {
-            const latestArticle = await ArticleService.getArticleByIdWithoutCache(articleId);
-            if (latestArticle) {
-                await index
-                    .addDocuments([this.toDocument(latestArticle)], { primaryKey: 'id' })
-                    .waitTask({ timeout: config.network.timeout, interval: 100 });
+        await this.repairChangedDeletionStates(
+            index,
+            new Map([[articleId, Boolean(currentArticle.deleted)]]),
+            async ([id]) => {
+                const latestArticle = await ArticleService.getArticleByIdWithoutCache(id);
+                return latestArticle ? [latestArticle] : [];
             }
-        }
+        );
         return { exists: true, indexed: true };
     }
 
@@ -291,34 +323,18 @@ export class SearchService {
         }
 
         const index = await this.getArticleIndex();
-        const waitOptions = { timeout: config.network.timeout, interval: 100 };
         const writtenDeleted = new Map<string, boolean>();
         for (const batch of batches) {
             const articles = await ArticleService.getArticlesForSearchIndex(batch);
-            await index
-                .addDocuments(
-                    articles.map(article => this.toDocument(article)),
-                    { primaryKey: 'id' }
-                )
-                .waitTask(waitOptions);
-            for (const article of articles)
+            await this.addDocumentsAndWait(index, articles);
+            for (const article of articles) {
                 writtenDeleted.set(article.id, Boolean(article.deleted));
+            }
         }
 
-        const latest = await ArticleService.getArticleDeletionStates([...writtenDeleted.keys()]);
-        const changedIds = [...writtenDeleted].filter(
-            ([id, deleted]) => latest.has(id) && latest.get(id) !== deleted
+        await this.repairChangedDeletionStates(index, writtenDeleted, changedIds =>
+            ArticleService.getArticlesForSearchIndex(changedIds)
         );
-        if (changedIds.length === 0) return;
-        const repaired = await ArticleService.getArticlesForSearchIndex(
-            changedIds.map(([id]) => id)
-        );
-        await index
-            .addDocuments(
-                repaired.map(article => this.toDocument(article)),
-                { primaryKey: 'id' }
-            )
-            .waitTask(waitOptions);
     }
 
     static async reindexArticles(batchSize: number = 100): Promise<number> {
@@ -338,14 +354,7 @@ export class SearchService {
             );
             if (articles.length === 0) break;
 
-            await index
-                .addDocuments(
-                    articles.map(article => this.toDocument(article)),
-                    {
-                        primaryKey: 'id'
-                    }
-                )
-                .waitTask({ timeout: config.network.timeout, interval: 100 });
+            await this.addDocumentsAndWait(index, articles);
             indexed += articles.length;
             const lastArticle = articles[articles.length - 1];
             afterUpdatedAt = lastArticle.updatedAt;
@@ -441,24 +450,68 @@ export class SearchService {
         return [];
     }
 
+    private static normalizeArticleSearchFilters(
+        params: SearchArticlesParams
+    ): NormalizedArticleSearchFilters {
+        const categories =
+            params.category === undefined
+                ? []
+                : [
+                      ...new Set(
+                          (Array.isArray(params.category)
+                              ? params.category
+                              : [params.category]
+                          ).filter(value => Number.isInteger(value))
+                      )
+                  ].slice(0, 20);
+
+        const tags = params.tags?.length
+            ? [
+                  ...new Set(
+                      params.tags
+                          .filter((tag): tag is string => typeof tag === 'string')
+                          .map(tag => tag.trim())
+                          .filter(Boolean)
+                  )
+              ].slice(0, 10)
+            : [];
+
+        return {
+            categories,
+            authorId:
+                params.authorId !== undefined && Number.isInteger(params.authorId)
+                    ? params.authorId
+                    : undefined,
+            tags,
+            updatedAfter:
+                params.updatedAfter !== undefined &&
+                Number.isFinite(params.updatedAfter) &&
+                params.updatedAfter >= 0
+                    ? Math.trunc(params.updatedAfter)
+                    : undefined,
+            updatedBefore:
+                params.updatedBefore !== undefined &&
+                Number.isFinite(params.updatedBefore) &&
+                params.updatedBefore >= 0
+                    ? Math.trunc(params.updatedBefore)
+                    : undefined,
+            minViews:
+                params.minViews !== undefined &&
+                Number.isInteger(params.minViews) &&
+                params.minViews >= 0
+                    ? params.minViews
+                    : undefined
+        };
+    }
+
     private static async recallSemanticCandidates(
         q: string,
         limit: number
     ): Promise<Array<{ id: string; score: number }>> {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const abortController = new AbortController();
         try {
-            const timeoutPromise = new Promise<never>((_, reject) => {
-                timer = setTimeout(() => {
-                    abortController.abort();
-                    reject(new Error('Semantic search recall timed out'));
-                }, HYBRID_SEMANTIC_TIMEOUT_MS);
-                timer.unref?.();
-            });
-
-            const candidates = await Promise.race([
-                (async () => {
-                    const embedding = await this.getQueryEmbedding(q, abortController.signal);
+            const candidates = await withTimeout(
+                async signal => {
+                    const embedding = await this.getQueryEmbedding(q, signal);
                     if (embedding.length === 0) return [];
                     const { EmbeddingService } = await import('@/services/embedding.service');
                     return EmbeddingService.getNearestArticleCandidates(
@@ -467,9 +520,10 @@ export class SearchService {
                         undefined,
                         false
                     );
-                })(),
-                timeoutPromise
-            ]);
+                },
+                HYBRID_SEMANTIC_TIMEOUT_MS,
+                'Semantic search recall timed out'
+            );
 
             return candidates
                 .filter(candidate => candidate.score >= HYBRID_MIN_SEMANTIC_SCORE)
@@ -477,83 +531,37 @@ export class SearchService {
         } catch (error) {
             logger.warn({ error }, 'Semantic search recall failed; falling back to lexical');
             return [];
-        } finally {
-            if (timer !== undefined) clearTimeout(timer);
         }
     }
 
     private static matchesArticleSearchFilters(
         article: Article,
-        params: SearchArticlesParams
+        filters: NormalizedArticleSearchFilters
     ): boolean {
         if (article.deleted) return false;
-
-        if (params.category !== undefined) {
-            const rawCategories = Array.isArray(params.category)
-                ? params.category
-                : [params.category];
-            const categories = [
-                ...new Set(rawCategories.filter(value => Number.isInteger(value)))
-            ].slice(0, 20);
-            if (categories.length > 0 && !categories.includes(article.category)) {
-                return false;
-            }
+        if (filters.categories.length > 0 && !filters.categories.includes(article.category)) {
+            return false;
         }
-
-        if (params.authorId !== undefined && Number.isInteger(params.authorId)) {
-            if (article.authorId !== params.authorId) return false;
+        if (filters.authorId !== undefined && article.authorId !== filters.authorId) {
+            return false;
         }
-
-        if (params.tags?.length) {
-            const requiredTags = [
-                ...new Set(
-                    params.tags
-                        .filter((tag): tag is string => typeof tag === 'string')
-                        .map(tag => tag.trim())
-                        .filter(Boolean)
-                )
-            ].slice(0, 10);
+        if (filters.tags.length > 0) {
             const articleTags = new Set(article.tags || []);
-            for (const tag of requiredTags) {
+            for (const tag of filters.tags) {
                 if (!articleTags.has(tag)) return false;
             }
         }
-
         const updatedMs = article.updatedAt instanceof Date ? article.updatedAt.getTime() : 0;
-        if (
-            params.updatedAfter !== undefined &&
-            Number.isFinite(params.updatedAfter) &&
-            params.updatedAfter >= 0 &&
-            updatedMs < Math.trunc(params.updatedAfter)
-        ) {
-            return false;
-        }
-        if (
-            params.updatedBefore !== undefined &&
-            Number.isFinite(params.updatedBefore) &&
-            params.updatedBefore >= 0 &&
-            updatedMs > Math.trunc(params.updatedBefore)
-        ) {
-            return false;
-        }
-        if (
-            params.minViews !== undefined &&
-            Number.isInteger(params.minViews) &&
-            params.minViews >= 0 &&
-            article.viewCount < params.minViews
-        ) {
-            return false;
-        }
-
+        if (filters.updatedAfter !== undefined && updatedMs < filters.updatedAfter) return false;
+        if (filters.updatedBefore !== undefined && updatedMs > filters.updatedBefore) return false;
+        if (filters.minViews !== undefined && article.viewCount < filters.minViews) return false;
         return true;
     }
 
     private static mapLexicalHit(
         hit: ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }
     ): ArticleSearchHit {
-        const { _formatted, ...rest } = hit as ArticleSearchDocument & {
-            _formatted?: Partial<ArticleSearchDocument>;
-        };
+        const { _formatted, ...rest } = hit;
         delete (rest as Partial<ArticleSearchDocument>).content;
         return {
             ...rest,
@@ -570,30 +578,63 @@ export class SearchService {
     }
 
     private static mapArticleToHit(article: Article): ArticleSearchHit {
+        const doc = this.toDocument(article);
         return {
-            id: article.id,
-            title: article.title,
-            summary: this.truncateText(article.summary || '', SUMMARY_LIMIT),
-            authorId: article.authorId,
-            authorName: article.author?.name || '',
-            category: article.category,
-            tags: article.tags || [],
-            updatedAt: article.updatedAt.getTime(),
-            viewCount: article.viewCount,
-            priority: article.priority
+            id: doc.id,
+            title: doc.title,
+            summary: this.truncateText(doc.summary, SUMMARY_LIMIT),
+            category: doc.category,
+            tags: doc.tags,
+            authorId: doc.authorId,
+            authorName: doc.authorName,
+            updatedAt: doc.updatedAt,
+            viewCount: doc.viewCount,
+            priority: doc.priority
         };
     }
 
     private static async loadFilteredSemanticArticles(
         ids: string[],
-        params: SearchArticlesParams
+        filters: NormalizedArticleSearchFilters
     ): Promise<Map<string, Article>> {
         if (ids.length === 0) return new Map();
+        // Keep a 1-day margin below MariaDB's 9999-12-31 DATETIME max so positive local
+        // timezones (up to UTC+14) in mysql2 never serialize into year 10000.
+        const MAX_DB_DATETIME_MS = Date.UTC(9999, 11, 30, 0, 0, 0, 0);
+        if (
+            filters.updatedAfter !== undefined &&
+            filters.updatedBefore !== undefined &&
+            filters.updatedAfter > filters.updatedBefore
+        ) {
+            return new Map();
+        }
+        if (filters.updatedAfter !== undefined && filters.updatedAfter > MAX_DB_DATETIME_MS) {
+            return new Map();
+        }
         try {
-            const [{ In }, { Article }] = await Promise.all([
-                import('typeorm'),
-                import('@/entities/article')
-            ]);
+            const { Article } = await import('@/entities/article');
+            const where: Record<string, any> = { id: In(ids), deleted: false };
+            if (filters.categories.length === 1) where.category = filters.categories[0];
+            else if (filters.categories.length > 1) where.category = In(filters.categories);
+            if (filters.authorId !== undefined) where.authorId = filters.authorId;
+            // Push upper bound by +1ms (clamped to MariaDB DATETIME max) so DATETIME(6) microsecond
+            // fractions are never excluded before `matchesArticleSearchFilters` checks millisecond <=.
+            const hasSqlUpper =
+                filters.updatedBefore !== undefined && filters.updatedBefore < MAX_DB_DATETIME_MS;
+            if (filters.updatedAfter !== undefined && hasSqlUpper) {
+                where.updatedAt = Between(
+                    new Date(filters.updatedAfter),
+                    new Date(filters.updatedBefore! + 1)
+                );
+            } else if (filters.updatedAfter !== undefined) {
+                where.updatedAt = MoreThanOrEqual(new Date(filters.updatedAfter));
+            } else if (hasSqlUpper) {
+                where.updatedAt = LessThan(new Date(filters.updatedBefore! + 1));
+            }
+            if (filters.minViews !== undefined) {
+                where.viewCount = MoreThanOrEqual(filters.minViews);
+            }
+
             const articles = await Article.find({
                 select: {
                     id: true,
@@ -611,12 +652,12 @@ export class SearchService {
                         name: true
                     }
                 },
-                where: { id: In(ids), deleted: false },
+                where,
                 relations: ['author']
             });
             const valid = new Map<string, Article>();
             for (const article of articles) {
-                if (this.matchesArticleSearchFilters(article, params)) {
+                if (this.matchesArticleSearchFilters(article, filters)) {
                     valid.set(article.id, article);
                 }
             }
@@ -625,6 +666,26 @@ export class SearchService {
             logger.warn({ error }, 'Failed to load semantic search articles; falling back');
             return new Map();
         }
+    }
+
+    private static buildLexicalFallback(
+        rawLexicalHits: Array<
+            ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }
+        >,
+        offset: number,
+        limit: number,
+        page: number,
+        lexicalTotal: number,
+        lexicalProcessingTimeMs: number,
+        startedAt: number
+    ): SearchArticlesResult {
+        return {
+            hits: rawLexicalHits.slice(offset, offset + limit).map(hit => this.mapLexicalHit(hit)),
+            page,
+            limit,
+            total: lexicalTotal,
+            processingTimeMs: Math.max(lexicalProcessingTimeMs, Date.now() - startedAt)
+        };
     }
 
     static async searchArticles(params: SearchArticlesParams): Promise<SearchArticlesResult> {
@@ -637,7 +698,8 @@ export class SearchService {
 
         await this.ensureArticleIndex();
 
-        const filter = this.buildArticleSearchFilters(params);
+        const normalizedFilters = this.normalizeArticleSearchFilters(params);
+        const filter = this.formatMeilisearchFilters(normalizedFilters);
         const q = (params.q || '').trim();
         const resolvedSort = this.resolveArticleSearchSort(q, params.sort);
         const baseSearchParams: SearchParams = {
@@ -693,20 +755,18 @@ export class SearchService {
             ArticleSearchDocument & { _formatted?: Partial<ArticleSearchDocument> }
         >;
         const lexicalTotal = Number(lexicalResult.totalHits || rawLexicalHits.length);
+        const lexicalProcessingTimeMs = Number(lexicalResult.processingTimeMs || 0);
 
         if (semanticCandidates.length === 0) {
-            return {
-                hits: rawLexicalHits
-                    .slice(offset, offset + limit)
-                    .map(hit => this.mapLexicalHit(hit)),
-                page,
+            return this.buildLexicalFallback(
+                rawLexicalHits,
+                offset,
                 limit,
-                total: lexicalTotal,
-                processingTimeMs: Math.max(
-                    Number(lexicalResult.processingTimeMs || 0),
-                    Date.now() - startedAt
-                )
-            };
+                page,
+                lexicalTotal,
+                lexicalProcessingTimeMs,
+                startedAt
+            );
         }
 
         const rawLexicalMap = new Map<
@@ -722,25 +782,25 @@ export class SearchService {
         const semanticOnlyIds = semanticCandidates
             .filter(candidate => !rawLexicalMap.has(candidate.id))
             .map(candidate => candidate.id);
-        const semanticArticles = await this.loadFilteredSemanticArticles(semanticOnlyIds, params);
+        const semanticArticles = await this.loadFilteredSemanticArticles(
+            semanticOnlyIds,
+            normalizedFilters
+        );
 
         const validSemanticIds = semanticCandidates
             .map(candidate => candidate.id)
             .filter(id => rawLexicalMap.has(id) || semanticArticles.has(id));
 
         if (validSemanticIds.length === 0) {
-            return {
-                hits: rawLexicalHits
-                    .slice(offset, offset + limit)
-                    .map(hit => this.mapLexicalHit(hit)),
-                page,
+            return this.buildLexicalFallback(
+                rawLexicalHits,
+                offset,
                 limit,
-                total: lexicalTotal,
-                processingTimeMs: Math.max(
-                    Number(lexicalResult.processingTimeMs || 0),
-                    Date.now() - startedAt
-                )
-            };
+                page,
+                lexicalTotal,
+                lexicalProcessingTimeMs,
+                startedAt
+            );
         }
 
         const rrfScores = new Map<string, number>();
@@ -771,10 +831,7 @@ export class SearchService {
             page,
             limit,
             total: Math.max(lexicalTotal, fusedIds.length),
-            processingTimeMs: Math.max(
-                Number(lexicalResult.processingTimeMs || 0),
-                Date.now() - startedAt
-            )
+            processingTimeMs: Math.max(lexicalProcessingTimeMs, Date.now() - startedAt)
         };
     }
 
@@ -790,15 +847,10 @@ export class SearchService {
         if (!this.enabled || !q || limit <= 0) return [];
 
         const clampedLimit = clampInt(limit, 30, 1, 50);
-        const { promise: timeoutPromise, reject: rejectTimeout } = Promise.withResolvers<never>();
-        const timer = setTimeout(() => {
-            rejectTimeout(new Error('Meilisearch title candidate search timed out'));
-        }, TITLE_SEARCH_TIMEOUT_MS);
-        timer.unref?.();
 
         try {
-            const result = await Promise.race([
-                (async () => {
+            const result = await withTimeout(
+                async () => {
                     await this.ensureArticleIndex();
                     const index = await this.getArticleIndex();
                     return index.search(q, {
@@ -808,9 +860,10 @@ export class SearchService {
                         attributesToRetrieve: ['id', 'title', 'authorId'],
                         matchingStrategy: 'frequency'
                     } satisfies SearchParams);
-                })(),
-                timeoutPromise
-            ]);
+                },
+                TITLE_SEARCH_TIMEOUT_MS,
+                'Meilisearch title candidate search timed out'
+            );
 
             const hits: unknown[] = Array.isArray(result?.hits) ? result.hits : [];
             const candidates: ArticleTitleSearchCandidate[] = [];
@@ -830,8 +883,6 @@ export class SearchService {
         } catch (error) {
             logger.error({ error }, 'Failed to search site-wide similar article titles');
             return [];
-        } finally {
-            clearTimeout(timer);
         }
     }
 
@@ -839,66 +890,29 @@ export class SearchService {
         return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     }
 
-    static buildArticleSearchFilters(params: SearchArticlesParams): string[] {
+    private static formatMeilisearchFilters(filters: NormalizedArticleSearchFilters): string[] {
         const filter: string[] = ['deleted = false'];
-
-        if (params.category !== undefined) {
-            const rawCategories = Array.isArray(params.category)
-                ? params.category
-                : [params.category];
-            const categories = [
-                ...new Set(rawCategories.filter(value => Number.isInteger(value)))
-            ].slice(0, 20);
-            if (categories.length === 1) {
-                filter.push(`category = ${categories[0]}`);
-            } else if (categories.length > 1) {
-                filter.push(`category IN [${categories.join(', ')}]`);
-            }
+        if (filters.categories.length === 1) {
+            filter.push(`category = ${filters.categories[0]}`);
+        } else if (filters.categories.length > 1) {
+            filter.push(`category IN [${filters.categories.join(', ')}]`);
         }
-
-        if (params.authorId !== undefined && Number.isInteger(params.authorId)) {
-            filter.push(`authorId = ${params.authorId}`);
+        if (filters.authorId !== undefined) filter.push(`authorId = ${filters.authorId}`);
+        for (const tag of filters.tags) {
+            filter.push(`tags = "${this.escapeFilterString(tag)}"`);
         }
-
-        if (params.tags?.length) {
-            const uniqueTags = [
-                ...new Set(
-                    params.tags
-                        .filter((tag): tag is string => typeof tag === 'string')
-                        .map(tag => tag.trim())
-                        .filter(Boolean)
-                )
-            ].slice(0, 10);
-            for (const tag of uniqueTags) {
-                filter.push(`tags = "${this.escapeFilterString(tag)}"`);
-            }
+        if (filters.updatedAfter !== undefined) {
+            filter.push(`updatedAt >= ${filters.updatedAfter}`);
         }
-
-        if (
-            params.updatedAfter !== undefined &&
-            Number.isFinite(params.updatedAfter) &&
-            params.updatedAfter >= 0
-        ) {
-            filter.push(`updatedAt >= ${Math.trunc(params.updatedAfter)}`);
+        if (filters.updatedBefore !== undefined) {
+            filter.push(`updatedAt <= ${filters.updatedBefore}`);
         }
-
-        if (
-            params.updatedBefore !== undefined &&
-            Number.isFinite(params.updatedBefore) &&
-            params.updatedBefore >= 0
-        ) {
-            filter.push(`updatedAt <= ${Math.trunc(params.updatedBefore)}`);
-        }
-
-        if (
-            params.minViews !== undefined &&
-            Number.isInteger(params.minViews) &&
-            params.minViews >= 0
-        ) {
-            filter.push(`viewCount >= ${params.minViews}`);
-        }
-
+        if (filters.minViews !== undefined) filter.push(`viewCount >= ${filters.minViews}`);
         return filter;
+    }
+
+    static buildArticleSearchFilters(params: SearchArticlesParams): string[] {
+        return this.formatMeilisearchFilters(this.normalizeArticleSearchFilters(params));
     }
 
     static resolveArticleSearchSort(q: string, sort?: ArticleSearchSort): string[] | undefined {

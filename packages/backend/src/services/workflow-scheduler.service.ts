@@ -6,16 +6,17 @@ import { logger } from '@/lib/logger';
 import { QUEUE_NAMES, WORKFLOW_PRIORITY } from '@/shared/constants';
 import { TaskStatus } from '@/shared/task';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
-import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
+import {
+    WorkflowRuntimeStore,
+    type RuntimeWorkflowTask
+} from '@/services/helpers/workflow-runtime-store.helper';
+import {
+    countTaskStatuses,
+    TERMINAL_TASK_STATUS_SET,
+    TERMINAL_WORKFLOW_STATUS_SET
+} from '@/services/helpers/workflow-shared.helper';
 import { ContentRefreshStateService } from '@/services/content-refresh-state.service';
 import { TaskDefinition, WorkflowDefinition } from '@/utils/flow-validator';
-
-const TERMINAL_WORKFLOW_STATUSES: Record<string, true | undefined> = {
-    completed: true,
-    failed: true,
-    expired: true
-};
-const TERMINAL_TASK_STATUSES = new Set([TaskStatus.COMPLETED, TaskStatus.FAILED]);
 
 export class WorkflowScheduler {
     static async dispatchEntryPoints(entrypointIds: string[]) {
@@ -45,8 +46,13 @@ export class WorkflowScheduler {
             const remaining = await WorkflowRuntimeStore.decrementFatherCounter(descendantId);
             descendantCounters.push({ taskId: descendantId, remaining });
             if (remaining <= 0) {
-                if (await this.areFathersCompleted(descendantId)) {
-                    await this.dispatchTaskById(descendantId, 'father-counter-zero');
+                const descendantTask = await WorkflowRuntimeStore.getRuntimeTask(descendantId);
+                if (await this.areFathersCompleted(descendantTask)) {
+                    await this.dispatchTaskById(
+                        descendantId,
+                        'father-counter-zero',
+                        descendantTask
+                    );
                     dispatchedTaskIds.push(descendantId);
                 } else {
                     logger.debug(
@@ -78,14 +84,14 @@ export class WorkflowScheduler {
     }
 
     static async dispatchReadyTasksForWorkflow(workflow: Workflow, taskRows: TaskEntity[]) {
-        if (TERMINAL_WORKFLOW_STATUSES[workflow.status] === true) return [];
+        if (TERMINAL_WORKFLOW_STATUS_SET.has(workflow.status)) return [];
 
         logger.info(
             {
                 workflowId: workflow.id,
                 status: workflow.status,
                 taskCount: taskRows.length,
-                statusCounts: this.countTaskStatuses(taskRows)
+                statusCounts: countTaskStatuses(taskRows)
             },
             'Scanning workflow for ready tasks'
         );
@@ -105,7 +111,7 @@ export class WorkflowScheduler {
                 );
                 continue;
             }
-            if (TERMINAL_TASK_STATUSES.has(taskRow.status)) {
+            if (TERMINAL_TASK_STATUS_SET.has(taskRow.status)) {
                 logger.debug(
                     {
                         workflowId: workflow.id,
@@ -117,7 +123,7 @@ export class WorkflowScheduler {
                 );
                 continue;
             }
-            if (!(await this.areTaskDefFathersCompleted(taskDef, taskByName))) {
+            if (!this.areTaskDefFathersCompleted(taskDef, taskByName)) {
                 logger.debug(
                     {
                         workflowId: workflow.id,
@@ -149,7 +155,7 @@ export class WorkflowScheduler {
                 continue;
             }
 
-            await this.dispatchTaskById(taskRow.id, 'recovery-ready');
+            await this.dispatchTaskById(taskRow.id, 'recovery-ready', runtimeTask);
             dispatchedTaskIds.push(taskRow.id);
         }
 
@@ -164,8 +170,13 @@ export class WorkflowScheduler {
         return dispatchedTaskIds;
     }
 
-    private static async dispatchTaskById(taskId: string, reason = 'ready') {
-        const runtimeTask = await WorkflowRuntimeStore.getRuntimeTask(taskId);
+    private static async dispatchTaskById(
+        taskId: string,
+        reason = 'ready',
+        preloadedRuntimeTask?: RuntimeWorkflowTask
+    ) {
+        const runtimeTask =
+            preloadedRuntimeTask ?? (await WorkflowRuntimeStore.getRuntimeTask(taskId));
         await Workflow.transaction(async manager => {
             if (runtimeTask.workflowId) {
                 // Hold the promotion lock through the SQL priority read and Redis queue add.
@@ -174,7 +185,7 @@ export class WorkflowScheduler {
                     select: ['id', 'status'],
                     lock: { mode: 'pessimistic_write' }
                 });
-                if (!workflow || TERMINAL_WORKFLOW_STATUSES[workflow.status] === true) {
+                if (!workflow || TERMINAL_WORKFLOW_STATUS_SET.has(workflow.status)) {
                     logger.debug(
                         {
                             workflowId: runtimeTask.workflowId,
@@ -205,7 +216,7 @@ export class WorkflowScheduler {
                 );
                 return;
             }
-            if (TERMINAL_TASK_STATUSES.has(taskRow.status)) {
+            if (TERMINAL_TASK_STATUS_SET.has(taskRow.status)) {
                 logger.debug(
                     {
                         workflowId: runtimeTask.workflowId,
@@ -225,8 +236,11 @@ export class WorkflowScheduler {
             const queueWrapper = getQueueByName(queueName);
             if (await queueWrapper.getJob(taskId)) return;
 
-            runtimeTask.priority = taskRow.priority ?? WORKFLOW_PRIORITY.ANONYMOUS;
-            const { priority, ...jobData } = runtimeTask;
+            const priority = taskRow.priority ?? WORKFLOW_PRIORITY.ANONYMOUS;
+            const jobData: Omit<typeof runtimeTask, 'priority'> & { priority?: number } = {
+                ...runtimeTask
+            };
+            delete jobData.priority;
             logger.info(
                 {
                     workflowId: runtimeTask.workflowId,
@@ -251,8 +265,7 @@ export class WorkflowScheduler {
         });
     }
 
-    private static async areFathersCompleted(taskId: string) {
-        const runtimeTask = await WorkflowRuntimeStore.getRuntimeTask(taskId);
+    private static async areFathersCompleted(runtimeTask: RuntimeWorkflowTask) {
         const fatherIds = Object.values(runtimeTask.fatherIds || {});
         if (fatherIds.length === 0) return true;
 
@@ -264,7 +277,7 @@ export class WorkflowScheduler {
         return fatherIds.every(fatherId => statusById.get(fatherId) === TaskStatus.COMPLETED);
     }
 
-    private static async areTaskDefFathersCompleted(
+    private static areTaskDefFathersCompleted(
         taskDef: TaskDefinition,
         taskByName: Map<string | null, TaskEntity>
     ) {
@@ -273,33 +286,5 @@ export class WorkflowScheduler {
             if (!fatherTask || fatherTask.status !== TaskStatus.COMPLETED) return false;
         }
         return true;
-    }
-
-    private static countTaskStatuses(taskRows: Array<Pick<TaskEntity, 'status'>>) {
-        const counts = {
-            pending: 0,
-            processing: 0,
-            completed: 0,
-            failed: 0
-        };
-
-        for (const task of taskRows) {
-            counts[this.formatTaskStatus(task.status)] += 1;
-        }
-
-        return counts;
-    }
-
-    private static formatTaskStatus(status: TaskStatus) {
-        switch (status) {
-            case TaskStatus.PENDING:
-                return 'pending' as const;
-            case TaskStatus.PROCESSING:
-                return 'processing' as const;
-            case TaskStatus.COMPLETED:
-                return 'completed' as const;
-            case TaskStatus.FAILED:
-                return 'failed' as const;
-        }
     }
 }

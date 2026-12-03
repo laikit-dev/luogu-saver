@@ -63,11 +63,10 @@ The service SHALL call `ChromaClient.getOrCreateCollection` with `embeddingFunct
 
 #### upsertArticleEmbeddings(article, summary?)
 
-1. Read the authoritative `deleted` flag via `ArticleService.getArticleDeletionStates([article.id])` (falling back to `Boolean(article.deleted)` if absent).
-2. Split `article.content` into chunks of `config.chroma.chunkSize` characters with `config.chroma.chunkOverlap` overlap and generate summary and chunk embeddings (chunk embeddings bounded to at most 4 concurrent calls).
-3. Delete existing chunk vectors for `article.id`.
-4. Upsert the summary vector (`id=article.id`, `kind="summary"`) and all chunk vectors (`id=${article.id}:chunk:${index}`, `kind="chunk"`) together in a single Chroma batch `upsert` call.
-5. After writing, re-check `deleted` via `ArticleService.getArticleDeletionStates([article.id])` and repair Chroma deletion metadata only when `deleted` changed concurrently.
+1. Require a non-empty summary document (`summary?.trim() || article.summary?.trim() || article.content`); throw when empty.
+2. Split `article.content` into chunks of `config.chroma.chunkSize` characters with `config.chroma.chunkOverlap` overlap and generate the summary and chunk embeddings in a shared concurrency pool bounded to at most 4 concurrent calls.
+3. Read the authoritative `deleted` flag via `ArticleService.getArticleDeletionStates([article.id])` (falling back to `Boolean(article.deleted)` if absent), delete existing chunk vectors for `article.id`, and upsert the summary vector (`id=article.id`, `kind="summary"`) and all chunk vectors (`id=${article.id}:chunk:${index}`, `kind="chunk"`) together in a single Chroma batch `upsert` call.
+4. After writing, re-check `deleted` via `ArticleService.getArticleDeletionStates([article.id])` and repair Chroma deletion metadata only when `deleted` changed concurrently.
 
 #### upsertArticleEmbeddingRecords(article, records)
 

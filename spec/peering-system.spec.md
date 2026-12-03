@@ -644,7 +644,8 @@ After a page transaction commits, and never before:
    every affected article author (including both previous and new `authorId` when an updated article
    changes author); `article_history:{id}` for every written article version list; `article:count`
    when an article was inserted; `paste:{id}` for every written paste; `paste:count` when a paste
-   was inserted. Failures are logged by `evictCache`.
+   was inserted; `judgement:stats` when peer judgement records were imported. Failures are logged
+   by `evictCache`.
 2. Call `SearchService.upsertArticlesByIds(ids)` once with the IDs of every written `article` row
    (`search-system.spec.md` Section 7.3). A failure SHALL be logged and SHALL NOT stop the round.
 3. Applying a page SHALL NOT create tasks or workflows, emit Socket.IO events, request Luogu, call an

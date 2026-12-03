@@ -4,327 +4,173 @@ import { clampInt } from '@/utils/number';
 
 export type WorkflowTemplateBuilder = (params: any) => WorkflowDefinition;
 
-const normalizeReindexBatchSize = (value: any) => {
-    return clampInt(value, 100, 1, 500);
-};
+function requireTargetId(params: any, templateName: string): string {
+    const targetId = params?.targetId;
+    if (!targetId) {
+        throw new Error(`targetId is required for ${templateName}`);
+    }
+    return targetId;
+}
 
-const normalizeSummaryRebuildBatchSize = (value: any) => {
-    return clampInt(value, 20, 1, 100);
-};
+function taskDef(
+    name: string,
+    type: string,
+    target: string,
+    options: {
+        targetId?: string;
+        metadata?: Record<string, unknown>;
+        fathers?: string[];
+        track?: boolean;
+        report?: boolean;
+    } = {}
+): TaskDefinition {
+    const payload: Record<string, unknown> = {
+        target,
+        metadata: options.metadata ?? {}
+    };
+    if (options.targetId !== undefined) payload.targetId = options.targetId;
+    return {
+        name,
+        ...(options.fathers ? { fathers: options.fathers } : {}),
+        ...(options.track ? { track: true } : {}),
+        ...(options.report ? { report: true } : {}),
+        data: { type, payload }
+    };
+}
 
-const normalizeSummaryRebuildConcurrency = (value: any) => {
-    return clampInt(value, 5, 1, 20);
-};
-
-const normalizeEmbeddingRebuildBatchSize = (value: any) => {
-    return clampInt(value, 20, 1, 100);
-};
-
-const normalizeEmbeddingRebuildConcurrency = (value: any) => {
-    return clampInt(value, 5, 1, 50);
-};
-
-export const WORKFLOW_TEMPLATES_PERMISSION: { [key: string]: UserRole | null } = {
-    'article-save-pipeline': null,
-    'paste-save-pipeline': null,
-    'article-censor-pipeline': UserRole.MODERATOR,
-    'search-reindex-pipeline': UserRole.ADMIN,
-    'article-summary-rebuild-pipeline': UserRole.ADMIN,
-    'article-embedding-rebuild-pipeline': UserRole.ADMIN
-};
-
-export const WORKFLOW_TEMPLATES: Record<string, WorkflowTemplateBuilder> = {
-    'article-save-pipeline': (params: any) => {
-        const { targetId } = params;
-        if (!targetId) {
-            throw new Error('targetId is required for article-save-pipeline');
+const TEMPLATE_REGISTRY: Record<
+    string,
+    { permission: UserRole | null; build: WorkflowTemplateBuilder }
+> = {
+    'article-save-pipeline': {
+        permission: null,
+        build: params => {
+            const targetId = requireTargetId(params, 'article-save-pipeline');
+            const forceUpdate = params?.forceUpdate === true;
+            return {
+                tasks: [
+                    taskDef('save', 'save', 'article', {
+                        targetId,
+                        metadata: { forceUpdate },
+                        track: true,
+                        report: true
+                    }),
+                    taskDef('save-comment', 'save', 'comments', {
+                        targetId,
+                        metadata: { forceUpdate },
+                        fathers: ['save']
+                    }),
+                    taskDef('summary', 'llm', 'summary', { fathers: ['save'], track: true }),
+                    taskDef('embedding', 'llm', 'embedding', {
+                        metadata: { mode: 'article_index' },
+                        fathers: ['save', 'summary']
+                    }),
+                    taskDef('update-embedding', 'update', 'article_embedding', {
+                        targetId,
+                        fathers: ['embedding']
+                    }),
+                    taskDef('update-summary', 'update', 'article_summary', {
+                        targetId,
+                        fathers: ['summary']
+                    }),
+                    taskDef('update-search-index', 'update', 'search_index', {
+                        targetId,
+                        fathers: ['update-summary'],
+                        track: true,
+                        report: true
+                    })
+                ]
+            };
         }
-        const forceUpdate = params?.forceUpdate === true;
-
-        const tasks: TaskDefinition[] = [
-            {
-                name: 'save',
-                track: true,
-                report: true,
-                data: {
-                    type: 'save',
-                    payload: {
-                        target: 'article',
-                        targetId: targetId,
-                        metadata: { forceUpdate }
-                    }
-                }
-            },
-            {
-                name: 'save-comment',
-                fathers: ['save'],
-                data: {
-                    type: 'save',
-                    payload: {
-                        target: 'comments',
-                        targetId: targetId,
-                        metadata: { forceUpdate }
-                    }
-                }
-            },
-            {
-                name: 'summary',
-                fathers: ['save'],
-                track: true,
-                data: {
-                    type: 'llm',
-                    payload: {
-                        target: 'summary',
-                        metadata: {}
-                    }
-                }
-            },
-            /*
-            {
-                name: 'censor',
-                fathers: ['save'],
-                track: true,
-                data: {
-                    type: 'llm',
-                    payload: {
-                        target: 'censor',
-                        metadata: {}
-                    }
-                }
-            },
-             */
-            {
-                name: 'embedding',
-                fathers: ['save', 'summary'],
-                data: {
-                    type: 'llm',
-                    payload: {
-                        target: 'embedding',
-                        metadata: { mode: 'article_index' }
-                    }
-                }
-            },
-            {
-                name: 'update-embedding',
-                fathers: ['embedding'],
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'article_embedding',
-                        targetId: targetId,
-                        metadata: {}
-                    }
-                }
-            },
-            {
-                name: 'update-summary',
-                fathers: ['summary'],
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'article_summary',
-                        targetId: targetId,
-                        metadata: {}
-                    }
-                }
-            },
-            /*
-            {
-                name: 'update-censor',
-                fathers: ['censor'],
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'censor',
-                        targetId: targetId,
-                        metadata: {
-                            censorTarget: 'article'
-                        }
-                    }
-                }
-            },
-             */
-            {
-                name: 'update-search-index',
-                fathers: ['update-summary'],
-                track: true,
-                report: true,
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'search_index',
-                        targetId: targetId,
-                        metadata: {}
-                    }
-                }
-            }
-        ];
-
-        return { tasks };
     },
-    'paste-save-pipeline': (params: any) => {
-        const { targetId } = params;
-        if (!targetId) {
-            throw new Error('targetId is required for paste-save-pipeline');
+    'paste-save-pipeline': {
+        permission: null,
+        build: params => {
+            const targetId = requireTargetId(params, 'paste-save-pipeline');
+            return {
+                tasks: [
+                    taskDef('save', 'save', 'paste', {
+                        targetId,
+                        metadata: { forceUpdate: params?.forceUpdate === true },
+                        track: true,
+                        report: true
+                    })
+                ]
+            };
         }
-
-        const forceUpdate = params?.forceUpdate === true;
-
-        const tasks: TaskDefinition[] = [
-            {
-                name: 'save',
-                track: true,
-                report: true,
-                data: {
-                    type: 'save',
-                    payload: {
-                        target: 'paste',
-                        targetId: targetId,
-                        metadata: { forceUpdate }
-                    }
-                }
-            }
-            /*
-            {
-                name: 'censor',
-                fathers: ['save'],
-                track: true,
-                data: {
-                    type: 'llm',
-                    payload: {
-                        target: 'censor',
-                        metadata: {}
-                    }
-                }
-            },
-            {
-                name: 'update-censor',
-                fathers: ['censor'],
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'censor',
-                        targetId: targetId,
-                        metadata: {
-                            censorTarget: 'paste'
-                        }
-                    }
-                }
-            }
-             */
-        ];
-
-        return { tasks };
     },
-    'article-censor-pipeline': (params: any) => {
-        const { targetId } = params;
-        if (!targetId) {
-            throw new Error('targetId is required for article-censor-pipeline');
+    'article-censor-pipeline': {
+        permission: UserRole.MODERATOR,
+        build: params => {
+            const targetId = requireTargetId(params, 'article-censor-pipeline');
+            return {
+                tasks: [
+                    taskDef('censor', 'llm', 'censor', {
+                        fathers: ['read-article'],
+                        track: true,
+                        report: true
+                    }),
+                    taskDef('read-article', 'read', 'article', { targetId }),
+                    taskDef('update-censor', 'update', 'censor', {
+                        targetId,
+                        metadata: { censorTarget: 'article' },
+                        fathers: ['censor']
+                    })
+                ]
+            };
         }
-
-        const tasks: TaskDefinition[] = [
-            {
-                name: 'censor',
-                fathers: ['read-article'],
-                track: true,
-                report: true,
-                data: {
-                    type: 'llm',
-                    payload: {
-                        target: 'censor',
-                        metadata: {}
-                    }
-                }
-            },
-            {
-                name: 'read-article',
-                data: {
-                    type: 'read',
-                    payload: {
-                        target: 'article',
-                        targetId: targetId,
-                        metadata: {}
-                    }
-                }
-            },
-            {
-                name: 'update-censor',
-                fathers: ['censor'],
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'censor',
-                        targetId: targetId,
-                        metadata: {
-                            censorTarget: 'article'
-                        }
-                    }
-                }
-            }
-        ];
-
-        return { tasks };
     },
-    'article-summary-rebuild-pipeline': (params: any) => {
-        const batchSize = normalizeSummaryRebuildBatchSize(params?.batchSize);
-        const concurrency = normalizeSummaryRebuildConcurrency(params?.concurrency);
-        const tasks: TaskDefinition[] = [
-            {
-                name: 'rebuild-summary',
-                track: true,
-                report: true,
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'article_summary_rebuild',
-                        targetId: 'articles',
-                        metadata: { batchSize, concurrency }
-                    }
-                }
-            }
-        ];
-
-        return { tasks };
+    'article-summary-rebuild-pipeline': {
+        permission: UserRole.ADMIN,
+        build: params => ({
+            tasks: [
+                taskDef('rebuild-summary', 'update', 'article_summary_rebuild', {
+                    targetId: 'articles',
+                    metadata: {
+                        batchSize: clampInt(params?.batchSize, 20, 1, 100),
+                        concurrency: clampInt(params?.concurrency, 5, 1, 20)
+                    },
+                    track: true,
+                    report: true
+                })
+            ]
+        })
     },
-    'article-embedding-rebuild-pipeline': (params: any) => {
-        const batchSize = normalizeEmbeddingRebuildBatchSize(params?.batchSize);
-        const concurrency = normalizeEmbeddingRebuildConcurrency(params?.concurrency);
-        const tasks: TaskDefinition[] = [
-            {
-                name: 'rebuild-embedding',
-                track: true,
-                report: true,
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'article_embedding_rebuild',
-                        targetId: 'articles',
-                        metadata: { batchSize, concurrency }
-                    }
-                }
-            }
-        ];
-
-        return { tasks };
+    'article-embedding-rebuild-pipeline': {
+        permission: UserRole.ADMIN,
+        build: params => ({
+            tasks: [
+                taskDef('rebuild-embedding', 'update', 'article_embedding_rebuild', {
+                    targetId: 'articles',
+                    metadata: {
+                        batchSize: clampInt(params?.batchSize, 20, 1, 100),
+                        concurrency: clampInt(params?.concurrency, 5, 1, 50)
+                    },
+                    track: true,
+                    report: true
+                })
+            ]
+        })
     },
-    'search-reindex-pipeline': (params: any) => {
-        const batchSize = normalizeReindexBatchSize(params?.batchSize);
-        const tasks: TaskDefinition[] = [
-            {
-                name: 'reindex-search',
-                track: true,
-                report: true,
-                data: {
-                    type: 'update',
-                    payload: {
-                        target: 'search_reindex',
-                        targetId: 'articles',
-                        metadata: { batchSize }
-                    }
-                }
-            }
-        ];
-
-        return { tasks };
+    'search-reindex-pipeline': {
+        permission: UserRole.ADMIN,
+        build: params => ({
+            tasks: [
+                taskDef('reindex-search', 'update', 'search_reindex', {
+                    targetId: 'articles',
+                    metadata: { batchSize: clampInt(params?.batchSize, 100, 1, 500) },
+                    track: true,
+                    report: true
+                })
+            ]
+        })
     }
 };
+
+export const WORKFLOW_TEMPLATES_PERMISSION: { [key: string]: UserRole | null } = Object.fromEntries(
+    Object.entries(TEMPLATE_REGISTRY).map(([name, entry]) => [name, entry.permission])
+);
+
+export const WORKFLOW_TEMPLATES: Record<string, WorkflowTemplateBuilder> = Object.fromEntries(
+    Object.entries(TEMPLATE_REGISTRY).map(([name, entry]) => [name, entry.build])
+);

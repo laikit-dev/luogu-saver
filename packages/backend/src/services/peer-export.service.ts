@@ -105,6 +105,17 @@ function unixInstant(seconds: number | string | null): string | null {
     return seconds === null ? null : formatInstant(Number(seconds) * MICROS_PER_SECOND);
 }
 
+function loadById<TRow extends { id: FeedCursorKey }, TItem>(
+    sql: string,
+    mapRow: (row: TRow) => TItem
+): StreamDefinition['load'] {
+    return async (manager, keys) => {
+        const rows = await select<TRow>(manager, sql, [keys]);
+        const rowById = byKey(rows, row => row.id);
+        return keys.map(key => mapRow(rowById.get(String(key))!));
+    };
+}
+
 const STREAMS: Record<PeerStream, StreamDefinition> = {
     users: {
         keyKind: 'integer',
@@ -119,8 +130,8 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
         ],
         sizeOf: `LENGTH(p.name) + COALESCE(LENGTH(p.badge), 0) + COALESCE(LENGTH(p.slogan), 0)
             + COALESCE(LENGTH(p.introduction), 0) + COALESCE(LENGTH(p.prizes), 0)`,
-        load: async (manager, keys) => {
-            const rows = await select<{
+        load: loadById<
+            {
                 id: number;
                 name: string;
                 color: string;
@@ -132,42 +143,37 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
                 prizes: string | null;
                 updated_at: string;
                 profile_fetched_at: string | null;
-            }>(
-                manager,
-                `SELECT id, name, color, ccf_level, xcpc_level, badge, slogan, introduction,
-                     ${dbJson('prizes')} AS prizes,
-                     ${dbTime('updated_at')} AS updated_at,
-                     ${dbTime('profile_fetched_at')} AS profile_fetched_at
-                 FROM \`user\` WHERE id IN (?)`,
-                [keys]
-            );
-            const rowById = byKey(rows, row => row.id);
-            return keys.map(key => {
-                const row = rowById.get(String(key))!;
-                return {
-                    uid: Number(row.id),
-                    name: row.name,
-                    color: row.color,
-                    ccfLevel: Number(row.ccf_level),
-                    xcpcLevel: Number(row.xcpc_level),
-                    badge: row.badge,
-                    changedAt: dbTimeToInstant(row.updated_at),
-                    profile:
-                        row.profile_fetched_at === null
-                            ? null
-                            : {
-                                  slogan: row.slogan,
-                                  introduction: row.introduction,
-                                  prizes: toPeerPrizes(
-                                      row.prizes === null
-                                          ? null
-                                          : (JSON.parse(row.prizes) as UserPrize[])
-                                  ),
-                                  fetchedAt: dbTimeToInstant(row.profile_fetched_at)
-                              }
-                };
-            });
-        }
+            },
+            unknown
+        >(
+            `SELECT id, name, color, ccf_level, xcpc_level, badge, slogan, introduction,
+                 ${dbJson('prizes')} AS prizes,
+                 ${dbTime('updated_at')} AS updated_at,
+                 ${dbTime('profile_fetched_at')} AS profile_fetched_at
+             FROM \`user\` WHERE id IN (?)`,
+            row => ({
+                uid: Number(row.id),
+                name: row.name,
+                color: row.color,
+                ccfLevel: Number(row.ccf_level),
+                xcpcLevel: Number(row.xcpc_level),
+                badge: row.badge,
+                changedAt: dbTimeToInstant(row.updated_at),
+                profile:
+                    row.profile_fetched_at === null
+                        ? null
+                        : {
+                              slogan: row.slogan,
+                              introduction: row.introduction,
+                              prizes: toPeerPrizes(
+                                  row.prizes === null
+                                      ? null
+                                      : (JSON.parse(row.prizes) as UserPrize[])
+                              ),
+                              fetchedAt: dbTimeToInstant(row.profile_fetched_at)
+                          }
+            })
+        )
     },
     'profile-versions': {
         keyKind: 'integer',
@@ -183,22 +189,19 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
             }
         ],
         sizeOf: 'LENGTH(p.snapshot)',
-        load: async (manager, keys) => {
-            const rows = await select<{
+        load: loadById<
+            {
                 id: number;
                 user_id: number;
                 created_at: string;
                 snapshot: string;
-            }>(
-                manager,
-                `SELECT id, user_id, ${dbTime('created_at')} AS created_at,
-                     ${dbJson('snapshot')} AS snapshot
-                 FROM user_profile_history WHERE id IN (?)`,
-                [keys]
-            );
-            const rowById = byKey(rows, row => row.id);
-            return keys.map(key => {
-                const row = rowById.get(String(key))!;
+            },
+            unknown
+        >(
+            `SELECT id, user_id, ${dbTime('created_at')} AS created_at,
+                 ${dbJson('snapshot')} AS snapshot
+             FROM user_profile_history WHERE id IN (?)`,
+            row => {
                 const uid = Number(row.user_id);
                 const stored = JSON.parse(row.snapshot) as Parameters<typeof toPeerSnapshot>[0];
                 return {
@@ -210,8 +213,8 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
                         color: stored.color as UserColor
                     })
                 };
-            });
-        }
+            }
+        )
     },
     articles: {
         keyKind: 'string',
@@ -219,8 +222,8 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
         partitions: checkedPartitions('article'),
         sizeTable: 'article',
         sizeOf: 'LENGTH(x.title) + LENGTH(x.content)',
-        load: async (manager, keys) => {
-            const rows = await select<{
+        load: loadById<
+            {
                 id: string;
                 title: string;
                 content: string;
@@ -232,32 +235,27 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
                 publish_time: number | null;
                 created_at: string;
                 checked_at: string;
-            }>(
-                manager,
-                `SELECT id, title, content, author_id, category, solution_for_pid, upvote,
-                     favor_count, publish_time, ${dbTime('created_at')} AS created_at,
-                     ${dbTime(COALESCED_CHECKED_AT)} AS checked_at
-                 FROM article WHERE id IN (?)`,
-                [keys]
-            );
-            const rowById = byKey(rows, row => row.id);
-            return keys.map(key => {
-                const row = rowById.get(String(key))!;
-                return {
-                    id: row.id,
-                    title: row.title,
-                    content: row.content,
-                    authorId: Number(row.author_id),
-                    category: Number(row.category),
-                    solutionForPid: row.solution_for_pid,
-                    upvote: Number(row.upvote),
-                    favorCount: Number(row.favor_count),
-                    publishedAt: unixInstant(row.publish_time),
-                    archivedAt: dbTimeToInstant(row.created_at),
-                    checkedAt: dbTimeToInstant(row.checked_at)
-                };
-            });
-        }
+            },
+            unknown
+        >(
+            `SELECT id, title, content, author_id, category, solution_for_pid, upvote,
+                 favor_count, publish_time, ${dbTime('created_at')} AS created_at,
+                 ${dbTime(COALESCED_CHECKED_AT)} AS checked_at
+             FROM article WHERE id IN (?)`,
+            row => ({
+                id: row.id,
+                title: row.title,
+                content: row.content,
+                authorId: Number(row.author_id),
+                category: Number(row.category),
+                solutionForPid: row.solution_for_pid,
+                upvote: Number(row.upvote),
+                favorCount: Number(row.favor_count),
+                publishedAt: unixInstant(row.publish_time),
+                archivedAt: dbTimeToInstant(row.created_at),
+                checkedAt: dbTimeToInstant(row.checked_at)
+            })
+        )
     },
     'article-versions': {
         keyKind: 'integer',
@@ -273,30 +271,25 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
             }
         ],
         sizeOf: 'LENGTH(p.title) + LENGTH(p.content)',
-        load: async (manager, keys) => {
-            const rows = await select<{
+        load: loadById<
+            {
                 id: number;
                 article_id: string;
                 created_at: string;
                 title: string;
                 content: string;
-            }>(
-                manager,
-                `SELECT id, article_id, ${dbTime('created_at')} AS created_at, title, content
-                 FROM article_history WHERE id IN (?)`,
-                [keys]
-            );
-            const rowById = byKey(rows, row => row.id);
-            return keys.map(key => {
-                const row = rowById.get(String(key))!;
-                return {
-                    articleId: row.article_id,
-                    observedAt: dbTimeToInstant(row.created_at),
-                    title: row.title,
-                    content: row.content
-                };
-            });
-        }
+            },
+            unknown
+        >(
+            `SELECT id, article_id, ${dbTime('created_at')} AS created_at, title, content
+             FROM article_history WHERE id IN (?)`,
+            row => ({
+                articleId: row.article_id,
+                observedAt: dbTimeToInstant(row.created_at),
+                title: row.title,
+                content: row.content
+            })
+        )
     },
     comments: {
         keyKind: 'string',
@@ -348,34 +341,29 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
         partitions: checkedPartitions('paste'),
         sizeTable: 'paste',
         sizeOf: 'LENGTH(x.content)',
-        load: async (manager, keys) => {
-            const rows = await select<{
+        load: loadById<
+            {
                 id: string;
                 content: string;
                 author_id: number;
                 publish_time: number | null;
                 created_at: string;
                 checked_at: string;
-            }>(
-                manager,
-                `SELECT id, content, author_id, publish_time, ${dbTime('created_at')} AS created_at,
-                     ${dbTime(COALESCED_CHECKED_AT)} AS checked_at
-                 FROM paste WHERE id IN (?)`,
-                [keys]
-            );
-            const rowById = byKey(rows, row => row.id);
-            return keys.map(key => {
-                const row = rowById.get(String(key))!;
-                return {
-                    id: row.id,
-                    content: row.content,
-                    authorId: Number(row.author_id),
-                    publishedAt: unixInstant(row.publish_time),
-                    archivedAt: dbTimeToInstant(row.created_at),
-                    checkedAt: dbTimeToInstant(row.checked_at)
-                };
-            });
-        }
+            },
+            unknown
+        >(
+            `SELECT id, content, author_id, publish_time, ${dbTime('created_at')} AS created_at,
+                 ${dbTime(COALESCED_CHECKED_AT)} AS checked_at
+             FROM paste WHERE id IN (?)`,
+            row => ({
+                id: row.id,
+                content: row.content,
+                authorId: Number(row.author_id),
+                publishedAt: unixInstant(row.publish_time),
+                archivedAt: dbTimeToInstant(row.created_at),
+                checkedAt: dbTimeToInstant(row.checked_at)
+            })
+        )
     },
     judgements: {
         keyKind: 'integer',
@@ -389,8 +377,8 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
             }
         ],
         sizeOf: 'LENGTH(p.name) + COALESCE(LENGTH(p.reason), 0) + LENGTH(p.user_snapshot)',
-        load: async (manager, keys) => {
-            const rows = await select<{
+        load: loadById<
+            {
                 id: number;
                 uid: number;
                 name: string;
@@ -399,27 +387,22 @@ const STREAMS: Record<PeerStream, StreamDefinition> = {
                 added_permission: number;
                 time: number;
                 user_snapshot: string;
-            }>(
-                manager,
-                `SELECT id, uid, name, reason, revoked_permission, added_permission, time,
-                     ${dbJson('user_snapshot')} AS user_snapshot
-                 FROM judgement_record WHERE id IN (?)`,
-                [keys]
-            );
-            const rowById = byKey(rows, row => row.id);
-            return keys.map(key => {
-                const row = rowById.get(String(key))!;
-                return {
-                    uid: Number(row.uid),
-                    name: row.name,
-                    reason: row.reason,
-                    revokedPermission: Number(row.revoked_permission),
-                    addedPermission: Number(row.added_permission),
-                    time: unixInstant(row.time),
-                    user: JSON.parse(row.user_snapshot) as unknown
-                };
-            });
-        }
+            },
+            unknown
+        >(
+            `SELECT id, uid, name, reason, revoked_permission, added_permission, time,
+                 ${dbJson('user_snapshot')} AS user_snapshot
+             FROM judgement_record WHERE id IN (?)`,
+            row => ({
+                uid: Number(row.uid),
+                name: row.name,
+                reason: row.reason,
+                revokedPermission: Number(row.revoked_permission),
+                addedPermission: Number(row.added_permission),
+                time: unixInstant(row.time),
+                user: JSON.parse(row.user_snapshot) as unknown
+            })
+        )
     }
 };
 
@@ -480,12 +463,16 @@ function candidateParams(
 
 export class PeerExportService {
     private static clockCheckedAt = 0;
+    private static cachedTokenDigest: { token: string; digest: Buffer } | null = null;
 
     static async buildTakedownPage(after: string, target?: string): Promise<PeerFeedPage> {
-        if (target !== undefined) {
-            const { kind, id } = takedownKey(target);
-            await this.assertClockAlignment();
-            return AppDataSource.transaction('REPEATABLE READ', async manager => {
+        const parsedTarget = target !== undefined ? takedownKey(target) : null;
+        const cursor = parsedTarget || after === '' ? null : takedownKey(after);
+        await this.assertClockAlignment();
+
+        return AppDataSource.transaction('REPEATABLE READ', async manager => {
+            if (parsedTarget) {
+                const { kind, id } = parsedTarget;
                 const [row] = await select<{ id: string }>(
                     manager,
                     `SELECT id FROM ${kind} WHERE id = ? AND deleted = 0`,
@@ -494,12 +481,8 @@ export class PeerExportService {
                 const stream = kind === 'article' ? STREAMS.articles : STREAMS.pastes;
                 const items = row?.id === id ? await stream.load(manager, [id], []) : [];
                 return { items, next: '', more: false };
-            });
-        }
+            }
 
-        const cursor = after === '' ? null : takedownKey(after);
-        await this.assertClockAlignment();
-        return AppDataSource.transaction('REPEATABLE READ', async manager => {
             const items: ReturnType<typeof takedownKey>[] = [];
             for (const kind of ['article', 'paste'] as const) {
                 if (cursor?.kind === 'paste' && kind === 'article') continue;
@@ -530,8 +513,14 @@ export class PeerExportService {
         if (!match) return false;
         // Hashing first gives equal-length inputs, so the comparison time is independent of the
         // presented token's length and content.
+        if (this.cachedTokenDigest?.token !== expected) {
+            this.cachedTokenDigest = {
+                token: expected,
+                digest: createHash('sha256').update(expected).digest()
+            };
+        }
         const presented = createHash('sha256').update(match[1]).digest();
-        return timingSafeEqual(presented, createHash('sha256').update(expected).digest());
+        return timingSafeEqual(presented, this.cachedTokenDigest.digest);
     }
 
     /**

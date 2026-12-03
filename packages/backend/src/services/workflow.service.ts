@@ -5,6 +5,13 @@ import { getQueueByName } from '@/lib/queue-factory';
 import { WORKFLOW_TEMPLATES } from '@/lib/workflow-templates';
 import { logger } from '@/lib/logger';
 import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
+import {
+    buildWorkflowTaskMaps,
+    countTaskStatuses,
+    formatTaskStatus,
+    TERMINAL_TASK_STATUS_SET,
+    TERMINAL_WORKFLOW_STATUS_SET
+} from '@/services/helpers/workflow-shared.helper';
 import { WorkflowScheduler } from '@/services/workflow-scheduler.service';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { QUEUE_NAMES, WORKFLOW_PRIORITY } from '@/shared/constants';
@@ -197,7 +204,7 @@ export class WorkflowService {
             return {
                 taskId: task?.id || null,
                 taskName: taskDef.name,
-                status: task ? this.formatTaskStatus(task.status) : 'missing',
+                status: task ? formatTaskStatus(task.status) : 'missing',
                 type: taskDef.data?.type || task?.type || null,
                 target: taskDef.data?.payload?.target || task?.payload?.target || null,
                 fathers,
@@ -217,7 +224,7 @@ export class WorkflowService {
                 workflowId: workflow.id,
                 status: workflow.status,
                 taskCount: taskRows.length,
-                statusCounts: this.countTaskStatuses(taskRows)
+                statusCounts: countTaskStatuses(taskRows)
             },
             'Workflow queried'
         );
@@ -252,7 +259,7 @@ export class WorkflowService {
                 where: { id: claim.workflowId },
                 lock: { mode: 'pessimistic_write' }
             });
-            if (!workflow || ['completed', 'failed', 'expired'].includes(workflow.status)) {
+            if (!workflow || TERMINAL_WORKFLOW_STATUS_SET.has(workflow.status)) {
                 return null;
             }
 
@@ -273,7 +280,7 @@ export class WorkflowService {
 
             // A claim is visible before initial Redis initialization, so use SQL rows only.
             for (const task of taskRows) {
-                if (task.status === TaskStatus.COMPLETED || task.status === TaskStatus.FAILED) {
+                if (TERMINAL_TASK_STATUS_SET.has(task.status)) {
                     continue;
                 }
                 const job = await getQueueByName(QUEUE_NAMES[task.type]).getJob(task.id);
@@ -295,20 +302,15 @@ export class WorkflowService {
                     .filter(task => task.taskName)
                     .map(task => [task.taskName as string, task.id])
             );
-            const definition = workflow.definition as WorkflowDefinition;
+            const { reportTaskIds, trackTaskIds } = buildWorkflowTaskMaps(
+                workflow.definition as WorkflowDefinition,
+                taskIds
+            );
             return {
                 workflowId: workflow.id,
                 taskIds,
-                reportTaskIds: Object.fromEntries(
-                    definition.tasks
-                        .filter(task => task.report === true)
-                        .map(task => [task.name, taskIds[task.name]])
-                ),
-                trackTaskIds: Object.fromEntries(
-                    definition.tasks
-                        .filter(task => task.track === true)
-                        .map(task => [task.name, taskIds[task.name]])
-                ),
+                reportTaskIds,
+                trackTaskIds,
                 deduplicated: true
             };
         });
@@ -336,33 +338,17 @@ export class WorkflowService {
             jobsByQueue.set(queueName, (jobsByQueue.get(queueName) || 0) + 1);
         }
 
-        for (const [queueName, jobsToAdd] of jobsByQueue) {
-            logger.debug(
-                {
-                    queueName,
-                    jobsToAdd
-                },
-                'Checking workflow queue capacity'
-            );
-            const queueWrapper = getQueueByName(queueName);
-            if (await queueWrapper.wouldExceedMaxLength(jobsToAdd, priority)) {
-                logger.warn(
-                    {
-                        queueName,
-                        jobsToAdd
-                    },
-                    'Workflow queue capacity check failed'
-                );
-                throw new Error('Queue is full. Please try again later.');
-            }
-            logger.debug(
-                {
-                    queueName,
-                    jobsToAdd
-                },
-                'Workflow queue capacity check passed'
-            );
-        }
+        await Promise.all(
+            [...jobsByQueue].map(async ([queueName, jobsToAdd]) => {
+                logger.debug({ queueName, jobsToAdd }, 'Checking workflow queue capacity');
+                const queueWrapper = getQueueByName(queueName);
+                if (await queueWrapper.wouldExceedMaxLength(jobsToAdd, priority)) {
+                    logger.warn({ queueName, jobsToAdd }, 'Workflow queue capacity check failed');
+                    throw new Error('Queue is full. Please try again later.');
+                }
+                logger.debug({ queueName, jobsToAdd }, 'Workflow queue capacity check passed');
+            })
+        );
     }
 
     private static async cleanupFailedCreate(workflowId: string, taskIds: string[]) {
@@ -376,34 +362,6 @@ export class WorkflowService {
             logger.info({ workflowId, taskIds }, 'Workflow creation cleanup completed');
         } catch (cleanupError) {
             logger.error({ cleanupError, workflowId }, 'Failed to clean up workflow creation');
-        }
-    }
-
-    private static countTaskStatuses(taskRows: Task[]) {
-        const counts = {
-            pending: 0,
-            processing: 0,
-            completed: 0,
-            failed: 0
-        };
-
-        for (const task of taskRows) {
-            counts[this.formatTaskStatus(task.status)] += 1;
-        }
-
-        return counts;
-    }
-
-    private static formatTaskStatus(status: TaskStatus) {
-        switch (status) {
-            case TaskStatus.PENDING:
-                return 'pending' as const;
-            case TaskStatus.PROCESSING:
-                return 'processing' as const;
-            case TaskStatus.COMPLETED:
-                return 'completed' as const;
-            case TaskStatus.FAILED:
-                return 'failed' as const;
         }
     }
 

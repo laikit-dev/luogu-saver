@@ -149,24 +149,44 @@ export function planVersionList<S>(
 
     const relocated: VersionListPlan<S>['relocated'] = [];
     const inserted: VersionListPlan<S>['inserted'] = [];
-    for (const entry of pending) {
-        const index = reuseRows
-            ? leaving.findIndex(row => row.text === entry.observation.text)
-            : -1;
-        if (index < 0) {
-            inserted.push(entry);
-        } else {
-            relocated.push({ rowId: leaving[index].rowId, ...entry });
-            leaving.splice(index, 1);
+    if (reuseRows && leaving.length > 0 && pending.length > 0) {
+        const leavingByText = new Map<string, StoredVersionRow[]>();
+        for (const row of leaving) {
+            if (row.text === undefined) continue;
+            const bucket = leavingByText.get(row.text);
+            if (bucket) bucket.push(row);
+            else leavingByText.set(row.text, [row]);
         }
+        const relocatedIds = new Set<number>();
+        for (const entry of pending) {
+            const match = leavingByText.get(entry.observation.text)?.shift();
+            if (match) {
+                relocatedIds.add(match.rowId);
+                relocated.push({ rowId: match.rowId, ...entry });
+            } else {
+                inserted.push(entry);
+            }
+        }
+        const removed = leaving.filter(row => !relocatedIds.has(row.rowId)).map(row => row.rowId);
+        return {
+            retained,
+            relocated,
+            inserted,
+            removed,
+            unchanged:
+                relocated.length === 0 &&
+                inserted.length === 0 &&
+                removed.length === 0 &&
+                retained.every(row => row.oldVersion === row.newVersion)
+        };
     }
+    inserted.push(...pending);
     return {
         retained,
         relocated,
         inserted,
         removed: leaving.map(row => row.rowId),
         unchanged:
-            relocated.length === 0 &&
             inserted.length === 0 &&
             leaving.length === 0 &&
             retained.every(row => row.oldVersion === row.newVersion)

@@ -172,20 +172,86 @@ function classifyBeijingPeriod(timestampMs: number): ReadingRhythmPeriod {
     return 'night';
 }
 
-export function createDisabledInterestProfile(): InterestProfileSummary {
+const RHYTHM_PERIODS: readonly ReadingRhythmPeriod[] = ['morning', 'afternoon', 'evening', 'night'];
+
+const CATEGORY_ARCHETYPES: ReadonlyArray<{
+    category: ArticleCategory;
+    minShare: number;
+    id: string;
+    label: string;
+    tone: PersonaTagTone;
+}> = [
+    { category: 2, minShare: 0.35, id: 'solution-hunter', label: '题解考古学家', tone: 'warning' },
+    { category: 4, minShare: 0.3, id: 'algorithm-theorist', label: '算法理论派', tone: 'primary' },
+    { category: 3, minShare: 0.25, id: 'tech-geek', label: '工程极客', tone: 'info' },
+    { category: 8, minShare: 0.3, id: 'gossip-regular', label: '洛谷茶馆常客', tone: 'purple' },
+    { category: 5, minShare: 0.25, id: 'travelogue-fan', label: '游记收藏家', tone: 'success' },
+    { category: 1, minShare: 0.3, id: 'record-watcher', label: '日记观察员', tone: 'info' },
+    { category: 6, minShare: 0.2, id: 'study-grinder', label: '文化课卷王', tone: 'purple' },
+    { category: 7, minShare: 0.2, id: 'leisure-reader', label: '摸鱼鉴赏家', tone: 'success' }
+];
+
+const RHYTHM_ARCHETYPES: ReadonlyArray<{
+    period: ReadingRhythmPeriod;
+    minShare: number;
+    id: string;
+    label: string;
+    windowLabel: string;
+    tone: PersonaTagTone;
+}> = [
+    {
+        period: 'night',
+        minShare: 0.35,
+        id: 'night-owl',
+        label: '深夜刷站人',
+        windowLabel: '23:00–05:59',
+        tone: 'purple'
+    },
+    {
+        period: 'morning',
+        minShare: 0.35,
+        id: 'early-bird',
+        label: '早起卷王',
+        windowLabel: '06:00–11:59',
+        tone: 'success'
+    },
+    {
+        period: 'evening',
+        minShare: 0.45,
+        id: 'evening-surfer',
+        label: '晚间冲浪手',
+        windowLabel: '18:00–22:59',
+        tone: 'info'
+    }
+];
+
+function roundShare(numerator: number, denominator: number, digits = 4): number {
+    return denominator > 0 ? Number((numerator / denominator).toFixed(digits)) : 0;
+}
+
+function createEmptyInterestProfile(
+    trackingEnabled: boolean,
+    subjectKind: 'user' | 'device' | null,
+    retentionDays: number,
+    readingRhythm: ReadingRhythmBucket[]
+): InterestProfileSummary {
     return {
-        trackingEnabled: false,
-        subjectKind: null,
+        trackingEnabled,
+        subjectKind,
         viewedCount: 0,
-        retentionDays: 0,
+        retentionDays,
         personaTags: [],
         topicTags: [],
         categories: [],
         clusters: [],
         favoriteAuthors: [],
-        readingRhythm: [],
+        readingRhythm,
         recentArticles: []
     };
+}
+
+export function createDisabledInterestProfile(): InterestProfileSummary {
+    return createEmptyInterestProfile(false, null, 0, []);
 }
 
 export function buildInterestProfileSummary(params: {
@@ -201,27 +267,16 @@ export function buildInterestProfileSummary(params: {
 
     const viewedCount = hydratedRows.length;
     if (viewedCount === 0) {
-        return {
-            trackingEnabled: true,
+        return createEmptyInterestProfile(
+            true,
             subjectKind,
-            viewedCount: 0,
             retentionDays,
-            personaTags: [],
-            topicTags: [],
-            categories: [],
-            clusters: [],
-            favoriteAuthors: [],
-            readingRhythm: [
-                { period: 'morning', count: 0, share: 0 },
-                { period: 'afternoon', count: 0, share: 0 },
-                { period: 'evening', count: 0, share: 0 },
-                { period: 'night', count: 0, share: 0 }
-            ],
-            recentArticles: []
-        };
+            RHYTHM_PERIODS.map(period => ({ period, count: 0, share: 0 }))
+        );
     }
 
     const rowById = new Map<string, RecommendationArticleRow>();
+    const topicsByArticleId = new Map<string, Array<{ tag: string; boost: number }>>();
     const weightById = new Map<string, number>();
     const categoryStats = new Map<ArticleCategory, { count: number; weight: number }>();
     const topicStats = new Map<string, { count: number; score: number }>();
@@ -251,7 +306,9 @@ export function buildInterestProfileSummary(params: {
             categoryStats.set(row.category, { count: 1, weight: factor });
         }
 
-        for (const { tag, boost } of extractArticleTopics(row)) {
+        const articleTopics = extractArticleTopics(row);
+        topicsByArticleId.set(row.id, articleTopics);
+        for (const { tag, boost } of articleTopics) {
             const existingTopic = topicStats.get(tag);
             const delta = factor * boost;
             if (existingTopic) {
@@ -299,7 +356,7 @@ export function buildInterestProfileSummary(params: {
         .map(([category, stat]) => ({
             category,
             count: stat.count,
-            share: totalWeight > 0 ? Number((stat.weight / totalWeight).toFixed(4)) : 0
+            share: roundShare(stat.weight, totalWeight)
         }))
         .sort((a, b) => b.share - a.share || b.count - a.count || a.category - b.category);
 
@@ -312,7 +369,7 @@ export function buildInterestProfileSummary(params: {
         tag: item.tag,
         count: item.count,
         score: Number(item.score.toFixed(3)),
-        share: maxTopicScore > 0 ? Number((item.score / maxTopicScore).toFixed(4)) : 0
+        share: roundShare(item.score, maxTopicScore)
     }));
 
     const totalClusterWeight = clusters.reduce((sum, c) => sum + c.weight, 0);
@@ -328,7 +385,7 @@ export function buildInterestProfileSummary(params: {
             for (const row of memberRows) {
                 const w = weightById.get(row.id) ?? 1;
                 clusterCatWeights.set(row.category, (clusterCatWeights.get(row.category) ?? 0) + w);
-                for (const { tag, boost } of extractArticleTopics(row)) {
+                for (const { tag, boost } of topicsByArticleId.get(row.id) ?? []) {
                     clusterTopicScores.set(tag, (clusterTopicScores.get(tag) ?? 0) + w * boost);
                 }
             }
@@ -357,10 +414,7 @@ export function buildInterestProfileSummary(params: {
             return {
                 label,
                 weight: Number(cluster.weight.toFixed(3)),
-                share:
-                    totalClusterWeight > 0
-                        ? Number((cluster.weight / totalClusterWeight).toFixed(4))
-                        : 0,
+                share: roundShare(cluster.weight, totalClusterWeight),
                 dominantCategory,
                 keywords,
                 sampleArticles: memberRows.slice(0, 3).map(row => ({
@@ -382,11 +436,10 @@ export function buildInterestProfileSummary(params: {
 
     const rhythmTotal =
         rhythmCounts.morning + rhythmCounts.afternoon + rhythmCounts.evening + rhythmCounts.night;
-    const periods: ReadingRhythmPeriod[] = ['morning', 'afternoon', 'evening', 'night'];
-    const readingRhythm: ReadingRhythmBucket[] = periods.map(period => ({
+    const readingRhythm: ReadingRhythmBucket[] = RHYTHM_PERIODS.map(period => ({
         period,
         count: rhythmCounts[period],
-        share: rhythmTotal > 0 ? Number((rhythmCounts[period] / rhythmTotal).toFixed(4)) : 0
+        share: roundShare(rhythmCounts[period], rhythmTotal)
     }));
 
     const personaTags = buildPersonaTags({
@@ -475,62 +528,18 @@ function buildPersonaTags(input: {
             description: `题解与算法·理论类阅读权重合计占 ${pct(hardcoreShare)}`,
             tone: 'primary'
         });
-    } else if (catShare(2) >= 0.35) {
-        tags.push({
-            id: 'solution-hunter',
-            label: '题解考古学家',
-            description: `题解类文章权重占 ${pct(catShare(2))}`,
-            tone: 'warning'
-        });
-    } else if (catShare(4) >= 0.3) {
-        tags.push({
-            id: 'algorithm-theorist',
-            label: '算法理论派',
-            description: `算法·理论类文章权重占 ${pct(catShare(4))}`,
-            tone: 'primary'
-        });
-    } else if (catShare(3) >= 0.25) {
-        tags.push({
-            id: 'tech-geek',
-            label: '工程极客',
-            description: `科技·工程类文章权重占 ${pct(catShare(3))}`,
-            tone: 'info'
-        });
-    } else if (catShare(8) >= 0.3) {
-        tags.push({
-            id: 'gossip-regular',
-            label: '洛谷茶馆常客',
-            description: `闲话类文章权重占 ${pct(catShare(8))}`,
-            tone: 'purple'
-        });
-    } else if (catShare(5) >= 0.25) {
-        tags.push({
-            id: 'travelogue-fan',
-            label: '游记收藏家',
-            description: `生活·游记类文章权重占 ${pct(catShare(5))}`,
-            tone: 'success'
-        });
-    } else if (catShare(1) >= 0.3) {
-        tags.push({
-            id: 'record-watcher',
-            label: '日记观察员',
-            description: `个人记录类文章权重占 ${pct(catShare(1))}`,
-            tone: 'info'
-        });
-    } else if (catShare(6) >= 0.2) {
-        tags.push({
-            id: 'study-grinder',
-            label: '文化课卷王',
-            description: `学习·文化课类文章权重占 ${pct(catShare(6))}`,
-            tone: 'purple'
-        });
-    } else if (catShare(7) >= 0.2) {
-        tags.push({
-            id: 'leisure-reader',
-            label: '摸鱼鉴赏家',
-            description: `休闲·娱乐类文章权重占 ${pct(catShare(7))}`,
-            tone: 'success'
-        });
+    } else {
+        const matchedArchetype = CATEGORY_ARCHETYPES.find(
+            item => catShare(item.category) >= item.minShare
+        );
+        if (matchedArchetype) {
+            tags.push({
+                id: matchedArchetype.id,
+                label: matchedArchetype.label,
+                description: `${CATEGORY_LABELS[matchedArchetype.category]}类文章权重占 ${pct(catShare(matchedArchetype.category))}`,
+                tone: matchedArchetype.tone
+            });
+        }
     }
 
     // 2. Semantic interest cluster shape / breadth
@@ -561,26 +570,15 @@ function buildPersonaTags(input: {
     if (viewedCount >= 4) {
         const rhythmShare = (period: ReadingRhythmPeriod) =>
             readingRhythm.find(item => item.period === period)?.share ?? 0;
-        if (rhythmShare('night') >= 0.35) {
+        const matchedRhythm = RHYTHM_ARCHETYPES.find(
+            item => rhythmShare(item.period) >= item.minShare
+        );
+        if (matchedRhythm) {
             tags.push({
-                id: 'night-owl',
-                label: '深夜刷站人',
-                description: `北京时间 23:00–05:59 阅读占 ${pct(rhythmShare('night'))}`,
-                tone: 'purple'
-            });
-        } else if (rhythmShare('morning') >= 0.35) {
-            tags.push({
-                id: 'early-bird',
-                label: '早起卷王',
-                description: `北京时间 06:00–11:59 阅读占 ${pct(rhythmShare('morning'))}`,
-                tone: 'success'
-            });
-        } else if (rhythmShare('evening') >= 0.45) {
-            tags.push({
-                id: 'evening-surfer',
-                label: '晚间冲浪手',
-                description: `北京时间 18:00–22:59 阅读占 ${pct(rhythmShare('evening'))}`,
-                tone: 'info'
+                id: matchedRhythm.id,
+                label: matchedRhythm.label,
+                description: `北京时间 ${matchedRhythm.windowLabel} 阅读占 ${pct(rhythmShare(matchedRhythm.period))}`,
+                tone: matchedRhythm.tone
             });
         }
     }

@@ -31,7 +31,7 @@ export function isPeerStream(value: string): value is PeerStream {
 
 const UINT32_MAX = 4_294_967_295;
 const TEXT_MAX_BYTES = 65_535;
-const MEDIUMTEXT_MAX_BYTES = 16_777_215;
+export const MEDIUMTEXT_MAX_BYTES = 16_777_215;
 
 export function sha256Hex(text: string): string {
     return createHash('sha256').update(text).digest('hex');
@@ -108,98 +108,11 @@ const publishedAtSchema = instantSchema
     .nullable()
     .transform(instant => (instant === null ? null : normalizePublishTime(toUnixSeconds(instant))));
 
-export interface PeerUserItem {
-    uid: number;
-    name: string;
-    color: UserColor;
-    ccfLevel: number;
-    xcpcLevel: number;
-    badge: string | null;
-    changedAt: Micros;
-    profile: null | {
-        slogan: string | null;
-        introduction: string | null;
-        prizes: UserPrize[];
-        fetchedAt: Micros;
-    };
-}
-
-export interface PeerProfileVersionItem {
-    uid: number;
-    observedAt: Micros;
-    snapshot: ProfileSnapshotData;
-}
-
-export interface PeerArticleItem {
-    id: string;
-    title: string;
-    content: string;
-    authorId: number;
-    category: number;
-    solutionForPid: string | null;
-    upvote: number;
-    favorCount: number;
-    publishTime: number | null;
-    archivedAt: Micros;
-    checkedAt: Micros;
-}
-
-export interface PeerArticleVersionItem {
-    articleId: string;
-    observedAt: Micros;
-    title: string;
-    content: string;
-}
-
-export interface PeerComment {
-    id: number;
-    authorId: number;
-    content: string;
-    time: number;
-}
-
-export interface PeerCommentsItem {
-    articleId: string;
-    fetchedAt: Micros;
-    comments: PeerComment[];
-}
-
-export interface PeerPasteItem {
-    id: string;
-    content: string;
-    authorId: number;
-    publishTime: number | null;
-    archivedAt: Micros;
-    checkedAt: Micros;
-}
-
-export interface PeerJudgementItem {
-    uid: number;
-    name: string;
-    reason: string | null;
-    revokedPermission: number;
-    addedPermission: number;
-    time: number;
-    user: Record<string, unknown>;
-}
-
-export interface PeerItemByStream {
-    users: PeerUserItem;
-    'profile-versions': PeerProfileVersionItem;
-    articles: PeerArticleItem;
-    'article-versions': PeerArticleVersionItem;
-    comments: PeerCommentsItem;
-    pastes: PeerPasteItem;
-    judgements: PeerJudgementItem;
-}
-
-export type PeerItemSchemas = { [S in PeerStream]: z.ZodType<PeerItemByStream[S]> };
-
 /**
  * Builds the incoming item validators. `textLimit` bounds every MEDIUMTEXT value in UTF-8 bytes so
  * that one escaped row fits into one statement under the server's `max_allowed_packet`.
  */
-export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
+export function createPeerItemSchemas(textLimit: number) {
     const mediumTextSchema = bytesAtMost(Math.min(textLimit, MEDIUMTEXT_MAX_BYTES));
     const optionalTextSchema = bytesAtMost(TEXT_MAX_BYTES).nullable();
     const snapshotDetails = {
@@ -222,23 +135,21 @@ export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
             changedAt: instantSchema,
             profile: z.object({ ...profileFields, fetchedAt: secondInstantSchema }).nullable()
         })
-        .transform(
-            (item): PeerUserItem => ({
-                uid: item.uid,
-                name: item.name,
-                color: item.color as UserColor,
-                ccfLevel: item.ccfLevel,
-                xcpcLevel: item.xcpcLevel,
-                badge: item.badge === null ? null : item.badge.trim() || null,
-                changedAt: item.changedAt,
-                profile: item.profile && {
-                    slogan: item.profile.slogan || null,
-                    introduction: item.profile.introduction || null,
-                    prizes: item.profile.prizes,
-                    fetchedAt: item.profile.fetchedAt
-                }
-            })
-        );
+        .transform(item => ({
+            uid: item.uid,
+            name: item.name,
+            color: item.color as UserColor,
+            ccfLevel: item.ccfLevel,
+            xcpcLevel: item.xcpcLevel,
+            badge: item.badge === null ? null : item.badge.trim() || null,
+            changedAt: item.changedAt,
+            profile: item.profile && {
+                slogan: item.profile.slogan || null,
+                introduction: item.profile.introduction || null,
+                prizes: item.profile.prizes,
+                fetchedAt: item.profile.fetchedAt
+            }
+        }));
 
     const profileVersions = z
         .object({
@@ -250,16 +161,14 @@ export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
             message: 'snapshot.id differs from uid',
             path: ['snapshot', 'id']
         })
-        .transform(
-            (item): PeerProfileVersionItem => ({
-                uid: item.uid,
-                observedAt: item.observedAt,
-                snapshot: toPeerSnapshot({
-                    ...item.snapshot,
-                    color: item.snapshot.color as UserColor
-                })
+        .transform(item => ({
+            uid: item.uid,
+            observedAt: item.observedAt,
+            snapshot: toPeerSnapshot({
+                ...item.snapshot,
+                color: item.snapshot.color as UserColor
             })
-        );
+        }));
 
     const articles = z
         .object({
@@ -275,9 +184,7 @@ export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
             archivedAt: instantSchema,
             checkedAt: instantSchema
         })
-        .transform(
-            ({ publishedAt, ...item }): PeerArticleItem => ({ ...item, publishTime: publishedAt })
-        );
+        .transform(({ publishedAt, ...item }) => ({ ...item, publishTime: publishedAt }));
 
     const articleVersions = z.object({
         articleId: contentIdSchema,
@@ -297,14 +204,12 @@ export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
                     content: mediumTextSchema,
                     publishedAt: instantSchema
                 })
-                .transform(
-                    (comment): PeerComment => ({
-                        id: comment.id,
-                        authorId: comment.authorId,
-                        content: comment.content,
-                        time: toUnixSeconds(comment.publishedAt)
-                    })
-                )
+                .transform(comment => ({
+                    id: comment.id,
+                    authorId: comment.authorId,
+                    content: comment.content,
+                    time: toUnixSeconds(comment.publishedAt)
+                }))
         )
     });
 
@@ -317,9 +222,7 @@ export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
             archivedAt: instantSchema,
             checkedAt: instantSchema
         })
-        .transform(
-            ({ publishedAt, ...item }): PeerPasteItem => ({ ...item, publishTime: publishedAt })
-        );
+        .transform(({ publishedAt, ...item }) => ({ ...item, publishTime: publishedAt }));
 
     const judgements = z.object({
         uid: uidSchema,
@@ -341,3 +244,14 @@ export function createPeerItemSchemas(textLimit: number): PeerItemSchemas {
         judgements
     };
 }
+
+export type PeerItemSchemas = ReturnType<typeof createPeerItemSchemas>;
+export type PeerItemByStream = { [S in PeerStream]: z.output<PeerItemSchemas[S]> };
+export type PeerUserItem = PeerItemByStream['users'];
+export type PeerProfileVersionItem = PeerItemByStream['profile-versions'];
+export type PeerArticleItem = PeerItemByStream['articles'];
+export type PeerArticleVersionItem = PeerItemByStream['article-versions'];
+export type PeerCommentsItem = PeerItemByStream['comments'];
+export type PeerComment = PeerCommentsItem['comments'][number];
+export type PeerPasteItem = PeerItemByStream['pastes'];
+export type PeerJudgementItem = PeerItemByStream['judgements'];

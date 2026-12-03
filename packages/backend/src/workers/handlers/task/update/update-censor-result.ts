@@ -13,6 +13,14 @@ import { ArticleService } from '@/services/article.service';
 import { CensorshipService } from '@/services/censorship.service';
 import { PasteService } from '@/services/paste.service';
 
+const CENSOR_TARGET_CONFIG: Record<
+    CensorTarget,
+    { label: string; exists: (id: string) => Promise<boolean> }
+> = {
+    [CensorTarget.ARTICLE]: { label: 'Article', exists: id => ArticleService.articleExists(id) },
+    [CensorTarget.PASTE]: { label: 'Paste', exists: id => PasteService.pasteExists(id) }
+};
+
 export class UpdateCensorResultHandler implements TaskHandler<UpdateTask> {
     public taskType = 'update:censor';
 
@@ -20,76 +28,53 @@ export class UpdateCensorResultHandler implements TaskHandler<UpdateTask> {
         task: UpdateTask,
         job: Job<UpdateTask>
     ): Promise<WorkflowResult<TaskCommonResult>> {
-        let result: TaskCensorResult | null = null;
-
-        if (!task.payload.metadata.censorTarget) {
+        const censorTarget = task.payload.metadata.censorTarget as CensorTarget | undefined;
+        if (!censorTarget) {
             throw new UnrecoverableError(
-                `Censor target not specified for update article summary task in job ${job.id}`
+                `Censor target not specified for update censor result task in job ${job.id}`
             );
         }
 
         const childrenValues = (await job.getChildrenValues()) as ChildrenValues;
-
         if (shouldSkip(childrenValues)) {
-            return {
-                skipNextStep: true,
-                data: {}
-            };
+            return { skipNextStep: true, data: {} };
         }
 
-        result = extractUpsteamData(childrenValues, data => typeof data.rating === 'number');
+        const result: TaskCensorResult | null = extractUpsteamData(
+            childrenValues,
+            data => typeof data.rating === 'number'
+        );
         if (!result) {
             throw new UnrecoverableError(
-                `No upstream text data found for update article summary task in job ${job.id}`
+                `No upstream censor data found for update censor result task in job ${job.id}`
             );
         }
 
-        switch (task.payload.metadata.censorTarget as CensorTarget) {
-            case CensorTarget.ARTICLE: {
-                const exists = await ArticleService.articleExists(task.payload.targetId);
-                if (!exists) {
-                    throw new UnrecoverableError(
-                        `Article with ID ${task.payload.targetId} not found for job ${job.id}`
-                    );
-                }
-                const censorship = await CensorshipService.createCensorship({
-                    type: CensorTarget.ARTICLE,
-                    targetId: task.payload.targetId,
-                    rating: result.rating,
-                    category: result.category,
-                    reason: result.reason,
-                    userDisplayMessage: result.userDisplayMessage
-                });
-                await CensorshipService.saveCensorship(censorship);
-                break;
-            }
-            case CensorTarget.PASTE: {
-                const exists = await PasteService.pasteExists(task.payload.targetId);
-                if (!exists) {
-                    throw new UnrecoverableError(
-                        `Paste with ID ${task.payload.targetId} not found for job ${job.id}`
-                    );
-                }
-                const censorship = await CensorshipService.createCensorship({
-                    type: CensorTarget.PASTE,
-                    targetId: task.payload.targetId,
-                    rating: result.rating,
-                    category: result.category,
-                    reason: result.reason,
-                    userDisplayMessage: result.userDisplayMessage
-                });
-                await CensorshipService.saveCensorship(censorship);
-                break;
-            }
-            default:
-                throw new UnrecoverableError(
-                    `Unsupported censor target for update article summary task in job ${job.id}`
-                );
+        const targetConfig = Object.hasOwn(CENSOR_TARGET_CONFIG, censorTarget)
+            ? CENSOR_TARGET_CONFIG[censorTarget]
+            : undefined;
+        if (!targetConfig) {
+            throw new UnrecoverableError(
+                `Unsupported censor target for update censor result task in job ${job.id}`
+            );
         }
 
-        return {
-            skipNextStep: false,
-            data: {}
-        };
+        if (!(await targetConfig.exists(task.payload.targetId))) {
+            throw new UnrecoverableError(
+                `${targetConfig.label} with ID ${task.payload.targetId} not found for job ${job.id}`
+            );
+        }
+
+        const censorship = await CensorshipService.createCensorship({
+            type: censorTarget,
+            targetId: task.payload.targetId,
+            rating: result.rating,
+            category: result.category,
+            reason: result.reason,
+            userDisplayMessage: result.userDisplayMessage
+        });
+        await CensorshipService.saveCensorship(censorship);
+
+        return { skipNextStep: false, data: {} };
     }
 }

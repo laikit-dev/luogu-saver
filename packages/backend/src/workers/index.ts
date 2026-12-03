@@ -2,7 +2,14 @@ import { WorkerHost } from '@/workers/worker-host';
 import { TaskProcessor } from '@/workers/task-processor';
 import { PointGuard } from '@/lib/point-guard';
 import { TaskType } from '@/shared/task';
-import type { AiTask, ReadTask, SaveTask, SearchTask, UpdateTask } from '@/workers/types';
+import type {
+    AiTask,
+    ReadTask,
+    SaveTask,
+    SearchTask,
+    TaskHandler,
+    UpdateTask
+} from '@/workers/types';
 import { QUEUE_NAMES } from '@/shared/constants';
 import { logger } from '@/lib/logger';
 
@@ -33,120 +40,91 @@ import { FlowManager } from './flow-manager';
 import { WorkflowCleanupService } from '@/services/workflow-cleanup.service';
 import { ArticleService } from '@/services/article.service';
 
-function getPointGuardRate(regenerationSpeed: number, regenerationInterval: number) {
-    return (regenerationSpeed / regenerationInterval) * 1000;
+function createPointGuard(
+    key: string,
+    queueConfig: {
+        maxRequestToken: number;
+        regenerationSpeed: number;
+        regenerationInterval: number;
+    }
+) {
+    return new PointGuard(
+        key,
+        queueConfig.maxRequestToken,
+        (queueConfig.regenerationSpeed / queueConfig.regenerationInterval) * 1000
+    );
+}
+
+function createWorkerHost<T extends SaveTask | AiTask | UpdateTask | SearchTask | ReadTask>(
+    taskType: TaskType,
+    handlers: Array<TaskHandler<T>>,
+    concurrency: number,
+    pointGuard: PointGuard | null = null
+) {
+    const processor = new TaskProcessor<T>();
+    for (const handler of handlers) {
+        processor.registerHandler(handler);
+    }
+    return new WorkerHost<T>(QUEUE_NAMES[taskType], processor, pointGuard, {
+        concurrency
+    } as WorkerOptions);
 }
 
 export async function bootstrap() {
-    const saveTaskPointGuard = new PointGuard(
-        'save_task_guard',
-        config.queue.save.maxRequestToken,
-        getPointGuardRate(
-            config.queue.save.regenerationSpeed,
-            config.queue.save.regenerationInterval
+    const hosts = [
+        createWorkerHost<SaveTask>(
+            TaskType.SAVE,
+            [
+                new ArticleHandler(),
+                new PasteHandler(),
+                new CommentsHandler(),
+                new ProfileHandler(),
+                new JudgementHandler()
+            ],
+            config.queue.save.concurrencyLimit,
+            createPointGuard('save_task_guard', config.queue.save)
+        ),
+        createWorkerHost<AiTask>(
+            TaskType.LLM,
+            [new SummaryHandler(), new EmbeddingHandler(), new ChatHandler(), new CensorHandler()],
+            config.queue.ai.concurrencyLimit,
+            createPointGuard('ai_task_guard', config.queue.ai)
+        ),
+        createWorkerHost<UpdateTask>(
+            TaskType.UPDATE,
+            [
+                new UpdateArticleSummaryHandler(),
+                new UpdateArticleSummaryRebuildHandler(),
+                new UpdateArticleEmbeddingHandler(),
+                new UpdateArticleEmbeddingRebuildHandler(),
+                new UpdateCensorResultHandler(),
+                new UpdateSearchIndexHandler(),
+                new UpdateSearchReindexHandler()
+            ],
+            config.queue.update.concurrencyLimit
+        ),
+        createWorkerHost<SearchTask>(
+            TaskType.SEARCH,
+            [new ArticleSearchHandler(), new VectorSearchHandler()],
+            config.queue.search.concurrencyLimit
+        ),
+        createWorkerHost<ReadTask>(
+            TaskType.READ,
+            [new ReadTextHandler(), new ReadArticleHandler(), new ReadPasteHandler()],
+            config.queue.read.concurrencyLimit
         )
-    );
-    const saveProcessor = new TaskProcessor<SaveTask>();
-    const aiTaskPointGuard = new PointGuard(
-        'ai_task_guard',
-        config.queue.ai.maxRequestToken,
-        getPointGuardRate(config.queue.ai.regenerationSpeed, config.queue.ai.regenerationInterval)
-    );
-    const aiProcessor = new TaskProcessor<AiTask>();
-    const updateProcessor = new TaskProcessor<UpdateTask>();
-    const searchProcessor = new TaskProcessor<SearchTask>();
-    const readProcessor = new TaskProcessor<ReadTask>();
+    ];
 
-    saveProcessor.registerHandler(new ArticleHandler());
-    saveProcessor.registerHandler(new PasteHandler());
-    saveProcessor.registerHandler(new CommentsHandler());
-    saveProcessor.registerHandler(new ProfileHandler());
-    saveProcessor.registerHandler(new JudgementHandler());
-
-    aiProcessor.registerHandler(new SummaryHandler());
-    aiProcessor.registerHandler(new EmbeddingHandler());
-    aiProcessor.registerHandler(new ChatHandler());
-    aiProcessor.registerHandler(new CensorHandler());
-
-    updateProcessor.registerHandler(new UpdateArticleSummaryHandler());
-    updateProcessor.registerHandler(new UpdateArticleSummaryRebuildHandler());
-    updateProcessor.registerHandler(new UpdateArticleEmbeddingHandler());
-    updateProcessor.registerHandler(new UpdateArticleEmbeddingRebuildHandler());
-    updateProcessor.registerHandler(new UpdateCensorResultHandler());
-    updateProcessor.registerHandler(new UpdateSearchIndexHandler());
-    updateProcessor.registerHandler(new UpdateSearchReindexHandler());
-
-    searchProcessor.registerHandler(new ArticleSearchHandler());
-    searchProcessor.registerHandler(new VectorSearchHandler());
-
-    readProcessor.registerHandler(new ReadTextHandler());
-    readProcessor.registerHandler(new ReadArticleHandler());
-    readProcessor.registerHandler(new ReadPasteHandler());
-
-    const saveWorkerHost = new WorkerHost<SaveTask>(
-        QUEUE_NAMES[TaskType.SAVE],
-        saveProcessor,
-        saveTaskPointGuard,
-        {
-            concurrency: config.queue.save.concurrencyLimit
-        } as WorkerOptions
-    );
-
-    const aiWorkerHost = new WorkerHost<AiTask>(
-        QUEUE_NAMES[TaskType.LLM],
-        aiProcessor,
-        aiTaskPointGuard,
-        {
-            concurrency: config.queue.ai.concurrencyLimit
-        } as WorkerOptions
-    );
-
-    const updateWorkerHost = new WorkerHost<UpdateTask>(
-        QUEUE_NAMES[TaskType.UPDATE],
-        updateProcessor,
-        null,
-        {
-            concurrency: config.queue.update.concurrencyLimit
-        } as WorkerOptions
-    );
-    const searchWorkerHost = new WorkerHost<SearchTask>(
-        QUEUE_NAMES[TaskType.SEARCH],
-        searchProcessor,
-        null,
-        {
-            concurrency: config.queue.search.concurrencyLimit
-        } as WorkerOptions
-    );
-    const readWorkerHost = new WorkerHost<ReadTask>(
-        QUEUE_NAMES[TaskType.READ],
-        readProcessor,
-        null,
-        {
-            concurrency: config.queue.read.concurrencyLimit
-        } as WorkerOptions
-    );
-    const closeWorkers = async () => {
+    const shutdown = async () => {
         logger.info('Shutting down workers...');
         WorkflowCleanupService.stop();
         await ArticleService.stopViewCountFlusher();
-        await Promise.all([
-            saveWorkerHost.close(),
-            aiWorkerHost.close(),
-            updateWorkerHost.close(),
-            searchWorkerHost.close(),
-            readWorkerHost.close()
-        ]);
+        await Promise.all(hosts.map(host => host.close()));
+        process.exit(0);
     };
 
-    process.on('SIGINT', async () => {
-        await closeWorkers();
-        process.exit(0);
-    });
-
-    process.on('SIGTERM', async () => {
-        await closeWorkers();
-        process.exit(0);
-    });
+    process.on('SIGINT', () => void shutdown());
+    process.on('SIGTERM', () => void shutdown());
 
     FlowManager.startRecoveryInBackground();
     WorkflowCleanupService.start();

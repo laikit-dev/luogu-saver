@@ -353,7 +353,7 @@ export class PeerImportService {
         rawItems.forEach((raw, index) => {
             const result = schema.safeParse(raw);
             if (result.success) {
-                valid.push(result.data);
+                valid.push(result.data as PeerItemByStream[S]);
             } else {
                 logger.warn(
                     {
@@ -413,29 +413,18 @@ export class PeerImportService {
                     skipped: 0
                 };
                 const applier = new PageApplier(manager, context, effects);
-                switch (context.stream) {
-                    case 'users':
-                        await applier.users(items as PeerUserItem[]);
-                        break;
-                    case 'profile-versions':
-                        await applier.profileVersions(items as PeerProfileVersionItem[]);
-                        break;
-                    case 'articles':
-                        await applier.articles(items as PeerArticleItem[]);
-                        break;
-                    case 'article-versions':
-                        await applier.articleVersions(items as PeerArticleVersionItem[]);
-                        break;
-                    case 'comments':
-                        await applier.comments(items as PeerCommentsItem[]);
-                        break;
-                    case 'pastes':
-                        await applier.pastes(items as PeerPasteItem[]);
-                        break;
-                    case 'judgements':
-                        await applier.judgements(items as PeerJudgementItem[]);
-                        break;
-                }
+                const dispatch: {
+                    [K in PeerStream]: (entries: PeerItemByStream[K][]) => Promise<void>;
+                } = {
+                    users: entries => applier.users(entries),
+                    'profile-versions': entries => applier.profileVersions(entries),
+                    articles: entries => applier.articles(entries),
+                    'article-versions': entries => applier.articleVersions(entries),
+                    comments: entries => applier.comments(entries),
+                    pastes: entries => applier.pastes(entries),
+                    judgements: entries => applier.judgements(entries)
+                };
+                await dispatch[context.stream](items);
                 await manager.query(
                     `INSERT INTO peer_cursor (peer, stream, cursor_value, deferred_cursor, updated_at)
                      VALUES (?, ?, ?, NULL, NOW(6))
@@ -461,16 +450,34 @@ class PageApplier {
      * Spec Section 12.4: an absent referenced user rolls the page back the first time and makes the
      * item skipped on the retry of the same page.
      */
-    private async usersPresent(uids: number[], key: string): Promise<boolean> {
+    private async resolvePresentUsers(
+        uids: number[],
+        key: string
+    ): Promise<{ allPresent: boolean; present: Set<number> }> {
         const present = await existingUserIds(this.manager, uids);
         const missing = [...new Set(uids)].filter(uid => !present.has(uid));
-        if (missing.length === 0) return true;
+        if (missing.length === 0) return { allPresent: true, present };
         if (!this.context.skipMissingUsers) throw new PeerMissingUsersError(missing);
         logger.warn(
             { stream: this.context.stream, key, missingUids: missing },
             'Skipped peer data referencing users absent locally'
         );
-        return false;
+        return { allPresent: false, present };
+    }
+
+    private async usersPresent(uids: number[], key: string): Promise<boolean> {
+        return (await this.resolvePresentUsers(uids, key)).allPresent;
+    }
+
+    private async applySorted<T>(
+        items: readonly T[],
+        key: (item: T) => string | number,
+        applyOne: (item: T) => Promise<boolean>
+    ): Promise<void> {
+        for (const item of sortedBy(items, key)) {
+            if (await applyOne(item)) this.effects.applied++;
+            else this.effects.skipped++;
+        }
     }
 
     // -------------------------------------------------------------------------------- users
@@ -718,10 +725,11 @@ class PageApplier {
     // ----------------------------------------------------------------------------- articles
 
     async articles(items: PeerArticleItem[]): Promise<void> {
-        for (const item of sortedBy(items, entry => entry.id)) {
-            if (await this.article(item)) this.effects.applied++;
-            else this.effects.skipped++;
-        }
+        await this.applySorted(
+            items,
+            entry => entry.id,
+            item => this.article(item)
+        );
     }
 
     private async article(item: PeerArticleItem, known = false): Promise<boolean> {
@@ -1066,11 +1074,22 @@ class PageApplier {
                 plan.removed
             ]);
         }
-        for (const row of plan.relocated) {
+        if (plan.relocated.length > 0) {
+            const caseWhen = plan.relocated.map(() => 'WHEN ? THEN ?').join(' ');
             await execute(
                 this.manager,
-                'UPDATE article_history SET version = ?, created_at = ? WHERE id = ?',
-                [row.version, formatDbTime(row.observation.time), row.rowId]
+                `UPDATE article_history
+                 SET version = CASE id ${caseWhen} END,
+                     created_at = CASE id ${caseWhen} END
+                 WHERE id IN (?)`,
+                [
+                    ...plan.relocated.flatMap(row => [row.rowId, row.version]),
+                    ...plan.relocated.flatMap(row => [
+                        row.rowId,
+                        formatDbTime(row.observation.time)
+                    ]),
+                    plan.relocated.map(row => row.rowId)
+                ]
             );
         }
         const renumbered = plan.retained.filter(row => row.oldVersion !== row.newVersion);
@@ -1091,10 +1110,11 @@ class PageApplier {
     // ----------------------------------------------------------------------------- comments
 
     async comments(items: PeerCommentsItem[]): Promise<void> {
-        for (const item of sortedBy(items, entry => entry.articleId)) {
-            if (await this.commentsItem(item)) this.effects.applied++;
-            else this.effects.skipped++;
-        }
+        await this.applySorted(
+            items,
+            entry => entry.articleId,
+            item => this.commentsItem(item)
+        );
     }
 
     private async commentsItem(item: PeerCommentsItem): Promise<boolean> {
@@ -1130,10 +1150,14 @@ class PageApplier {
         );
 
         let inserted: PeerComment[] = merged.inserted;
-        const authorIds = inserted.map(comment => comment.authorId);
-        if (!(await this.usersPresent(authorIds, item.articleId))) {
-            const present = await existingUserIds(this.manager, authorIds);
-            inserted = inserted.filter(comment => present.has(comment.authorId));
+        if (inserted.length > 0) {
+            const { allPresent, present } = await this.resolvePresentUsers(
+                inserted.map(comment => comment.authorId),
+                item.articleId
+            );
+            if (!allPresent) {
+                inserted = inserted.filter(comment => present.has(comment.authorId));
+            }
         }
 
         for (const batch of batchByBytes(
@@ -1157,11 +1181,27 @@ class PageApplier {
                 ]
             );
         }
-        for (const comment of merged.contentUpdated) {
-            await execute(this.manager, 'UPDATE article_comment SET content = ? WHERE id = ?', [
-                comment.content,
-                comment.id
-            ]);
+        // Deduplicate by comment ID keeping the last entry so batched CASE updates preserve
+        // last-wins semantics across duplicate IDs in a single payload.
+        const dedupedContentUpdated =
+            merged.contentUpdated.length > 1
+                ? [...new Map(merged.contentUpdated.map(c => [c.id, c])).values()]
+                : merged.contentUpdated;
+        for (const batch of batchByBytes(
+            dedupedContentUpdated,
+            comment => Buffer.byteLength(comment.content, 'utf8'),
+            this.context.limits.statementBudget
+        )) {
+            await execute(
+                this.manager,
+                `UPDATE article_comment
+                 SET content = CASE id ${batch.map(() => 'WHEN ? THEN ?').join(' ')} END
+                 WHERE id IN (?)`,
+                [
+                    ...batch.flatMap(comment => [comment.id, comment.content]),
+                    batch.map(comment => comment.id)
+                ]
+            );
         }
 
         // An article absent locally has no row to hold `fetchedAt`; it is discarded.
@@ -1179,10 +1219,11 @@ class PageApplier {
     // ------------------------------------------------------------------------------- pastes
 
     async pastes(items: PeerPasteItem[]): Promise<void> {
-        for (const item of sortedBy(items, entry => entry.id)) {
-            if (await this.paste(item)) this.effects.applied++;
-            else this.effects.skipped++;
-        }
+        await this.applySorted(
+            items,
+            entry => entry.id,
+            item => this.paste(item)
+        );
     }
 
     private async paste(item: PeerPasteItem, known = false): Promise<boolean> {
@@ -1344,5 +1385,6 @@ class PageApplier {
             'UPDATE judgement_fetch_log SET new_record_count = ?, skipped_count = ? WHERE id = ?',
             [inserted, items.length - inserted, log.insertId]
         );
+        this.effects.cacheKeys.add('judgement:stats');
     }
 }

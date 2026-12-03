@@ -8,6 +8,7 @@ import type { Article } from '@/entities/article';
 import type { ArticleCategory } from '@/shared/article';
 import type { User } from '@/entities/user';
 import { sampleWithoutReplacement } from '@/utils/array';
+import { sliceCodePoints } from '@/utils/string';
 import {
     buildInterestProfileSummary,
     type InterestProfileSummary,
@@ -86,17 +87,12 @@ function vectorNorm(vector: readonly number[]): number {
     return Math.sqrt(sumSq);
 }
 
-function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+function dotProduct(a: readonly number[], b: readonly number[]): number {
     let dot = 0;
-    let normASq = 0;
-    let normBSq = 0;
     for (let i = 0; i < a.length; i++) {
         dot += a[i] * b[i];
-        normASq += a[i] * a[i];
-        normBSq += b[i] * b[i];
     }
-    const denom = Math.sqrt(normASq) * Math.sqrt(normBSq);
-    return denom > 0 ? dot / denom : 0;
+    return dot;
 }
 
 function computeHydrationTarget(count: number): number {
@@ -104,8 +100,7 @@ function computeHydrationTarget(count: number): number {
 }
 
 function buildSummaryPreview(summary?: string | null): string {
-    const text = summary?.trim() || '';
-    return Array.from(text).slice(0, SUMMARY_MAX_CHARS).join('');
+    return sliceCodePoints(summary?.trim() || '', SUMMARY_MAX_CHARS);
 }
 
 /**
@@ -236,14 +231,21 @@ export class RecommendationService {
         }
 
         const dimension = validVectors[0].vector.length;
-        const clusters: Array<{ sum: number[]; weight: number; articleIds: string[] }> = [];
+        const clusters: Array<{
+            sum: number[];
+            norm: number;
+            weight: number;
+            articleIds: string[];
+        }> = [];
         let factor = 1;
 
         for (const { articleId, vector } of validVectors) {
+            const vecNorm = vectorNorm(vector);
             let bestIndex = -1;
             let bestSimilarity = -Infinity;
             for (let i = 0; i < clusters.length; i++) {
-                const sim = cosineSimilarity(clusters[i].sum, vector);
+                const denom = clusters[i].norm * vecNorm;
+                const sim = denom > 0 ? dotProduct(clusters[i].sum, vector) / denom : 0;
                 if (sim > bestSimilarity) {
                     bestSimilarity = sim;
                     bestIndex = i;
@@ -258,6 +260,7 @@ export class RecommendationService {
                 for (let j = 0; j < dimension; j++) {
                     target.sum[j] += vector[j] * factor;
                 }
+                target.norm = vectorNorm(target.sum);
                 target.weight += factor;
                 target.articleIds.push(articleId);
             } else {
@@ -265,17 +268,21 @@ export class RecommendationService {
                 for (let j = 0; j < dimension; j++) {
                     sum[j] = vector[j] * factor;
                 }
-                clusters.push({ sum, weight: factor, articleIds: [articleId] });
+                clusters.push({
+                    sum,
+                    norm: vecNorm * factor,
+                    weight: factor,
+                    articleIds: [articleId]
+                });
             }
             factor *= config.recommendation.decayFactor;
         }
 
         const normalizedClusters = clusters
             .map(cluster => {
-                const norm = vectorNorm(cluster.sum);
-                if (norm <= 0) return null;
+                if (cluster.norm <= 0) return null;
                 return {
-                    vector: cluster.sum.map(value => value / norm),
+                    vector: cluster.sum.map(value => value / cluster.norm),
                     weight: cluster.weight,
                     articleIds: cluster.articleIds
                 };
@@ -565,6 +572,11 @@ export class RecommendationService {
         );
         const chosenSourceByCardId = new Map<string, string>();
 
+        const sourceNorms = new Map<string, number>();
+        for (const [id, vec] of viewedVectorByArticleId) {
+            sourceNorms.set(id, vectorNorm(vec));
+        }
+
         for (const card of vectorCards) {
             const clusterIdx = clusterIndexByArticleId.get(card.id);
             if (clusterIdx === undefined) continue;
@@ -574,11 +586,13 @@ export class RecommendationService {
             const cardVector = recommendedVectors.get(card.id);
             let bestSourceId = cluster.articleIds[0];
             if (cardVector && cardVector.length > 0) {
+                const cardNorm = vectorNorm(cardVector);
                 let bestSimilarity = -Infinity;
                 for (const sourceId of cluster.articleIds) {
                     const sourceVector = viewedVectorByArticleId.get(sourceId);
                     if (!sourceVector || sourceVector.length !== cardVector.length) continue;
-                    const similarity = cosineSimilarity(cardVector, sourceVector);
+                    const denom = cardNorm * (sourceNorms.get(sourceId) ?? 0);
+                    const similarity = denom > 0 ? dotProduct(cardVector, sourceVector) / denom : 0;
                     if (similarity > bestSimilarity) {
                         bestSimilarity = similarity;
                         bestSourceId = sourceId;
@@ -635,76 +649,60 @@ export class RecommendationService {
             count,
             strictExcluded.size
         );
+        const buildPersonalizedPools = (
+            excluded: ReadonlySet<string>,
+            budget: number,
+            recycle: boolean
+        ): { pools: MixPool[]; randomCount: number } => {
+            const vectorCandidates = vectorPool.filter(id => !excluded.has(id));
+            const hotCandidates = hotPool.filter(id => !excluded.has(id));
+            const randomCandidates = sampleWithoutReplacement(
+                recentPool,
+                Math.max(budget * 2, 40),
+                excluded
+            );
+            if (recycle || vectorCandidates.length > 0) {
+                const vectorQuota = Math.ceil(budget * 0.6);
+                const hotQuota = Math.ceil(budget * 0.25);
+                return {
+                    pools: [
+                        { reason: 'vector', ids: vectorCandidates, quota: vectorQuota },
+                        { reason: 'hot', ids: hotCandidates, quota: hotQuota },
+                        {
+                            reason: 'random',
+                            ids: randomCandidates,
+                            quota: recycle ? budget : Math.max(0, budget - vectorQuota - hotQuota)
+                        }
+                    ],
+                    randomCount: randomCandidates.length
+                };
+            }
+            const hotQuota = Math.ceil(budget * 0.5);
+            return {
+                pools: [
+                    { reason: 'hot', ids: hotCandidates, quota: hotQuota },
+                    {
+                        reason: 'random',
+                        ids: randomCandidates,
+                        quota: Math.max(0, budget - hotQuota)
+                    }
+                ],
+                randomCount: randomCandidates.length
+            };
+        };
+
         const targetCount = computeHydrationTarget(count);
-        const vectorCandidates = vectorPool.filter(id => !strictExcluded.has(id));
-        const hotCandidates = hotPool.filter(id => !strictExcluded.has(id));
-        const randomCandidates = sampleWithoutReplacement(
-            recentPool,
-            Math.max(targetCount * 2, 40),
-            strictExcluded
-        );
-
-        const pools: MixPool[] =
-            vectorCandidates.length > 0
-                ? (() => {
-                      const vectorQuota = Math.ceil(targetCount * 0.6);
-                      const hotQuota = Math.ceil(targetCount * 0.25);
-                      return [
-                          { reason: 'vector', ids: vectorCandidates, quota: vectorQuota },
-                          { reason: 'hot', ids: hotCandidates, quota: hotQuota },
-                          {
-                              reason: 'random',
-                              ids: randomCandidates,
-                              quota: Math.max(0, targetCount - vectorQuota - hotQuota)
-                          }
-                      ];
-                  })()
-                : (() => {
-                      const hotQuota = Math.ceil(targetCount * 0.5);
-                      return [
-                          { reason: 'hot', ids: hotCandidates, quota: hotQuota },
-                          {
-                              reason: 'random',
-                              ids: randomCandidates,
-                              quota: Math.max(0, targetCount - hotQuota)
-                          }
-                      ];
-                  })();
-
+        const primary = buildPersonalizedPools(strictExcluded, targetCount, false);
         const claimed = new Set<string>();
-        let selected = mixRankedPools(pools, targetCount, claimed);
+        let selected = mixRankedPools(primary.pools, targetCount, claimed);
 
         // Soft-recycle previously recommended items only when strict candidates cannot fill the page;
         // viewed articles and client-excluded IDs remain strictly excluded.
         if (selected.length < count) {
             const recycleRemaining = targetCount - selected.length;
             const recycleExcluded = new Set<string>([...hardExcluded, ...claimed]);
-            const recycled = mixRankedPools(
-                [
-                    {
-                        reason: 'vector',
-                        ids: vectorPool.filter(id => !recycleExcluded.has(id)),
-                        quota: Math.ceil(recycleRemaining * 0.6)
-                    },
-                    {
-                        reason: 'hot',
-                        ids: hotPool.filter(id => !recycleExcluded.has(id)),
-                        quota: Math.ceil(recycleRemaining * 0.25)
-                    },
-                    {
-                        reason: 'random',
-                        ids: sampleWithoutReplacement(
-                            recentPool,
-                            Math.max(recycleRemaining * 2, 40),
-                            recycleExcluded
-                        ),
-                        quota: recycleRemaining
-                    }
-                ],
-                recycleRemaining,
-                claimed
-            );
-            selected = [...selected, ...recycled];
+            const recycle = buildPersonalizedPools(recycleExcluded, recycleRemaining, true);
+            selected = [...selected, ...mixRankedPools(recycle.pools, recycleRemaining, claimed)];
         }
 
         const hydrated = await this.hydrateCandidates(selected, count);
@@ -725,7 +723,7 @@ export class RecommendationService {
                 clusters: interestProfiles.length,
                 vL: vectorPool.length,
                 hL: hotPool.length,
-                rL: randomCandidates.length,
+                rL: primary.randomCount,
                 recommendation: returnedIds
             },
             `Personalized recommendations`
@@ -870,10 +868,12 @@ export class RecommendationService {
                     sameAuthor: candidate.sameAuthor
                 });
             }
-            logger.debug(
-                { articleId: candidate.id, title: candidate.title, similarity },
-                `Title similarity check`
-            );
+            if (logger.isLevelEnabled?.('debug')) {
+                logger.debug(
+                    { articleId: candidate.id, title: candidate.title, similarity },
+                    `Title similarity check`
+                );
+            }
         }
 
         titleMatches.sort(

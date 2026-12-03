@@ -8,7 +8,9 @@ const state = vi.hoisted(() => {
         nextId: 0,
         onCount: undefined as (() => Promise<void>) | undefined,
         commandError: undefined as Error | undefined,
-        unwatchError: undefined as Error | undefined
+        unwatchError: undefined as Error | undefined,
+        pipelineWatchError: undefined as Error | undefined,
+        pipelineEvalError: undefined as Error | undefined
     };
     const changeCount = (key: string, count: number) => {
         counts.set(key, count);
@@ -32,6 +34,47 @@ const state = vi.hoisted(() => {
             const snapshot = keys.reduce((sum, key) => sum + (counts.get(key) || 0), 0);
             await control.onCount?.();
             return snapshot;
+        }
+        pipeline() {
+            let watchedKeys: string[] = [];
+            let evalArgs: [string, number, ...string[]] | null = null;
+            const chain = {
+                watch: (...keys: string[]) => {
+                    watchedKeys = keys;
+                    return chain;
+                },
+                eval: (script: string, keyCount: number, ...keys: string[]) => {
+                    evalArgs = [script, keyCount, ...keys];
+                    return chain;
+                },
+                exec: async () => {
+                    if (control.pipelineWatchError) {
+                        const err = control.pipelineWatchError;
+                        control.pipelineWatchError = undefined;
+                        return [
+                            [err, null],
+                            [null, 0]
+                        ];
+                    }
+                    await this.watch(...watchedKeys);
+                    if (control.pipelineEvalError) {
+                        const err = control.pipelineEvalError;
+                        control.pipelineEvalError = undefined;
+                        return [
+                            [null, 'OK'],
+                            [err, null]
+                        ];
+                    }
+                    const count = evalArgs
+                        ? await this.eval(evalArgs[0], evalArgs[1], ...evalArgs.slice(2))
+                        : 0;
+                    return [
+                        [null, 'OK'],
+                        [null, count]
+                    ];
+                }
+            };
+            return chain;
         }
         disconnect() {
             this.status = 'end';
@@ -153,6 +196,8 @@ beforeEach(() => {
     state.control.onCount = undefined;
     state.control.commandError = undefined;
     state.control.unwatchError = undefined;
+    state.control.pipelineWatchError = undefined;
+    state.control.pipelineEvalError = undefined;
 });
 
 describe('reserved queue admission', () => {
@@ -263,6 +308,23 @@ describe('reserved queue admission', () => {
         expect(state.counts.get('save:prioritized')).toBe(1);
         expect(state.counts.get('ai:prioritized')).toBe(2);
         await Promise.all([save.close(), ai.close()]);
+    });
+
+    it('propagates pipelined watch/eval errors and cleans up watched keys', async () => {
+        const queue = new TypedQueue('save', 1, 0);
+        state.control.pipelineWatchError = new Error('Pipeline WATCH failed');
+        await expect(
+            queue.add('guest', {}, { priority: WORKFLOW_PRIORITY.ANONYMOUS })
+        ).rejects.toThrow('Pipeline WATCH failed');
+
+        state.control.pipelineEvalError = new Error('Pipeline EVAL failed');
+        await expect(
+            queue.add('guest', {}, { priority: WORKFLOW_PRIORITY.ANONYMOUS })
+        ).rejects.toThrow('Pipeline EVAL failed');
+
+        await queue.add('guest', {}, { priority: WORKFLOW_PRIORITY.ANONYMOUS });
+        expect(state.counts.get('save:prioritized')).toBe(1);
+        await queue.close();
     });
 });
 

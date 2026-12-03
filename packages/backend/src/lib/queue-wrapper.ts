@@ -57,6 +57,13 @@ class CapacityQueue extends Queue {
         return CapacityJob;
     }
 
+    private getLimit(priority?: number): number {
+        return (
+            this.maxQueueLength +
+            (priority === WORKFLOW_PRIORITY.AUTHENTICATED ? this.extraCapacity : 0)
+        );
+    }
+
     async addWithCapacity(
         priority: number | undefined,
         enqueue: (transaction: IRedisTransaction) => Promise<string>
@@ -96,16 +103,29 @@ class CapacityQueue extends Queue {
                 this.keys.prioritized,
                 this.keys['waiting-children']
             ];
-            const limit =
-                this.maxQueueLength +
-                (priority === WORKFLOW_PRIORITY.AUTHENTICATED ? this.extraCapacity : 0);
+            const limit = this.getLimit(priority);
 
             // WATCH is connection-scoped; local serialization prevents one caller clearing another's watch.
             for (;;) {
-                await admission.raw.watch(...keys);
-                const pending = Number(
-                    await admission.raw.eval(PENDING_COUNT_SCRIPT, keys.length, ...keys)
-                );
+                let pending: number;
+                if (typeof admission.raw.pipeline === 'function') {
+                    const pipeRes = await admission.raw
+                        .pipeline()
+                        .watch(...keys)
+                        .eval(PENDING_COUNT_SCRIPT, keys.length, ...keys)
+                        .exec();
+                    if (!pipeRes) throw new Error('Redis pipeline failed during queue admission');
+                    const [watchErr] = pipeRes[0];
+                    if (watchErr) throw watchErr;
+                    const [evalErr, countVal] = pipeRes[1];
+                    if (evalErr) throw evalErr;
+                    pending = Number(countVal);
+                } else {
+                    await admission.raw.watch(...keys);
+                    pending = Number(
+                        await admission.raw.eval(PENDING_COUNT_SCRIPT, keys.length, ...keys)
+                    );
+                }
                 if (pending + 1 > limit) {
                     throw new Error('Queue is full. Please try again later.');
                 }

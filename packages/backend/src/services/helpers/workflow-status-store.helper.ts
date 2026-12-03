@@ -1,8 +1,7 @@
 import { Workflow } from '@/entities/workflow';
 import { In, Not } from 'typeorm';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
-
-const TERMINAL_WORKFLOW_STATUSES = ['completed', 'failed', 'expired'];
+import { TERMINAL_WORKFLOW_STATUSES } from '@/services/helpers/workflow-shared.helper';
 
 export class WorkflowStatusStore {
     static async updateById(id: string, status: string): Promise<string | null> {

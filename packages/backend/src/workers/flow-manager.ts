@@ -9,14 +9,18 @@ import { TaskStatus } from '@/shared/task';
 import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
 import { WorkflowScheduler } from '@/services/workflow-scheduler.service';
 import { WorkflowStatusStore } from '@/services/helpers/workflow-status-store.helper';
+import {
+    getResultKeys,
+    getTaskStatusCounts,
+    TERMINAL_TASK_STATUS_SET,
+    TERMINAL_WORKFLOW_STATUS_SET
+} from '@/services/helpers/workflow-shared.helper';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { TaskService } from '@/services/task.service';
 import { WorkflowCleanupService } from '@/services/workflow-cleanup.service';
+import { runWithConcurrency } from '@/utils/concurrency';
 import { normalizeErrorReason } from '@/utils/error-reason';
 import { Job } from 'bullmq';
-
-const TERMINAL_WORKFLOW_STATUSES = ['completed', 'failed', 'expired'];
-const TERMINAL_TASK_STATUSES = [TaskStatus.COMPLETED, TaskStatus.FAILED];
 
 export class FlowManager {
     private static recoveryRunning = false;
@@ -34,7 +38,7 @@ export class FlowManager {
                     taskName,
                     track: job.data.track === true,
                     report: job.data.report === true,
-                    resultKeys: this.getResultKeys(returnvalue?.__result)
+                    resultKeys: getResultKeys(returnvalue?.__result)
                 },
                 'Workflow task completion received'
             );
@@ -63,7 +67,7 @@ export class FlowManager {
                     track: job.data.track === true,
                     report: job.data.report === true,
                     changed,
-                    resultKeys: this.getResultKeys(returnvalue?.__result),
+                    resultKeys: getResultKeys(returnvalue?.__result),
                     dispatchedTaskIds
                 },
                 'Workflow task completion processed'
@@ -120,26 +124,32 @@ export class FlowManager {
             await Workflow.transaction(async transactionalEntityManager => {
                 const workflow = await transactionalEntityManager.findOne(Workflow, {
                     where: { id: workflowId },
+                    select: ['id', 'result'],
                     lock: { mode: 'pessimistic_write' }
                 });
                 if (workflow) {
-                    const currentResult = workflow.result
-                        ? JSON.parse(JSON.stringify(workflow.result))
-                        : {};
-                    currentResult[taskName] = {
-                        result: result.__result,
-                        name: result.__name
+                    const currentResult = {
+                        ...(workflow.result && typeof workflow.result === 'object'
+                            ? workflow.result
+                            : {}),
+                        [taskName]: {
+                            result: result.__result,
+                            name: result.__name
+                        }
                     };
-                    workflow.result = currentResult;
                     logger.debug(
                         {
                             workflowId,
                             taskName,
-                            resultKeys: this.getResultKeys(result.__result)
+                            resultKeys: getResultKeys(result.__result)
                         },
                         'Updating workflow result'
                     );
-                    await transactionalEntityManager.save(workflow);
+                    await transactionalEntityManager.update(
+                        Workflow,
+                        { id: workflowId },
+                        { result: currentResult }
+                    );
                 }
             });
         } catch (err) {
@@ -148,7 +158,12 @@ export class FlowManager {
         }
     }
 
-    static async updateWorkflowStatus(workflowId: string, status: string, reason?: string) {
+    static async updateWorkflowStatus(
+        workflowId: string,
+        status: string,
+        reason?: string,
+        knownTaskIds?: string[]
+    ) {
         const normalizedReason = reason === undefined ? undefined : normalizeErrorReason(reason);
         try {
             const storedStatus = await WorkflowStatusStore.updateById(workflowId, status);
@@ -158,7 +173,7 @@ export class FlowManager {
                     { workflowId, status, reason: normalizedReason },
                     'Workflow status updated'
                 );
-                if (TERMINAL_WORKFLOW_STATUSES.includes(status)) {
+                if (TERMINAL_WORKFLOW_STATUS_SET.has(status)) {
                     try {
                         await getServiceRepository<WorkflowDeduplication>(
                             WorkflowDeduplication
@@ -169,14 +184,15 @@ export class FlowManager {
                             'Failed to release workflow deduplication key'
                         );
                     }
-                    void WorkflowCleanupService.cleanupRuntimeForWorkflow(workflowId).catch(
-                        error => {
-                            logger.error(
-                                { err: error, workflowId, status },
-                                'Failed to clean workflow runtime keys after terminal status update'
-                            );
-                        }
-                    );
+                    void WorkflowCleanupService.cleanupRuntimeForWorkflow(
+                        workflowId,
+                        knownTaskIds
+                    ).catch(error => {
+                        logger.error(
+                            { err: error, workflowId, status },
+                            'Failed to clean workflow runtime keys after terminal status update'
+                        );
+                    });
                 }
             } else {
                 logger.debug(
@@ -256,7 +272,7 @@ export class FlowManager {
                     'Workflow recovery batch started'
                 );
 
-                await this.runWithConcurrency(batch, recoveryConfig.concurrency, async workflow => {
+                await runWithConcurrency(batch, recoveryConfig.concurrency, async workflow => {
                     try {
                         await this.recoverWorkflow(workflow);
                         recoveredCount += 1;
@@ -308,7 +324,7 @@ export class FlowManager {
             {
                 workflowId: workflow.id,
                 taskCount: taskRows.length,
-                ...this.getTaskStatusCounts(taskRows)
+                ...getTaskStatusCounts(taskRows)
             },
             'Recovering workflow'
         );
@@ -316,7 +332,7 @@ export class FlowManager {
         await WorkflowRuntimeStore.rebuildRuntimeFromRows(workflow, taskRows);
 
         for (const task of taskRows) {
-            if (TERMINAL_TASK_STATUSES.includes(task.status)) continue;
+            if (TERMINAL_TASK_STATUS_SET.has(task.status)) continue;
 
             const queueName = QUEUE_NAMES[task.type];
             if (!queueName) continue;
@@ -377,15 +393,16 @@ export class FlowManager {
         const latestTaskRows = await getServiceRepository<Task>(Task).find({
             where: { workflowId: workflow.id }
         });
+        const latestTaskIds = latestTaskRows.map(task => task.id);
         if (latestTaskRows.some(task => task.status === TaskStatus.FAILED)) {
             logger.info(
                 {
                     workflowId: workflow.id,
-                    ...this.getTaskStatusCounts(latestTaskRows)
+                    ...getTaskStatusCounts(latestTaskRows)
                 },
                 'Workflow recovery detected failed workflow'
             );
-            await this.updateWorkflowStatus(workflow.id, 'failed');
+            await this.updateWorkflowStatus(workflow.id, 'failed', undefined, latestTaskIds);
             return;
         }
 
@@ -393,11 +410,11 @@ export class FlowManager {
             logger.info(
                 {
                     workflowId: workflow.id,
-                    ...this.getTaskStatusCounts(latestTaskRows)
+                    ...getTaskStatusCounts(latestTaskRows)
                 },
                 'Workflow recovery detected completed workflow'
             );
-            await this.updateWorkflowStatus(workflow.id, 'completed');
+            await this.updateWorkflowStatus(workflow.id, 'completed', undefined, latestTaskIds);
             return;
         }
 
@@ -409,7 +426,7 @@ export class FlowManager {
             {
                 workflowId: workflow.id,
                 dispatchedTaskIds,
-                ...this.getTaskStatusCounts(latestTaskRows)
+                ...getTaskStatusCounts(latestTaskRows)
             },
             'Workflow recovery completed for active workflow'
         );
@@ -423,16 +440,17 @@ export class FlowManager {
         });
 
         if (taskRows.length === 0) return;
+        const taskIds = taskRows.map(task => task.id);
         if (taskRows.some(task => task.status === TaskStatus.FAILED)) {
             logger.info(
                 {
                     workflowId,
                     taskCount: taskRows.length,
-                    ...this.getTaskStatusCounts(taskRows)
+                    ...getTaskStatusCounts(taskRows)
                 },
                 'Workflow completion check detected failed task'
             );
-            await this.updateWorkflowStatus(workflowId, 'failed');
+            await this.updateWorkflowStatus(workflowId, 'failed', undefined, taskIds);
             return;
         }
         if (taskRows.every(task => task.status === TaskStatus.COMPLETED)) {
@@ -440,11 +458,11 @@ export class FlowManager {
                 {
                     workflowId,
                     taskCount: taskRows.length,
-                    ...this.getTaskStatusCounts(taskRows)
+                    ...getTaskStatusCounts(taskRows)
                 },
                 'Workflow completion check detected completed workflow'
             );
-            await this.updateWorkflowStatus(workflowId, 'completed');
+            await this.updateWorkflowStatus(workflowId, 'completed', undefined, taskIds);
             return;
         }
 
@@ -452,60 +470,9 @@ export class FlowManager {
             {
                 workflowId,
                 taskCount: taskRows.length,
-                ...this.getTaskStatusCounts(taskRows)
+                ...getTaskStatusCounts(taskRows)
             },
             'Workflow completion check remains active'
-        );
-    }
-
-    private static getResultKeys(result: any) {
-        if (!result || typeof result !== 'object') return [];
-        return Object.keys(result);
-    }
-
-    private static getTaskStatusCounts(taskRows: Array<Pick<Task, 'status'>>) {
-        const counts = {
-            pendingCount: 0,
-            processingCount: 0,
-            completedCount: 0,
-            failedCount: 0
-        };
-
-        for (const task of taskRows) {
-            switch (task.status) {
-                case TaskStatus.PENDING:
-                    counts.pendingCount += 1;
-                    break;
-                case TaskStatus.PROCESSING:
-                    counts.processingCount += 1;
-                    break;
-                case TaskStatus.COMPLETED:
-                    counts.completedCount += 1;
-                    break;
-                case TaskStatus.FAILED:
-                    counts.failedCount += 1;
-                    break;
-            }
-        }
-
-        return counts;
-    }
-
-    private static async runWithConcurrency<T>(
-        items: T[],
-        concurrency: number,
-        worker: (item: T) => Promise<void>
-    ) {
-        let index = 0;
-        const workerCount = Math.min(concurrency, items.length);
-        await Promise.all(
-            Array.from({ length: workerCount }, async () => {
-                while (index < items.length) {
-                    const currentIndex = index;
-                    index += 1;
-                    await worker(items[currentIndex]);
-                }
-            })
         );
     }
 
