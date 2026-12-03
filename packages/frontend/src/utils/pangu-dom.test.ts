@@ -225,4 +225,114 @@ describe('pangu-dom', () => {
         expect(tDisplayBefore.nodeValue).toBe('前');
         expect(tDisplayAfter.nodeValue).toBe('后');
     });
+
+    it('uses pruned DOM traversal when element exposes firstChild/nextSibling without entering skipped subtrees', () => {
+        interface TreeNode {
+            nodeType: number;
+            nodeValue?: string | null;
+            tagName?: string;
+            classList?: { contains(cls: string): boolean };
+            parentElement: TreeNode | null;
+            firstChild: TreeNode | null;
+            nextSibling: TreeNode | null;
+            previousSibling: TreeNode | null;
+            textContent: string;
+        }
+
+        const makeEl = (tagName: string, classes: string[] = []): TreeNode => {
+            const set = new Set(classes);
+            return {
+                nodeType: 1,
+                tagName,
+                classList: { contains: cls => set.has(cls) },
+                parentElement: null,
+                firstChild: null,
+                nextSibling: null,
+                previousSibling: null,
+                textContent: ''
+            };
+        };
+        const makeText = (value: string): TreeNode => ({
+            nodeType: 3,
+            nodeValue: value,
+            parentElement: null,
+            firstChild: null,
+            nextSibling: null,
+            previousSibling: null,
+            textContent: value
+        });
+        const appendChildren = (parent: TreeNode, children: TreeNode[]) => {
+            parent.firstChild = children[0] ?? null;
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i]!;
+                child.parentElement = parent;
+                child.previousSibling = i > 0 ? children[i - 1]! : null;
+                child.nextSibling = i + 1 < children.length ? children[i + 1]! : null;
+            }
+        };
+
+        const root = makeEl('DIV');
+        const p = makeEl('P');
+        const t1 = makeText('使用DP和');
+        const inlineCode = makeEl('CODE');
+        const codeInner = makeText('int x=1;//中文');
+        appendChildren(inlineCode, [codeInner]);
+        const t2 = makeText('求解，或者');
+        const katex = makeEl('SPAN', ['katex']);
+        const katexInner = makeText('a_i中文');
+        appendChildren(katex, [katexInner]);
+        const t3 = makeText('即可。');
+        appendChildren(p, [t1, inlineCode, t2, katex, t3]);
+
+        const pre = makeEl('PRE');
+        const preCode = makeEl('CODE');
+        const preInner = makeText('printf("测试123");');
+        appendChildren(preCode, [preInner]);
+        appendChildren(pre, [preCode]);
+
+        // Lowercase foreign-namespace tags (`svg`, `math`) and raw-URL anchor with inline code.
+        const svg = makeEl('svg');
+        const svgText = makeText('图标SVG测试');
+        appendChildren(svg, [svgText]);
+        const math = makeEl('math');
+        const mathText = makeText('x+1测试');
+        appendChildren(math, [mathText]);
+        const rawUrlA = makeEl('A');
+        rawUrlA.textContent = 'https://example.com/foo中文';
+        const urlPrefix = makeText('https://example.com/');
+        const urlCode = makeEl('CODE');
+        const urlCodeInner = makeText('foo');
+        appendChildren(urlCode, [urlCodeInner]);
+        const urlSuffix = makeText('中文');
+        appendChildren(rawUrlA, [urlPrefix, urlCode, urlSuffix]);
+
+        appendChildren(root, [p, pre, svg, math, rawUrlA]);
+
+        applyPanguToElement(root as unknown as HTMLElement);
+
+        expect(t1.nodeValue).toBe('使用 DP 和 ');
+        expect(codeInner.nodeValue).toBe('int x=1;//中文');
+        expect(t2.nodeValue).toBe(' 求解，或者 ');
+        expect(katexInner.nodeValue).toBe('a_i中文');
+        expect(t3.nodeValue).toBe(' 即可。');
+        expect(preInner.nodeValue).toBe('printf("测试123");');
+        expect(svgText.nodeValue).toBe('图标SVG测试');
+        expect(mathText.nodeValue).toBe('x+1测试');
+        expect(urlPrefix.nodeValue).toBe('https://example.com/');
+        expect(urlSuffix.nodeValue).toBe('中文');
+
+        // Verify skipped roots (`pre`, `code`, raw-URL `a`) are left untouched when passed as root.
+        const standalonePre = makeEl('PRE');
+        const standalonePreText = makeText('测试123');
+        appendChildren(standalonePre, [standalonePreText]);
+        applyPanguToElement(standalonePre as unknown as HTMLElement);
+        expect(standalonePreText.nodeValue).toBe('测试123');
+
+        const standaloneUrl = makeEl('A');
+        standaloneUrl.textContent = 'https://example.com/测试123';
+        const standaloneUrlText = makeText('https://example.com/测试123');
+        appendChildren(standaloneUrl, [standaloneUrlText]);
+        applyPanguToElement(standaloneUrl as unknown as HTMLElement);
+        expect(standaloneUrlText.nodeValue).toBe('https://example.com/测试123');
+    });
 });

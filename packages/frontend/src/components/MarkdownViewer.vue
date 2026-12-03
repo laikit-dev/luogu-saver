@@ -20,6 +20,7 @@ import { useAutoPangu } from '@/composables/useAutoPangu';
 import { openLuoguContentLink } from '@/composables/useLuoguLinkOpenPreference';
 import { handleInPageHashClick } from '@/utils/navigation-history';
 import { applyPanguToElement } from '@/utils/pangu-dom';
+
 const props = defineProps<{
     content?: string;
     loading?: boolean;
@@ -41,24 +42,33 @@ const renderFailed = ref(false);
 const rendering = ref(Boolean(props.content));
 
 // Lucide "chevron-right"; rotated by `.toggle-btn.expanded`.
-const CHEVRON_RIGHT_SVG = `
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="m9 18 6-6-6-6"></path>
-</svg>
-`;
+const CHEVRON_RIGHT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>`;
+const COPY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
+const CHECK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
 
-const COPY_SVG = `
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-</svg>
-`;
+let cachedTemplates: {
+    chevron: Node;
+    copy: Node;
+    check: Node;
+} | null = null;
 
-const CHECK_SVG = `
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <polyline points="20 6 9 17 4 12"></polyline>
-</svg>
-`;
+function getSvgTemplates() {
+    if (!cachedTemplates) {
+        const parse = (markup: string) => {
+            const tpl = document.createElement('template');
+            tpl.innerHTML = markup;
+            return tpl.content.firstElementChild!;
+        };
+        cachedTemplates = {
+            chevron: parse(CHEVRON_RIGHT_SVG),
+            copy: parse(COPY_SVG),
+            check: parse(CHECK_SVG)
+        };
+    }
+    return cachedTemplates;
+}
+
+const copyResetTimers = new WeakMap<HTMLButtonElement, number>();
 
 const setMarkdownBlockExpanded = (title: HTMLElement, expanded: boolean) => {
     const body = title.nextElementSibling as HTMLElement | null;
@@ -68,11 +78,11 @@ const setMarkdownBlockExpanded = (title: HTMLElement, expanded: boolean) => {
     title.setAttribute('aria-expanded', String(expanded));
 };
 
-const toggleMarkdownBlock = (event: Event) => {
-    const title = event.currentTarget as HTMLElement;
+const toggleMarkdownBlockElement = (title: HTMLElement, eventTarget: EventTarget | null) => {
     // Titles can contain links; activating a link (click, or Enter which fires a click) follows
     // it instead of toggling the block.
-    if ((event.target as Element | null)?.closest('a') && title.contains(event.target as Node)) {
+    const anchor = (eventTarget as Element | null)?.closest('a');
+    if (anchor && title.contains(anchor)) {
         return;
     }
     const body = title.nextElementSibling as HTMLElement | null;
@@ -80,22 +90,14 @@ const toggleMarkdownBlock = (event: Event) => {
     setMarkdownBlockExpanded(title, body.style.display === 'none');
 };
 
-const handleMarkdownBlockKeydown = (event: KeyboardEvent) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    toggleMarkdownBlock(event);
-};
-
-const initMarkdownBlocks = () => {
-    if (!contentRef.value) return;
-
-    contentRef.value.querySelectorAll<HTMLElement>('.md-block .md-block-title').forEach(title => {
+const initMarkdownBlocks = (root: HTMLElement) => {
+    const { chevron } = getSvgTemplates();
+    root.querySelectorAll<HTMLElement>('.md-block .md-block-title').forEach(title => {
         const btn = title.querySelector('.toggle-btn');
         if (!btn) return;
 
         btn.className = 'toggle-btn';
-        btn.innerHTML = CHEVRON_RIGHT_SVG;
+        btn.replaceChildren(chevron.cloneNode(true));
 
         const body = title.nextElementSibling as HTMLElement | null;
         const expanded = Boolean(body && body.style.display !== 'none');
@@ -103,22 +105,14 @@ const initMarkdownBlocks = () => {
         title.setAttribute('role', 'button');
         title.setAttribute('tabindex', '0');
         title.setAttribute('aria-expanded', String(expanded));
-
-        title.removeEventListener('click', toggleMarkdownBlock);
-        title.addEventListener('click', toggleMarkdownBlock);
-        title.removeEventListener('keydown', handleMarkdownBlockKeydown);
-        title.addEventListener('keydown', handleMarkdownBlockKeydown);
     });
 };
 
-const addCopyButtons = () => {
-    if (!contentRef.value) return;
+const addCopyButtons = (root: HTMLElement) => {
+    const { copy } = getSvgTemplates();
+    root.querySelectorAll('.copy-code-btn').forEach(btn => btn.remove());
 
-    const existingButtons = contentRef.value.querySelectorAll('.copy-code-btn');
-    existingButtons.forEach(btn => btn.remove());
-
-    const codeBlocks = contentRef.value.querySelectorAll('pre');
-    codeBlocks.forEach(pre => {
+    root.querySelectorAll('pre').forEach(pre => {
         let wrapper = pre.parentElement;
         if (!wrapper?.classList.contains('code-block-wrapper')) {
             wrapper = document.createElement('div');
@@ -130,71 +124,64 @@ const addCopyButtons = () => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'copy-code-btn';
-        button.innerHTML = COPY_SVG;
+        button.appendChild(copy.cloneNode(true));
         button.title = '复制代码';
         button.setAttribute('aria-label', '复制代码');
-
-        button.addEventListener('click', async e => {
-            e.stopPropagation();
-            const codeElement = pre.querySelector('code');
-            const codeText = codeElement ? codeElement.innerText : pre.innerText;
-
-            try {
-                await navigator.clipboard.writeText(codeText);
-                message.success('已复制代码');
-                button.innerHTML = CHECK_SVG;
-                button.classList.add('is-copied');
-                setTimeout(() => {
-                    button.innerHTML = COPY_SVG;
-                    button.classList.remove('is-copied');
-                }, 1500);
-            } catch (err) {
-                console.error('Copy code failed:', err);
-                message.error('复制失败');
-            }
-        });
-
         wrapper.appendChild(button);
     });
 };
 
-let renderVersion = 0;
+const handleCopyCodeClick = async (button: HTMLButtonElement) => {
+    const pre = button.closest('.code-block-wrapper')?.querySelector('pre');
+    if (!pre) return;
+    const codeElement = pre.querySelector('code');
+    // Read textContent instead of innerText to avoid forcing synchronous style/layout recalc.
+    const codeText = (codeElement ? codeElement.textContent : pre.textContent) ?? '';
 
-const processContent = async () => {
-    const version = ++renderVersion;
-    renderFailed.value = false;
-    if (!props.content) {
-        rendering.value = false;
-        renderedContent.value = '';
-        return;
-    }
-
-    rendering.value = true;
     try {
-        const html = await renderMarkdown(props.content, {
-            codeThemes: {
-                light: lightShikiTheme.value,
-                dark: darkShikiTheme.value
-            }
-        });
-        if (version !== renderVersion) return;
-        renderedContent.value = html;
-    } catch (error) {
-        if (version !== renderVersion) return;
-        console.error('Markdown render failed:', error);
-        renderedContent.value = '';
-        renderFailed.value = true;
-        return;
-    } finally {
-        if (version === renderVersion) rendering.value = false;
+        await navigator.clipboard.writeText(codeText);
+        message.success('已复制代码');
+        const { copy, check } = getSvgTemplates();
+        button.replaceChildren(check.cloneNode(true));
+        button.classList.add('is-copied');
+        const prevTimer = copyResetTimers.get(button);
+        if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+        copyResetTimers.set(
+            button,
+            window.setTimeout(() => {
+                button.replaceChildren(copy.cloneNode(true));
+                button.classList.remove('is-copied');
+                copyResetTimers.delete(button);
+            }, 1500)
+        );
+    } catch (err) {
+        console.error('Copy code failed:', err);
+        message.error('复制失败');
     }
+};
 
+let renderVersion = 0;
+let activeAbort: AbortController | null = null;
+let rawRenderedHtml = '';
+
+const postProcessDom = async (version: number) => {
     await nextTick();
     if (version !== renderVersion) return;
+
+    const root = contentRef.value;
+    if (!root) {
+        emit('rendered', []);
+        return;
+    }
+
+    // Reset from raw HTML before DOM mutations so cache hits returning identical HTML never
+    // apply headingOffset or pangu transforms twice onto an already-mutated DOM.
+    root.innerHTML = rawRenderedHtml;
+
     const headingOffset = Math.min(5, Math.max(0, Math.trunc(props.headingOffset ?? 0)));
-    if (headingOffset > 0 && contentRef.value) {
+    if (headingOffset > 0) {
         // Keep generated anchors while nesting archive headings beneath the page title.
-        for (const heading of contentRef.value.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        for (const heading of root.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
             const originalLevel = Number(heading.tagName[1]);
             const level = Math.min(6, originalLevel + headingOffset);
             if (level === originalLevel) continue;
@@ -208,57 +195,128 @@ const processContent = async () => {
             heading.replaceWith(nestedHeading);
         }
     }
-    initMarkdownBlocks();
-    addCopyButtons();
-    if (contentRef.value) {
-        const scanned = scanAndApplyInitialLinkEnhancements(contentRef.value);
-        if (autoPanguEnabled.value) {
-            applyPanguToElement(contentRef.value);
-        }
-        emit('rendered', extractTocFromElement(contentRef.value));
-        if (
-            scanned.userIds.length > 0 ||
-            scanned.articleIds.length > 0 ||
-            scanned.pasteIds.length > 0
-        ) {
-            void resolveLinksBatch({
-                userIds: scanned.userIds,
-                articleIds: scanned.articleIds,
-                pasteIds: scanned.pasteIds
-            }).then(resolved => {
-                if (version !== renderVersion) return;
-                for (const item of scanned.items) {
-                    if (item.parsed.kind === 'user') {
-                        const user = resolved.users[item.parsed.id];
-                        if (user) applyResolvedUserLink(item, user);
-                    } else if (item.parsed.kind === 'article') {
-                        const article = resolved.articles[item.parsed.id];
-                        if (article) applyResolvedArticleLink(item, article);
-                    } else if (item.parsed.kind === 'paste') {
-                        const paste = resolved.pastes[item.parsed.id];
-                        if (paste) applyResolvedPasteLink(item, paste);
-                    }
+
+    initMarkdownBlocks(root);
+    addCopyButtons(root);
+
+    const scanned = scanAndApplyInitialLinkEnhancements(root);
+    if (autoPanguEnabled.value) {
+        applyPanguToElement(root);
+    }
+    emit('rendered', extractTocFromElement(root));
+
+    if (
+        scanned.userIds.length > 0 ||
+        scanned.articleIds.length > 0 ||
+        scanned.pasteIds.length > 0
+    ) {
+        void resolveLinksBatch({
+            userIds: scanned.userIds,
+            articleIds: scanned.articleIds,
+            pasteIds: scanned.pasteIds
+        }).then(resolved => {
+            if (version !== renderVersion) return;
+            for (const item of scanned.items) {
+                if (item.parsed.kind === 'user') {
+                    const user = resolved.users[item.parsed.id];
+                    if (user) applyResolvedUserLink(item, user);
+                } else if (item.parsed.kind === 'article') {
+                    const article = resolved.articles[item.parsed.id];
+                    if (article) applyResolvedArticleLink(item, article);
+                } else if (item.parsed.kind === 'paste') {
+                    const paste = resolved.pastes[item.parsed.id];
+                    if (paste) applyResolvedPasteLink(item, paste);
                 }
-            });
-        }
-    } else {
-        emit('rendered', []);
+            }
+        });
     }
 };
 
-watch(
-    [
-        () => props.content,
-        () => props.headingOffset,
-        lightShikiTheme,
-        darkShikiTheme,
-        autoPanguEnabled
-    ],
-    () => void processContent()
-);
+const renderContent = async () => {
+    activeAbort?.abort();
+    const version = ++renderVersion;
+    renderFailed.value = false;
 
-onMounted(() => void processContent());
+    if (!props.content) {
+        activeAbort = null;
+        rawRenderedHtml = '';
+        rendering.value = false;
+        renderedContent.value = '';
+        emit('rendered', []);
+        return;
+    }
+
+    const controller = new AbortController();
+    activeAbort = controller;
+    rendering.value = true;
+    try {
+        const html = await renderMarkdown(
+            props.content,
+            {
+                codeThemes: {
+                    light: lightShikiTheme.value,
+                    dark: darkShikiTheme.value
+                }
+            },
+            controller.signal
+        );
+        if (version !== renderVersion) return;
+        rawRenderedHtml = html;
+        renderedContent.value = html;
+    } catch (error) {
+        if (version !== renderVersion) return;
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        console.error('Markdown render failed:', error);
+        rawRenderedHtml = '';
+        renderedContent.value = '';
+        renderFailed.value = true;
+        return;
+    } finally {
+        if (version === renderVersion) rendering.value = false;
+    }
+
+    await postProcessDom(version);
+};
+
+// Re-apply DOM-only post-processing (pangu spacing, heading offset) without invoking the worker.
+const reapplyDomPostProcessing = async () => {
+    if (!rawRenderedHtml || renderFailed.value || rendering.value) return;
+    const version = ++renderVersion;
+    await postProcessDom(version);
+};
+
+watch([() => props.content, lightShikiTheme, darkShikiTheme], () => void renderContent());
+watch([() => props.headingOffset, autoPanguEnabled], () => void reapplyDomPostProcessing());
+
+onMounted(() => void renderContent());
+
+const handleBodyKeydown = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || !target.classList.contains('md-block-title')) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    toggleMarkdownBlockElement(target, event.target);
+};
+
 const handleBodyClick = (event: MouseEvent) => {
+    const target = event.target as Element | null;
+
+    const copyBtn = target?.closest<HTMLButtonElement>('.copy-code-btn');
+    if (copyBtn && contentRef.value?.contains(copyBtn)) {
+        event.stopPropagation();
+        void handleCopyCodeClick(copyBtn);
+        return;
+    }
+
+    const blockTitle = target?.closest<HTMLElement>('.md-block .md-block-title');
+    if (blockTitle && contentRef.value?.contains(blockTitle)) {
+        const innerAnchor = target?.closest('a');
+        if (!innerAnchor || !blockTitle.contains(innerAnchor)) {
+            toggleMarkdownBlockElement(blockTitle, target);
+            return;
+        }
+    }
+
     if (handleInPageHashClick(event, reducedMotion.value)) return;
     if (
         event.defaultPrevented ||
@@ -270,7 +328,7 @@ const handleBodyClick = (event: MouseEvent) => {
     ) {
         return;
     }
-    const anchor = (event.target as Element | null)?.closest('a[data-lgs-route]');
+    const anchor = target?.closest('a[data-lgs-route]');
     if (!(anchor instanceof HTMLAnchorElement)) return;
     const route = anchor.getAttribute('data-lgs-route');
     if (!route) return;
@@ -291,8 +349,11 @@ const handleBodyClick = (event: MouseEvent) => {
     }
     void router.push(route);
 };
+
 onUnmounted(() => {
     renderVersion++;
+    activeAbort?.abort();
+    activeAbort = null;
 });
 </script>
 
@@ -317,6 +378,7 @@ onUnmounted(() => {
             ref="contentRef"
             class="md-body ui-content-reveal"
             @click="handleBodyClick"
+            @keydown="handleBodyKeydown"
             v-html="renderedContent"
         ></div>
     </div>

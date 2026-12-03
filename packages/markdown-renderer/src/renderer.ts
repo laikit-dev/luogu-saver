@@ -8,19 +8,29 @@ import rehypeRaw from 'rehype-raw';
 import remarkSmartypants from 'remark-smartypants';
 import { visit } from 'unist-util-visit';
 import rehypeSanitize, { defaultSchema, type Options } from 'rehype-sanitize';
+import rehypeSlug from 'rehype-slug';
+import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { Options as KatexOptions } from 'rehype-katex';
-import type { Element, ElementContent, Root } from 'hast';
+import type { Element, ElementContent, Properties, Root } from 'hast';
 import { VFile } from 'vfile';
 import type { HighlighterCore, LanguageInput, ThemeRegistration } from '@shikijs/core';
 
 const luoguCaptchaUrlFragment = 'https://www.luogu.com.cn/lg4/captcha';
+const CALLOUT_TYPES = new Set(['info', 'warning', 'success', 'error']);
 
-const headingAnchorIcon: ElementContent = {
-    type: 'element',
-    tagName: 'svg',
-    properties: {
+function el(
+    tagName: string,
+    properties: Properties = {},
+    children: ElementContent[] = []
+): Element {
+    return { type: 'element', tagName, properties, children };
+}
+
+const headingAnchorIcon: ElementContent = el(
+    'svg',
+    {
         className: ['heading-pin-icon', 'lucide', 'lucide-pin'],
         xmlns: 'http://www.w3.org/2000/svg',
         width: 24,
@@ -34,25 +44,15 @@ const headingAnchorIcon: ElementContent = {
         ariaHidden: 'true',
         focusable: 'false'
     },
-    children: [
-        {
-            type: 'element',
-            tagName: 'path',
-            properties: { d: 'M12 17v5' },
-            children: []
-        },
-        {
-            type: 'element',
-            tagName: 'path',
-            properties: {
-                d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'
-            },
-            children: []
-        }
+    [
+        el('path', { d: 'M12 17v5' }),
+        el('path', {
+            d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'
+        })
     ]
-};
+);
 
-let processorPromise: Promise<any> | null = null;
+let cachedProcessor: any = null;
 const markdownStructureParser = unified().use(remarkParse);
 
 type MathNode = {
@@ -65,6 +65,22 @@ type MathNode = {
 
 type MathFence = { end: number; length: number; offset: number };
 type SourceRange = { end: number; start: number };
+type TextEdit = { start: number; end: number; replacement: string };
+
+function applyEdits(src: string, edits: readonly TextEdit[]): string {
+    if (edits.length === 0) return src;
+    const unique = [...new Map(edits.map(edit => [edit.start, edit])).values()].sort(
+        (a, b) => a.start - b.start
+    );
+    const parts: string[] = [];
+    let cursor = 0;
+    for (const edit of unique) {
+        parts.push(src.slice(cursor, edit.start), edit.replacement);
+        cursor = edit.end;
+    }
+    parts.push(src.slice(cursor));
+    return parts.join('');
+}
 
 function createTextOffsetLookup(src: string) {
     let ranges: SourceRange[] | undefined;
@@ -83,7 +99,7 @@ function createTextOffsetLookup(src: string) {
         let low = 0;
         let high = ranges.length - 1;
         while (low <= high) {
-            const middle = Math.floor((low + high) / 2);
+            const middle = (low + high) >>> 1;
             const range = ranges[middle];
             if (offset < range.start) high = middle - 1;
             else if (offset >= range.end) low = middle + 1;
@@ -145,6 +161,31 @@ function matchStandaloneMathFence(
     return { length: fenceLength, offset: fenceStart };
 }
 
+function lineEndOffset(src: string, start: number, bound = src.length): number {
+    const lf = src.indexOf('\n', start);
+    const cr = src.indexOf('\r', start);
+    let end = bound;
+    if (lf >= 0 && lf < end) end = lf;
+    if (cr >= 0 && cr < end) end = cr;
+    return end;
+}
+
+const UNINDENTED_FENCE_RE = /^ {0,3}\${2,}[ \t]*$/;
+const CODE_OR_HTML_DELIM_RE = /[`~<[]/;
+
+function isBlankLineBefore(src: string, lineStart: number): boolean {
+    if (lineStart <= 0) return true;
+    let prevEnd = lineStart - 1;
+    if (prevEnd > 0 && src[prevEnd] === '\n' && src[prevEnd - 1] === '\r') {
+        prevEnd -= 1;
+    }
+    const prevBreak = Math.max(
+        src.lastIndexOf('\n', prevEnd - 1),
+        src.lastIndexOf('\r', prevEnd - 1)
+    );
+    return /^[ \t]*$/.test(src.slice(prevBreak + 1, prevEnd));
+}
+
 function findUnclosedMathFences(
     src: string,
     tree: unknown,
@@ -157,15 +198,19 @@ function findUnclosedMathFences(
         const end = node.position?.end;
         if (start?.offset === undefined || end?.offset === undefined) return;
 
-        const openingLineEnd = Math.min(
-            ...[
-                src.indexOf('\n', start.offset),
-                src.indexOf('\r', start.offset),
-                src.length
-            ].filter(offset => offset >= 0)
-        );
+        const openingLineEnd = lineEndOffset(src, start.offset);
         const openingFence = /^(\${2,})[ \t]*$/.exec(src.slice(start.offset, openingLineEnd));
         if (!openingFence) return;
+
+        const openingPrevBreak =
+            start.offset > 0
+                ? Math.max(
+                      src.lastIndexOf('\n', start.offset - 1),
+                      src.lastIndexOf('\r', start.offset - 1)
+                  )
+                : -1;
+        const openingLineStart = openingPrevBreak + 1;
+        const openingLine = src.slice(openingLineStart, openingLineEnd);
 
         // remark-math uses the same node shape at EOF, so only the source range reveals closure.
         const lineBreak = Math.max(
@@ -175,11 +220,29 @@ function findUnclosedMathFences(
         const finalLine = src.slice(lineBreak + 1, end.offset);
         const closingFence = matchStandaloneMathFence(finalLine, false);
         const closingFenceOffset = closingFence === null ? -1 : lineBreak + 1 + closingFence.offset;
-        const isClosed =
+
+        let isClosed = false;
+        if (
             end.line > start.line &&
             closingFence !== null &&
-            closingFence.length >= openingFence[1].length &&
-            isTextOffset(closingFenceOffset);
+            closingFence.length >= openingFence[1].length
+        ) {
+            // Fast path: when both fences are unindented, the block starts at BOF or after a blank
+            // line (cannot interrupt an inline construct in a paragraph), and the body contains no
+            // code/HTML/link delimiters, remarkParse is guaranteed to parse the closer as text.
+            if (
+                UNINDENTED_FENCE_RE.test(openingLine) &&
+                isBlankLineBefore(src, openingLineStart) &&
+                UNINDENTED_FENCE_RE.test(finalLine) &&
+                !CODE_OR_HTML_DELIM_RE.test(
+                    src.slice(openingLineEnd, Math.max(openingLineEnd, lineBreak))
+                )
+            ) {
+                isClosed = true;
+            } else {
+                isClosed = isTextOffset(closingFenceOffset);
+            }
+        }
         if (!isClosed) {
             fences.push({ end: end.offset, length: openingFence[1].length, offset: start.offset });
         }
@@ -194,20 +257,13 @@ function findStandaloneMathFences(
     isTextOffset: (offset: number) => boolean
 ) {
     const fences: Array<{ length: number; offset: number }> = [];
-    let lineStart = Math.max(
-        src.lastIndexOf('\n', range.offset - 1),
-        src.lastIndexOf('\r', range.offset - 1)
-    );
-    lineStart++;
+    let lineStart =
+        Math.max(src.lastIndexOf('\n', range.offset - 1), src.lastIndexOf('\r', range.offset - 1)) +
+        1;
 
     while (lineStart < range.end) {
-        const lineEnd = Math.min(
-            ...[src.indexOf('\n', lineStart), src.indexOf('\r', lineStart), range.end].filter(
-                offset => offset >= 0 && offset <= range.end
-            )
-        );
-        const line = src.slice(lineStart, lineEnd);
-        const match = matchStandaloneMathFence(line, true);
+        const lineEnd = lineEndOffset(src, lineStart, range.end);
+        const match = matchStandaloneMathFence(src.slice(lineStart, lineEnd), true);
 
         if (match) {
             const offset = lineStart + match.offset;
@@ -254,22 +310,25 @@ function findFenceOpenersWithoutClosers(fences: Array<{ length: number; offset: 
 }
 
 function escapeMathFences(src: string, fences: Array<{ length: number; offset: number }>) {
-    const uniqueFences = [...new Map(fences.map(fence => [fence.offset, fence])).values()].sort(
-        (a, b) => a.offset - b.offset
+    return applyEdits(
+        src,
+        fences.map(fence => ({
+            start: fence.offset,
+            end: fence.offset + fence.length,
+            replacement: '\\$'.repeat(fence.length)
+        }))
     );
-    const parts: string[] = [];
-    let cursor = 0;
-
-    for (const fence of uniqueFences) {
-        parts.push(src.slice(cursor, fence.offset), '\\$'.repeat(fence.length));
-        cursor = fence.offset + fence.length;
-    }
-    parts.push(src.slice(cursor));
-
-    return parts.join('');
 }
 
-function normalizeDisplayMathFences(src: string) {
+const OPENER_PATTERN = /^[ \t]*(\${2,})(?!\$)[ \t]*(\S.*)$/;
+const CLOSER_PATTERN = /(\${2,})[ \t]*$/;
+
+function normalizeDisplayMathFences(src: string): {
+    text: string;
+    isTextOffset: ((offset: number) => boolean) | null;
+} {
+    if (!src.includes('$$')) return { text: src, isTextOffset: null };
+
     const lines: Array<{ start: number; text: string }> = [];
     let lineStart = 0;
     while (lineStart <= src.length) {
@@ -281,21 +340,54 @@ function normalizeDisplayMathFences(src: string) {
         lineStart = lineFeed + 1;
     }
 
+    // Pre-collect candidate closing lines so an unclosed attached opener scans only candidate
+    // closers instead of O(L) lines each (prevents O(L^2) on repeated unclosed openers).
+    const candidateClosers: Array<{
+        lineIndex: number;
+        matchIndex: number;
+        fenceLength: number;
+        hasLeadingContent: boolean;
+        offset: number;
+    }> = [];
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const closingMatch = CLOSER_PATTERN.exec(line.text);
+        if (!closingMatch) continue;
+        const selfContainedMatch = OPENER_PATTERN.exec(line.text);
+        const selfContainedClosing = selfContainedMatch
+            ? CLOSER_PATTERN.exec(selfContainedMatch[2])
+            : null;
+        if (
+            selfContainedMatch &&
+            selfContainedClosing &&
+            selfContainedClosing[1].length >= selfContainedMatch[1].length
+        ) {
+            continue;
+        }
+        candidateClosers.push({
+            lineIndex: i,
+            matchIndex: closingMatch.index,
+            fenceLength: closingMatch[1].length,
+            hasLeadingContent: line.text.slice(0, closingMatch.index).trim() !== '',
+            offset: line.start + closingMatch.index
+        });
+    }
+
     const isTextOffset = createTextOffsetLookup(src);
-    const insertions: Array<{ offset: number; value: string }> = [];
+    const edits: TextEdit[] = [];
     const lineEnding = src.includes('\r\n') ? '\r\n' : '\n';
-    const openerPattern = /^[ \t]*(\${2,})(?!\$)[ \t]*(\S.*)$/;
+    let closerCursor = 0;
 
     for (let index = 0; index < lines.length; index++) {
         const openingLine = lines[index];
-        const openingMatch = openerPattern.exec(openingLine.text);
+        const openingMatch = OPENER_PATTERN.exec(openingLine.text);
         if (!openingMatch) continue;
         const openingFenceOffset = openingLine.start + openingLine.text.indexOf(openingMatch[1]);
         if (!isTextOffset(openingFenceOffset)) continue;
         const insertedLine =
             lineEnding + openingLine.text.slice(0, openingFenceOffset - openingLine.start);
 
-        const sameLineClosingFence = /(\${2,})[ \t]*$/.exec(openingMatch[2]);
+        const sameLineClosingFence = CLOSER_PATTERN.exec(openingMatch[2]);
         if (sameLineClosingFence && sameLineClosingFence[1].length >= openingMatch[1].length) {
             const closingFenceOffset =
                 openingLine.start + openingLine.text.lastIndexOf(sameLineClosingFence[1]);
@@ -303,70 +395,57 @@ function normalizeDisplayMathFences(src: string) {
                 closingFenceOffset > openingFenceOffset + openingMatch[1].length &&
                 isTextOffset(closingFenceOffset)
             ) {
-                insertions.push({
-                    offset: openingFenceOffset + openingMatch[1].length,
-                    value: insertedLine
-                });
-                insertions.push({ offset: closingFenceOffset, value: insertedLine });
+                const afterOpen = openingFenceOffset + openingMatch[1].length;
+                edits.push(
+                    { start: afterOpen, end: afterOpen, replacement: insertedLine },
+                    {
+                        start: closingFenceOffset,
+                        end: closingFenceOffset,
+                        replacement: insertedLine
+                    }
+                );
             }
             continue;
         }
 
-        for (let closingIndex = index + 1; closingIndex < lines.length; closingIndex++) {
-            const closingLine = lines[closingIndex];
-            const closingMatch = /(\${2,})[ \t]*$/.exec(closingLine.text);
-            if (!closingMatch || closingMatch[1].length < openingMatch[1].length) continue;
-            const selfContainedMatch = openerPattern.exec(closingLine.text);
-            const selfContainedClosing = selfContainedMatch
-                ? /(\${2,})[ \t]*$/.exec(selfContainedMatch[2])
-                : null;
-            if (
-                selfContainedMatch &&
-                selfContainedClosing &&
-                selfContainedClosing[1].length >= selfContainedMatch[1].length
-            ) {
-                continue;
-            }
-
-            const closingFenceOffset = closingLine.start + closingMatch.index;
-            if (!isTextOffset(closingFenceOffset)) continue;
+        while (
+            closerCursor < candidateClosers.length &&
+            candidateClosers[closerCursor].lineIndex <= index
+        ) {
+            closerCursor++;
+        }
+        for (let ci = closerCursor; ci < candidateClosers.length; ci++) {
+            const closer = candidateClosers[ci];
+            if (closer.fenceLength < openingMatch[1].length) continue;
+            if (!isTextOffset(closer.offset)) continue;
 
             // remark-math drops content attached to a multiline opening fence unless the fence is isolated.
-            insertions.push({
-                offset: openingFenceOffset + openingMatch[1].length,
-                value: insertedLine
-            });
-            if (closingLine.text.slice(0, closingMatch.index).trim() !== '') {
-                insertions.push({ offset: closingFenceOffset, value: insertedLine });
+            const afterOpen = openingFenceOffset + openingMatch[1].length;
+            edits.push({ start: afterOpen, end: afterOpen, replacement: insertedLine });
+            if (closer.hasLeadingContent) {
+                edits.push({ start: closer.offset, end: closer.offset, replacement: insertedLine });
             }
-            index = closingIndex;
+            index = closer.lineIndex;
             break;
         }
     }
 
-    if (insertions.length === 0) return src;
-
-    const uniqueInsertions = [
-        ...new Map(insertions.map(insertion => [insertion.offset, insertion])).values()
-    ].sort((a, b) => a.offset - b.offset);
-    const parts: string[] = [];
-    let cursor = 0;
-    for (const insertion of uniqueInsertions) {
-        parts.push(src.slice(cursor, insertion.offset), insertion.value);
-        cursor = insertion.offset;
-    }
-    parts.push(src.slice(cursor));
-    return parts.join('');
+    if (edits.length === 0) return { text: src, isTextOffset };
+    return { text: applyEdits(src, edits), isTextOffset: null };
 }
 
 function parseMarkdown(processor: any, src: string) {
-    let protectedSrc = normalizeDisplayMathFences(src);
+    const normalized = normalizeDisplayMathFences(src);
+    let protectedSrc = normalized.text;
+    let cachedLookup = normalized.isTextOffset;
 
     while (true) {
         const file = new VFile(protectedSrc);
         file.data.macros = {};
         const tree = processor.parse(file);
-        const isTextOffset = createTextOffsetLookup(protectedSrc);
+        if (!protectedSrc.includes('$$')) return { file, tree };
+
+        const isTextOffset = cachedLookup ?? createTextOffsetLookup(protectedSrc);
         const fences = findUnclosedMathFences(protectedSrc, tree, isTextOffset);
         if (fences.length === 0) return { file, tree };
 
@@ -377,18 +456,14 @@ function parseMarkdown(processor: any, src: string) {
             return unclosedOpeners.length > 0 ? unclosedOpeners : [fence];
         });
         protectedSrc = escapeMathFences(protectedSrc, openers);
+        cachedLookup = null;
     }
 }
 
 function rehypeSafeKatex(options?: Readonly<KatexOptions> | null) {
     return (tree: Root, file: VFile) => {
         const macros = (file.data.macros || {}) as NonNullable<KatexOptions['macros']>;
-        const transform = rehypeKatex({ ...options, macros });
-
-        visit(tree, 'element', node => {
-            node.properties ||= {};
-        });
-        return transform(tree, file);
+        return rehypeKatex({ ...options, macros })(tree, file);
     };
 }
 
@@ -416,60 +491,45 @@ const shikiLanguageLoaders = {
 type ShikiLanguage = keyof typeof shikiLanguageLoaders;
 
 const shikiLanguageAliases: Record<string, ShikiLanguage> = {
-    bash: 'bash',
-    c: 'c',
     'c++': 'cpp',
     cjs: 'javascript',
-    cpp: 'cpp',
     'cpp-macro': 'cpp',
-    css: 'css',
     cts: 'typescript',
     glsl: 'cpp',
-    go: 'go',
-    html: 'html',
     'html-derivative': 'vue',
-    java: 'java',
-    javascript: 'javascript',
     js: 'javascript',
-    json: 'json',
-    markdown: 'markdown',
     'markdown-vue': 'vue',
     md: 'markdown',
     mjs: 'javascript',
     mts: 'typescript',
     py: 'python',
-    python: 'python',
     regex: 'cpp',
     regexp: 'cpp',
     rs: 'rust',
-    rust: 'rust',
     sh: 'bash',
     shell: 'bash',
     shellscript: 'bash',
     sql: 'cpp',
     ts: 'typescript',
-    typescript: 'typescript',
-    vue: 'vue',
     'vue-directives': 'vue',
     'vue-interpolations': 'vue',
     'vue-sfc-style-variable-injection': 'vue',
-    yaml: 'yaml',
     yml: 'yaml',
     zsh: 'bash'
 };
 
-const shikiSpecialLanguages: Record<string, true> = {
-    ansi: true,
-    plain: true,
-    plaintext: true,
-    text: true,
-    txt: true
-};
+const shikiSpecialLanguages = new Set(['ansi', 'plain', 'plaintext', 'text', 'txt']);
 const shikiLanguagePromises = new Map<ShikiLanguage, Promise<void>>();
 type LineRange = readonly [start: number, end: number];
 
 const HIGHLIGHT_LINES_PATTERN = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/;
 const CODE_META_LINES_PATTERN = /(?:^|\s)lines=(?:"([^"]*)"|'([^']*)'|([^\s]+))/i;
+
+function resolveShikiLanguage(raw: string): ShikiLanguage | null {
+    if (Object.hasOwn(shikiLanguageLoaders, raw)) return raw as ShikiLanguage;
+    if (Object.hasOwn(shikiLanguageAliases, raw)) return shikiLanguageAliases[raw];
+    return null;
+}
 
 function parseHighlightLineRanges(raw: string): LineRange[] {
     const ranges: LineRange[] = [];
@@ -501,36 +561,6 @@ function isLineHighlighted(ranges: readonly LineRange[], line: number): boolean 
     return ranges.some(([start, end]) => line >= start && line <= end);
 }
 
-function remarkCodeHighlightMeta() {
-    return (tree: unknown) => {
-        visit(
-            tree as Parameters<typeof visit>[0],
-            'code',
-            (node: {
-                lang?: string | null;
-                meta?: string | null;
-                data?: { hProperties?: Record<string, unknown> };
-            }) => {
-                let info = '';
-                if (typeof node.lang === 'string' && /^lines=/i.test(node.lang)) {
-                    info = node.meta ? `${node.lang} ${node.meta}` : node.lang;
-                    node.lang = null;
-                } else if (typeof node.meta === 'string') {
-                    info = node.meta;
-                }
-                if (!info) return;
-                const spec = extractHighlightSpec(info);
-                if (!spec) return;
-                node.data ||= {};
-                node.data.hProperties = {
-                    ...(node.data.hProperties || {}),
-                    'data-highlight-lines': spec
-                };
-            }
-        );
-    };
-}
-
 function applyPlainCodeHighlight(codeNode: Element, ranges: readonly LineRange[]) {
     let text = '';
     for (const child of codeNode.children) {
@@ -542,16 +572,17 @@ function applyPlainCodeHighlight(codeNode: Element, ranges: readonly LineRange[]
     lines.forEach((lineText, index) => {
         if (index > 0) children.push({ type: 'text', value: '\n' });
         const lineNumber = index + 1;
-        children.push({
-            type: 'element',
-            tagName: 'span',
-            properties: {
-                className: isLineHighlighted(ranges, lineNumber)
-                    ? ['line', 'highlighted']
-                    : ['line']
-            },
-            children: lineText ? [{ type: 'text', value: lineText }] : []
-        });
+        children.push(
+            el(
+                'span',
+                {
+                    className: isLineHighlighted(ranges, lineNumber)
+                        ? ['line', 'highlighted']
+                        : ['line']
+                },
+                lineText ? [{ type: 'text', value: lineText }] : []
+            )
+        );
     });
     codeNode.children = children;
 }
@@ -614,34 +645,52 @@ async function getShikiRuntime() {
             import('@shikijs/core'),
             import('@shikijs/engine-javascript'),
             import('@shikijs/rehype/core')
-        ]).then(async ([core, engine, rehypeShikiModule]) => {
-            const highlighter = await core.createHighlighterCore({
-                // Avoid bundling the ~600 KB Oniguruma WASM runtime into the Markdown worker.
-                engine: engine.createJavaScriptRegexEngine({ forgiving: true }),
-                langs: [],
-                themes: []
+        ])
+            .then(async ([core, engine, rehypeShikiModule]) => {
+                const highlighter = await core.createHighlighterCore({
+                    // Avoid bundling the ~600 KB Oniguruma WASM runtime into the Markdown worker.
+                    engine: engine.createJavaScriptRegexEngine({ forgiving: true }),
+                    langs: [],
+                    themes: []
+                });
+                return {
+                    highlighter,
+                    rehypeShiki: rehypeShikiModule.default
+                };
+            })
+            .catch(err => {
+                shikiRuntimePromise = null;
+                throw err;
             });
-            return {
-                highlighter,
-                rehypeShiki: rehypeShikiModule.default
-            };
-        });
     }
     return shikiRuntimePromise;
 }
 
-function loadShikiTheme(highlighter: HighlighterCore, themeId: ShikiThemeId) {
-    let promise = shikiThemePromises.get(themeId);
+function loadCached<K>(cache: Map<K, Promise<void>>, key: K, loader: () => Promise<void>) {
+    let promise = cache.get(key);
     if (!promise) {
-        promise = shikiThemeLoaders[themeId]()
-            .then(module => highlighter.loadTheme(module.default))
-            .catch(err => {
-                shikiThemePromises.delete(themeId);
-                throw err;
-            });
-        shikiThemePromises.set(themeId, promise);
+        promise = loader().catch(err => {
+            cache.delete(key);
+            throw err;
+        });
+        cache.set(key, promise);
     }
     return promise;
+}
+
+function loadShikiTheme(highlighter: HighlighterCore, themeId: ShikiThemeId) {
+    return loadCached(shikiThemePromises, themeId, async () => {
+        const module = await shikiThemeLoaders[themeId]();
+        await highlighter.loadTheme(module.default);
+    });
+}
+
+function loadShikiLanguage(highlighter: HighlighterCore, language: ShikiLanguage) {
+    return loadCached(shikiLanguagePromises, language, async () => {
+        const module = await shikiLanguageLoaders[language]();
+        const registrations = Array.isArray(module.default) ? module.default : [module.default];
+        await highlighter.loadLanguage(...registrations);
+    });
 }
 
 function getShikiTransform(
@@ -678,79 +727,99 @@ function getShikiTransform(
     }
     return transform;
 }
-function collectShikiLanguages(tree: Root) {
-    const languages = new Set<string>();
-    visit(tree, 'element', node => {
-        if (node.tagName !== 'code') return;
-        const classes = node.properties?.className;
-        if (!Array.isArray(classes)) return;
-        for (const className of classes) {
-            if (typeof className === 'string' && className.startsWith('language-')) {
-                languages.add(className.slice('language-'.length).toLowerCase());
-            }
-        }
-    });
-    return languages;
-}
 
-function loadShikiLanguage(highlighter: HighlighterCore, language: ShikiLanguage) {
-    let promise = shikiLanguagePromises.get(language);
-    if (!promise) {
-        promise = shikiLanguageLoaders[language]().then(module => {
-            const registrations = Array.isArray(module.default) ? module.default : [module.default];
-            return highlighter.loadLanguage(...registrations);
-        });
-        shikiLanguagePromises.set(language, promise);
+function isIndentedCodeLine(source: string, node: Element): boolean {
+    const startOffset = node.position?.start.offset;
+    if (typeof startOffset === 'number') {
+        const prevBreak =
+            startOffset > 0
+                ? Math.max(
+                      source.lastIndexOf('\n', startOffset - 1),
+                      source.lastIndexOf('\r', startOffset - 1)
+                  )
+                : -1;
+        const lineStart = prevBreak + 1;
+        return source.slice(lineStart, lineStart + 4) === '    ';
     }
-    return promise;
+    const startLine = node.position?.start.line;
+    if (!startLine) return false;
+    let line = 1;
+    let pos = 0;
+    while (line < startLine && pos < source.length) {
+        const lf = source.indexOf('\n', pos);
+        const cr = source.indexOf('\r', pos);
+        if (lf === -1 && cr === -1) return false;
+        if (cr !== -1 && (lf === -1 || cr < lf)) {
+            pos = cr + (source[cr + 1] === '\n' ? 2 : 1);
+        } else {
+            pos = lf + 1;
+        }
+        line++;
+    }
+    return source.slice(pos, pos + 4) === '    ';
 }
 
 function rehypeLazyShiki() {
     return async (tree: Root, file: VFile) => {
-        // Unlabeled standalone blocks default to C++ for useful syntax coloring.
-        visit(tree, 'element', (node, _index, parent) => {
-            if (
-                node.tagName !== 'code' ||
-                !parent ||
-                parent.type !== 'element' ||
-                parent.tagName !== 'pre'
-            )
-                return;
-            const rawHighlight = node.properties?.dataHighlightLines;
-            if (node.properties && 'dataHighlightLines' in node.properties) {
-                delete node.properties.dataHighlightLines;
-            }
-            if (typeof rawHighlight === 'string' && HIGHLIGHT_LINES_PATTERN.test(rawHighlight)) {
-                node.data = { ...(node.data || {}), meta: rawHighlight };
-            }
-            const startLine = node.position?.start.line;
-            const sourceLine = startLine
-                ? String(file.value ?? '').split(/\r?\n/)[startLine - 1]
-                : '';
-            if (/^ {4,}/.test(sourceLine)) return;
-            const classes = Array.isArray(node.properties?.className)
-                ? node.properties.className
-                : [];
-            if (
-                !classes.some(value => typeof value === 'string' && value.startsWith('language-'))
-            ) {
-                node.properties = {
-                    ...(node.properties || {}),
-                    className: [...classes, 'language-cpp']
-                };
-            }
-        });
-        const requestedLanguages = collectShikiLanguages(tree);
+        const source = String(file.value ?? '');
         const languages = new Set<ShikiLanguage>();
         let hasSpecialLanguage = false;
+        const highlightTargets: Array<{ preParent: Root | Element; pre: Element; code: Element }> =
+            [];
 
-        for (const requestedLanguage of requestedLanguages) {
-            if (Object.hasOwn(shikiLanguageAliases, requestedLanguage)) {
-                languages.add(shikiLanguageAliases[requestedLanguage]);
-            } else if (Object.hasOwn(shikiSpecialLanguages, requestedLanguage)) {
-                hasSpecialLanguage = true;
+        // Single pass: normalize highlight meta, assign default C++ language for fenced blocks,
+        // collect requested Shiki languages, and track code blocks needing plain highlight fallback.
+        visit(tree, 'element', (node, _index, parent) => {
+            if (node.tagName === 'pre' && parent) {
+                for (const child of node.children) {
+                    if (child.type !== 'element' || child.tagName !== 'code') continue;
+                    const rawHighlight = child.properties?.dataHighlightLines;
+                    if (child.properties && 'dataHighlightLines' in child.properties) {
+                        delete child.properties.dataHighlightLines;
+                    }
+                    if (
+                        typeof rawHighlight === 'string' &&
+                        HIGHLIGHT_LINES_PATTERN.test(rawHighlight)
+                    ) {
+                        child.data = { ...(child.data || {}), meta: rawHighlight };
+                        highlightTargets.push({
+                            preParent: parent as Root | Element,
+                            pre: node,
+                            code: child
+                        });
+                    }
+                    if (!isIndentedCodeLine(source, child)) {
+                        const classes = Array.isArray(child.properties?.className)
+                            ? child.properties.className
+                            : [];
+                        if (
+                            !classes.some(
+                                value => typeof value === 'string' && value.startsWith('language-')
+                            )
+                        ) {
+                            child.properties = {
+                                ...(child.properties || {}),
+                                className: [...classes, 'language-cpp']
+                            };
+                        }
+                    }
+                }
+                return;
             }
-        }
+
+            if (node.tagName !== 'code') return;
+
+            const classes = node.properties?.className;
+            if (!Array.isArray(classes)) return;
+            for (const className of classes) {
+                if (typeof className === 'string' && className.startsWith('language-')) {
+                    const lang = className.slice('language-'.length).toLowerCase();
+                    const resolved = resolveShikiLanguage(lang);
+                    if (resolved) languages.add(resolved);
+                    else if (shikiSpecialLanguages.has(lang)) hasSpecialLanguage = true;
+                }
+            }
+        });
 
         if (languages.size > 0 || hasSpecialLanguage) {
             const requestedThemes = (
@@ -773,229 +842,243 @@ function rehypeLazyShiki() {
             await transform(tree);
         }
 
-        // Fallback line highlighting for code blocks with languages not handled by Shiki.
-        visit(tree, 'element', (node, _index, parent) => {
-            if (
-                node.tagName !== 'code' ||
-                !parent ||
-                parent.type !== 'element' ||
-                parent.tagName !== 'pre'
-            )
-                return;
-            const data = node.data;
-            if (!data || !('meta' in data)) return;
+        // Fallback line highlighting only for tracked blocks that Shiki did not replace in-tree.
+        for (const { preParent, pre, code } of highlightTargets) {
+            if (!preParent.children.includes(pre) || !pre.children.includes(code)) continue;
+            const data = code.data;
+            if (!data || !('meta' in data)) continue;
             const meta = data.meta;
             delete data.meta;
-            if (typeof meta !== 'string' || !meta) return;
+            if (typeof meta !== 'string' || !meta) continue;
             const ranges = parseHighlightLineRanges(meta);
-            if (ranges.length > 0) applyPlainCodeHighlight(node, ranges);
-        });
+            if (ranges.length > 0) applyPlainCodeHighlight(code, ranges);
+        }
     };
 }
 
-async function getProcessor() {
-    if (processorPromise) return processorPromise;
+const ESCAPED_TABLE_MARKERS: Record<string, string> = {
+    '\\^': '^',
+    '\\<': '<',
+    '\\>': '>',
+    '\\v': 'v'
+};
 
-    processorPromise = (async () => {
-        const [rehypeSlugModule, rehypeAutolinkHeadingsModule] = await Promise.all([
-            import('rehype-slug'),
-            import('rehype-autolink-headings')
-        ]);
-        const rehypeSlug = rehypeSlugModule.default;
-        const rehypeAutolinkHeadings = rehypeAutolinkHeadingsModule.default;
-        const schema: Options = {
-            ...defaultSchema,
-            attributes: {
-                ...defaultSchema.attributes,
-                '*': [],
-                div: [
-                    ...(defaultSchema.attributes?.div || []),
-                    [
-                        'className',
-                        'md-align-left',
-                        'md-align-center',
-                        'md-align-right',
-                        'md-epigraph',
-                        'md-block',
-                        'info',
-                        'warning',
-                        'success',
-                        'error',
-                        'has-title-children',
-                        'bilibili-video-container'
-                    ],
-                    'dataTitle',
-                    ['dataOpen', 'true', 'false'],
-                    ['dataBilibiliBvid', /^BV[0-9A-Za-z]+$/],
-                    ['dataBilibiliAid', /^\d+$/],
-                    ['dataBilibiliPage', /^[1-9]\d*$/],
-                    ['dataBilibiliT', /^\d+$/]
+const TABLE_MERGE_DIRS: Record<
+    string,
+    { dRow: number; dCol: number; span: 'rowSpan' | 'colSpan'; copyTarget: boolean }
+> = {
+    '^': { dRow: -1, dCol: 0, span: 'rowSpan', copyTarget: false },
+    '<': { dRow: 0, dCol: -1, span: 'colSpan', copyTarget: false },
+    '>': { dRow: 0, dCol: 1, span: 'colSpan', copyTarget: true },
+    v: { dRow: 1, dCol: 0, span: 'rowSpan', copyTarget: true }
+};
+
+function getProcessor() {
+    if (cachedProcessor) return cachedProcessor;
+
+    const schema: Options = {
+        ...defaultSchema,
+        attributes: {
+            ...defaultSchema.attributes,
+            '*': [],
+            div: [
+                ...(defaultSchema.attributes?.div || []),
+                [
+                    'className',
+                    'md-align-left',
+                    'md-align-center',
+                    'md-align-right',
+                    'md-epigraph',
+                    'md-block',
+                    'info',
+                    'warning',
+                    'success',
+                    'error',
+                    'has-title-children',
+                    'bilibili-video-container'
                 ],
-                span: [...(defaultSchema.attributes?.span || []), ['className', 'epigraph-author']],
-                input: [...(defaultSchema.attributes?.input || []), 'checked'],
-                pre: [],
-                code: [
-                    ['className', /^language-[a-z0-9_+-]+$/i, 'math-inline', 'math-display'],
-                    ['dataHighlightLines', HIGHLIGHT_LINES_PATTERN]
-                ],
-                table: [...(defaultSchema.attributes?.table || []), ['className', 'cute-table']],
-                th: [
-                    ...(defaultSchema.attributes?.th || []),
-                    'align',
-                    ['className', 'md-table-merged-cell'],
-                    'rowSpan',
-                    'colSpan'
-                ],
-                td: [
-                    ...(defaultSchema.attributes?.td || []),
-                    'align',
-                    ['className', 'md-table-merged-cell'],
-                    'rowSpan',
-                    'colSpan'
-                ]
-            },
-            tagNames: [...(defaultSchema.tagNames || [])]
-        };
+                'dataTitle',
+                ['dataOpen', 'true', 'false'],
+                ['dataBilibiliBvid', /^BV[0-9A-Za-z]+$/],
+                ['dataBilibiliAid', /^\d+$/],
+                ['dataBilibiliPage', /^[1-9]\d*$/],
+                ['dataBilibiliT', /^\d+$/]
+            ],
+            span: [...(defaultSchema.attributes?.span || []), ['className', 'epigraph-author']],
+            input: [...(defaultSchema.attributes?.input || []), 'checked'],
+            pre: [],
+            code: [
+                ['className', /^language-[a-z0-9_+-]+$/i, 'math-inline', 'math-display'],
+                ['dataHighlightLines', HIGHLIGHT_LINES_PATTERN]
+            ],
+            table: [...(defaultSchema.attributes?.table || []), ['className', 'cute-table']],
+            th: [
+                ...(defaultSchema.attributes?.th || []),
+                'align',
+                ['className', 'md-table-merged-cell'],
+                'rowSpan',
+                'colSpan'
+            ],
+            td: [
+                ...(defaultSchema.attributes?.td || []),
+                'align',
+                ['className', 'md-table-merged-cell'],
+                'rowSpan',
+                'colSpan'
+            ]
+        },
+        tagNames: [...(defaultSchema.tagNames || [])]
+    };
 
-        function remarkCustomContainers() {
-            return (tree: any) => {
-                const stringifyDirective = (node: any) => {
-                    const label =
-                        node.children?.map((child: any) => child.value || '').join('') || '';
-                    const attributes = Object.entries(node.attributes || {})
-                        .map(([key, value]) => (value === true ? key : `${key}="${value}"`))
-                        .join(' ');
-                    return `:${node.name}${label ? `[${label}]` : ''}${attributes ? `{${attributes}}` : ''}`;
-                };
-                const inlineText = (node: any): string =>
-                    node.value || node.children?.map(inlineText).join('') || '';
-                visit(tree, node => {
-                    if (node.type === 'textDirective' || node.type === 'leafDirective') {
-                        node.type = 'text';
-                        node.value = stringifyDirective(node);
-                        delete node.name;
-                        delete node.attributes;
-                        delete node.children;
-                        delete node.data;
-                        return;
-                    }
+    const stringifyDirective = (node: any) => {
+        const label = node.children?.map((child: any) => child.value || '').join('') || '';
+        const attributes = Object.entries(node.attributes || {})
+            .map(([key, value]) => (value === true ? key : `${key}="${value}"`))
+            .join(' ');
+        return `:${node.name}${label ? `[${label}]` : ''}${attributes ? `{${attributes}}` : ''}`;
+    };
+    const inlineText = (node: any): string =>
+        node.value || node.children?.map(inlineText).join('') || '';
 
-                    if (node.type === 'containerDirective') {
-                        const data = node.data || (node.data = {});
-                        const attributes = node.attributes || {};
-                        const name = node.name;
-
-                        if (name === 'align') {
-                            const rawAlign =
-                                attributes.class || Object.keys(attributes)[0] || 'center';
-                            const align = ['left', 'center', 'right'].includes(rawAlign)
-                                ? rawAlign
-                                : 'center';
-                            data.hName = 'div';
-                            data.hProperties = { className: [`md-align-${align}`] };
-                        } else if (name === 'epigraph') {
-                            const label = node.children?.[0]?.data?.directiveLabel
-                                ? node.children.shift()
-                                : null;
-                            const authorChildren = attributes.author
-                                ? [{ type: 'text', value: attributes.author }]
-                                : label?.children || [];
-                            const authorText = authorChildren.map(inlineText).join('');
-                            if (authorText.trim()) {
-                                if (!authorText.trimStart().startsWith('——')) {
-                                    authorChildren.unshift({ type: 'text', value: '——' });
-                                }
-                                node.children.push({
-                                    type: 'paragraph',
-                                    data: {
-                                        hName: 'span',
-                                        hProperties: { className: ['epigraph-author'] }
-                                    },
-                                    children: authorChildren
-                                });
-                            }
-                            data.hName = 'div';
-                            data.hProperties = {
-                                className: ['md-epigraph']
-                            };
-                        } else if (['info', 'warning', 'success', 'error'].includes(name)) {
-                            const hasLabel = Boolean(
-                                !attributes.title && node.children?.[0]?.data?.directiveLabel
-                            );
-                            const title = attributes.title || (hasLabel ? '' : name.toUpperCase());
-                            const open = attributes.open !== undefined;
-                            data.hName = 'div';
-                            data.hProperties = {
-                                className: hasLabel
-                                    ? ['md-block', name, 'has-title-children']
-                                    : ['md-block', name],
-                                'data-title': title,
-                                'data-open': open.toString()
-                            };
-                        }
-                    }
-                });
-            };
-        }
-
-        function remarkCuteTable() {
-            const addClass = (node: any, classToAdd: string) => {
-                node.data ||= {};
-                node.data.hProperties ||= {};
-                const className = node.data.hProperties.className || [];
-                node.data.hProperties.className = Array.isArray(className)
-                    ? [...className, classToAdd]
-                    : [className, classToAdd].filter(Boolean);
-            };
-
-            return (tree: any) => {
-                const children = tree.children || [];
-                for (let index = 0; index < children.length; index++) {
-                    const node = children[index];
-                    const next = children[index + 1];
-                    if (
-                        node?.type !== 'leafDirective' ||
-                        node.name !== 'cute-table' ||
-                        node.attributes?.tuack === undefined ||
-                        next?.type !== 'table'
-                    ) {
-                        continue;
-                    }
-
-                    addClass(next, 'cute-table');
-                    children.splice(index, 1);
+    function remarkCustomTransforms() {
+        return (tree: any, file: VFile) => {
+            // 1. Top-level ::cute-table{tuack} markers must be stripped before directives are stringified.
+            const topChildren = tree.children || [];
+            for (let index = 0; index < topChildren.length; index++) {
+                const node = topChildren[index];
+                const next = topChildren[index + 1];
+                if (
+                    node?.type === 'leafDirective' &&
+                    node.name === 'cute-table' &&
+                    node.attributes?.tuack !== undefined &&
+                    next?.type === 'table'
+                ) {
+                    next.data ||= {};
+                    next.data.hProperties ||= {};
+                    const className = next.data.hProperties.className || [];
+                    next.data.hProperties.className = Array.isArray(className)
+                        ? [...className, 'cute-table']
+                        : [className, 'cute-table'].filter(Boolean);
+                    topChildren.splice(index, 1);
                     index--;
                 }
-            };
-        }
+            }
 
-        function remarkImages() {
-            return (tree: any) => {
-                visit(tree, 'image', (node: any) => {
+            const source = String(file.value || '');
+            // 2. Single fused MDAST walk for directives, table merge markers, images, and code meta.
+            visit(tree, (node: any) => {
+                if (node.type === 'textDirective' || node.type === 'leafDirective') {
+                    node.type = 'text';
+                    node.value = stringifyDirective(node);
+                    delete node.name;
+                    delete node.attributes;
+                    delete node.children;
+                    delete node.data;
+                    return;
+                }
+
+                if (node.type === 'containerDirective') {
+                    const data = node.data || (node.data = {});
+                    const attributes = node.attributes || {};
+                    const name = node.name;
+
+                    if (name === 'align') {
+                        const rawAlign = attributes.class || Object.keys(attributes)[0] || 'center';
+                        const align = ['left', 'center', 'right'].includes(rawAlign)
+                            ? rawAlign
+                            : 'center';
+                        data.hName = 'div';
+                        data.hProperties = { className: [`md-align-${align}`] };
+                    } else if (name === 'epigraph') {
+                        const label = node.children?.[0]?.data?.directiveLabel
+                            ? node.children.shift()
+                            : null;
+                        const authorChildren = attributes.author
+                            ? [{ type: 'text', value: attributes.author }]
+                            : label?.children || [];
+                        const authorText = authorChildren.map(inlineText).join('');
+                        if (authorText.trim()) {
+                            if (!authorText.trimStart().startsWith('——')) {
+                                authorChildren.unshift({ type: 'text', value: '——' });
+                            }
+                            node.children.push({
+                                type: 'paragraph',
+                                data: {
+                                    hName: 'span',
+                                    hProperties: { className: ['epigraph-author'] }
+                                },
+                                children: authorChildren
+                            });
+                        }
+                        data.hName = 'div';
+                        data.hProperties = { className: ['md-epigraph'] };
+                    } else if (CALLOUT_TYPES.has(name)) {
+                        const hasLabel = Boolean(
+                            !attributes.title && node.children?.[0]?.data?.directiveLabel
+                        );
+                        const title = attributes.title || (hasLabel ? '' : name.toUpperCase());
+                        const open = attributes.open !== undefined;
+                        data.hName = 'div';
+                        data.hProperties = {
+                            className: hasLabel
+                                ? ['md-block', name, 'has-title-children']
+                                : ['md-block', name],
+                            'data-title': title,
+                            'data-open': open.toString()
+                        };
+                    }
+                    return;
+                }
+
+                if (node.type === 'table') {
+                    const rows: any[][] = (node.children || []).map(
+                        (row: any) => row.children || []
+                    );
+                    rows.forEach((row, rowIndex) => {
+                        row.forEach((cell, cellIndex) => {
+                            if (!cell?.children || cell.children.length !== 1) return;
+                            const child = cell.children[0];
+                            if (child.type !== 'text') return;
+                            const start = child.position?.start?.offset;
+                            const end = child.position?.end?.offset;
+                            const raw =
+                                typeof start === 'number' && typeof end === 'number'
+                                    ? source.slice(start, end)
+                                    : child.value;
+
+                            if (ESCAPED_TABLE_MARKERS[raw]) {
+                                child.value = ESCAPED_TABLE_MARKERS[raw];
+                                return;
+                            }
+                            const dir = TABLE_MERGE_DIRS[raw];
+                            if (!dir || child.value !== raw) return;
+                            if (!rows[rowIndex + dir.dRow]?.[cellIndex + dir.dCol]) return;
+
+                            cell.data ||= {};
+                            cell.data.hProperties ||= {};
+                            cell.data.hProperties['data-merge-marker'] = raw;
+                        });
+                    });
+                    return;
+                }
+
+                if (node.type === 'image') {
                     if (node.url.includes(luoguCaptchaUrlFragment)) {
                         node.type = 'text';
                         node.value = '[LUOGU CAPTCHA]';
-
                         delete node.url;
                         delete node.alt;
                         delete node.title;
                         return;
                     }
-
                     if (node.url.startsWith('bilibili:')) {
-                        const bilibiliUrl = node.url.substring(9);
-                        const [rawVideoID, queryString] = bilibiliUrl.split('?');
+                        const [rawVideoID, queryString] = node.url.substring(9).split('?');
                         const videoID = (rawVideoID || '').trim();
                         let bvid = '';
                         let aid = '';
-
-                        if (/^BV[0-9A-Za-z]+$/.test(videoID)) {
-                            bvid = videoID;
-                        } else if (/^av(\d+)$/i.test(videoID)) {
-                            aid = videoID.substring(2);
-                        } else if (/^\d+$/.test(videoID)) {
-                            aid = videoID;
-                        }
+                        if (/^BV[0-9A-Za-z]+$/.test(videoID)) bvid = videoID;
+                        else if (/^av(\d+)$/i.test(videoID)) aid = videoID.substring(2);
+                        else if (/^\d+$/.test(videoID)) aid = videoID;
 
                         if (!bvid && !aid) {
                             node.type = 'text';
@@ -1025,295 +1108,139 @@ async function getProcessor() {
                                 ...(t ? { 'data-bilibili-t': t } : {})
                             }
                         };
-
                         delete node.url;
                         delete node.alt;
                         delete node.title;
                     }
-                });
-            };
-        }
-
-        function rehypeCustomContainers() {
-            return (tree: any) => {
-                visit(tree, 'element', (node: any) => {
-                    if (node.properties && node.properties.className) {
-                        const classes = node.properties.className;
-
-                        if (classes.includes('md-epigraph')) {
-                            const author = node.children.find(
-                                (child: any) =>
-                                    child.type === 'element' &&
-                                    child.properties?.className?.includes('epigraph-author')
-                            );
-                            const body = {
-                                type: 'element',
-                                tagName: 'div',
-                                properties: { className: ['epigraph-body'] },
-                                children: node.children.filter((child: any) => child !== author)
-                            };
-                            const children = [body];
-                            if (author) {
-                                children.push(author);
-                            }
-                            node.children = children;
-                        }
-
-                        const typeClass = classes.find((className: string) =>
-                            ['info', 'warning', 'success', 'error'].includes(className)
-                        );
-                        if (typeClass && classes.includes('md-block')) {
-                            const title = node.properties['dataTitle'] || typeClass.toUpperCase();
-                            const useTitleChildren = classes.includes('has-title-children');
-                            const open = node.properties['dataOpen'] === 'true';
-                            node.properties.className = classes.filter(
-                                (className: string) => className !== 'has-title-children'
-                            );
-                            delete node.properties['dataTitle'];
-                            delete node.properties['dataOpen'];
-
-                            const titleChildren = useTitleChildren
-                                ? node.children
-                                      .splice(0, 1)
-                                      .flatMap((child: any) => child.children || [child])
-                                : [{ type: 'text', value: title }];
-
-                            const titleNode = {
-                                type: 'element',
-                                tagName: 'div',
-                                properties: { className: ['md-block-title'] },
-                                children: [
-                                    {
-                                        type: 'element',
-                                        tagName: 'span',
-                                        children: titleChildren
-                                    },
-                                    {
-                                        type: 'element',
-                                        tagName: 'i',
-                                        properties: {
-                                            className: [
-                                                'toggle-btn',
-                                                'fa',
-                                                `fa-caret-${open ? 'down' : 'right'}`
-                                            ]
-                                        },
-                                        children: []
-                                    }
-                                ]
-                            };
-                            const bodyNode = {
-                                type: 'element',
-                                tagName: 'div',
-                                properties: {
-                                    className: ['md-block-body'],
-                                    style: open ? '' : 'display:none'
-                                },
-                                children: node.children
-                            };
-                            node.children = [titleNode, bodyNode];
-                        }
-                    }
-                });
-            };
-        }
-
-        function remarkTableMergeMarkers() {
-            const escapedMarkers: Record<string, string> = {
-                '\\^': '^',
-                '\\<': '<',
-                '\\>': '>',
-                '\\v': 'v'
-            };
-            const getCellText = (cell: any, source: string) => {
-                if (!cell?.children || cell.children.length !== 1) return null;
-                const child = cell.children[0];
-                if (child.type !== 'text') return null;
-                const start = child.position?.start?.offset;
-                const end = child.position?.end?.offset;
-                const raw =
-                    typeof start === 'number' && typeof end === 'number'
-                        ? source.slice(start, end)
-                        : child.value;
-                return { child, raw, value: child.value };
-            };
-            const hasNeighbor = (
-                rows: any[][],
-                rowIndex: number,
-                cellIndex: number,
-                marker: string
-            ) => {
-                switch (marker) {
-                    case '^':
-                        return rowIndex > 0 && Boolean(rows[rowIndex - 1]?.[cellIndex]);
-                    case '<':
-                        return cellIndex > 0 && Boolean(rows[rowIndex]?.[cellIndex - 1]);
-                    case '>':
-                        return Boolean(rows[rowIndex]?.[cellIndex + 1]);
-                    case 'v':
-                        return (
-                            rowIndex < rows.length - 1 && Boolean(rows[rowIndex + 1]?.[cellIndex])
-                        );
-                    default:
-                        return false;
+                    return;
                 }
-            };
-            return (tree: any, file: VFile) => {
-                const source = String(file.value || '');
-                visit(tree, 'table', (table: any) => {
-                    const rows: any[][] = (table.children || []).map(
-                        (row: any) => row.children || []
-                    );
 
-                    rows.forEach((row, rowIndex) => {
-                        row.forEach((cell, cellIndex) => {
-                            const text = getCellText(cell, source);
-                            if (!text) return;
+                if (node.type === 'code') {
+                    let info = '';
+                    if (typeof node.lang === 'string' && /^lines=/i.test(node.lang)) {
+                        info = node.meta ? `${node.lang} ${node.meta}` : node.lang;
+                        node.lang = null;
+                    } else if (typeof node.meta === 'string') {
+                        info = node.meta;
+                    }
+                    if (!info) return;
+                    const spec = extractHighlightSpec(info);
+                    if (!spec) return;
+                    node.data ||= {};
+                    node.data.hProperties = {
+                        ...(node.data.hProperties || {}),
+                        'data-highlight-lines': spec
+                    };
+                }
+            });
+        };
+    }
 
-                            if (escapedMarkers[text.raw]) {
-                                text.child.value = escapedMarkers[text.raw];
-                                return;
-                            }
+    function rehypeApplyTableMerges() {
+        const getMarker = (cell: any) =>
+            cell.properties?.dataMergeMarker || cell.properties?.['data-merge-marker'];
+        const deleteMarker = (cell: any) => {
+            if (!cell.properties) return;
+            delete cell.properties.dataMergeMarker;
+            delete cell.properties['data-merge-marker'];
+        };
+        const addClass = (cell: any, classToAdd: string) => {
+            cell.properties ||= {};
+            const className = cell.properties.className || [];
+            const classes = Array.isArray(className) ? className : [className].filter(Boolean);
+            if (!classes.includes(classToAdd)) classes.push(classToAdd);
+            cell.properties.className = classes;
+        };
+        const getSpan = (cell: any, property: 'rowSpan' | 'colSpan') =>
+            Number(cell.properties?.[property] || cell.properties?.[property.toLowerCase()] || 1);
+        const setSpan = (cell: any, property: 'rowSpan' | 'colSpan', value: number) => {
+            cell.properties ||= {};
+            cell.properties[property] = value;
+        };
 
-                            if (
-                                text.value !== text.raw ||
-                                !hasNeighbor(rows, rowIndex, cellIndex, text.raw)
-                            ) {
-                                return;
-                            }
+        return (tree: any) => {
+            visit(tree, 'element', (table: any) => {
+                if (table.tagName !== 'table') return;
 
-                            cell.data ||= {};
-                            cell.data.hProperties ||= {};
-                            cell.data.hProperties['data-merge-marker'] = text.raw;
-                        });
-                    });
+                const rowNodes: any[] = [];
+                visit(table, 'element', (row: any) => {
+                    if (row.tagName === 'tr') rowNodes.push(row);
                 });
-            };
-        }
-
-        function rehypeApplyTableMerges() {
-            const getMarker = (cell: any) =>
-                cell.properties?.dataMergeMarker || cell.properties?.['data-merge-marker'];
-            const deleteMarker = (cell: any) => {
-                if (!cell.properties) return;
-                delete cell.properties.dataMergeMarker;
-                delete cell.properties['data-merge-marker'];
-            };
-            const addClass = (cell: any, classToAdd: string) => {
-                cell.properties ||= {};
-                const className = cell.properties.className || [];
-                const classes = Array.isArray(className) ? className : [className].filter(Boolean);
-                if (!classes.includes(classToAdd)) classes.push(classToAdd);
-                cell.properties.className = classes;
-            };
-            const getSpan = (cell: any, property: 'rowSpan' | 'colSpan') =>
-                Number(
-                    cell.properties?.[property] || cell.properties?.[property.toLowerCase()] || 1
+                const rows = rowNodes.map(row =>
+                    (row.children || []).filter(
+                        (child: any) =>
+                            child.type === 'element' &&
+                            (child.tagName === 'td' || child.tagName === 'th')
+                    )
                 );
-            const setSpan = (cell: any, property: 'rowSpan' | 'colSpan', value: number) => {
-                cell.properties ||= {};
-                cell.properties[property] = value;
-            };
-            const copyCell = (source: any, target: any) => {
-                target.tagName = source.tagName;
-                target.properties = { ...(source.properties || {}) };
-                target.children = source.children || [];
-                deleteMarker(target);
-            };
+                const owners: any[][] = rows.map(row => row.map((cell: any) => cell));
+                const removed = new WeakSet<object>();
 
-            return (tree: any) => {
-                visit(tree, 'element', (table: any) => {
-                    if (table.tagName !== 'table') return;
+                rows.forEach((row: any[], rowIndex: number) => {
+                    row.forEach((cell: any, cellIndex: number) => {
+                        if (removed.has(cell)) return;
+                        const marker = getMarker(cell);
+                        const dir = marker ? TABLE_MERGE_DIRS[marker] : undefined;
+                        if (!dir) return;
 
-                    const rowNodes: any[] = [];
-                    visit(table, 'element', (row: any) => {
-                        if (row.tagName === 'tr') rowNodes.push(row);
-                    });
-                    const rows = rowNodes.map(row =>
-                        (row.children || []).filter(
-                            (child: any) =>
-                                child.type === 'element' &&
-                                (child.tagName === 'td' || child.tagName === 'th')
-                        )
-                    );
-                    const owners: any[][] = rows.map(row => row.map((cell: any) => cell));
-                    const removed = new WeakSet<object>();
+                        const targetRow = rowIndex + dir.dRow;
+                        const targetCol = cellIndex + dir.dCol;
+                        const target = owners[targetRow]?.[targetCol];
+                        if (!target || removed.has(target)) return;
 
-                    const ownerAt = (rowIndex: number, cellIndex: number) => {
-                        const owner = owners[rowIndex]?.[cellIndex];
-                        return owner && !removed.has(owner) ? owner : null;
-                    };
-                    const mergeInto = (
-                        markerCell: any,
-                        target: any,
-                        property: 'rowSpan' | 'colSpan'
-                    ) => {
-                        addClass(target, 'md-table-merged-cell');
-                        setSpan(target, property, getSpan(target, property) + 1);
-                        removed.add(markerCell);
-                    };
-
-                    rows.forEach((row: any[], rowIndex: number) => {
-                        row.forEach((cell: any, cellIndex: number) => {
-                            if (removed.has(cell)) return;
-                            const marker = getMarker(cell);
-                            if (!marker) return;
-
-                            if (marker === '^') {
-                                const target = ownerAt(rowIndex - 1, cellIndex);
-                                if (target) {
-                                    mergeInto(cell, target, 'rowSpan');
-                                    owners[rowIndex][cellIndex] = target;
-                                }
-                            } else if (marker === '<') {
-                                const target = ownerAt(rowIndex, cellIndex - 1);
-                                if (target) {
-                                    mergeInto(cell, target, 'colSpan');
-                                    owners[rowIndex][cellIndex] = target;
-                                }
-                            } else if (marker === '>') {
-                                const target = ownerAt(rowIndex, cellIndex + 1);
-                                if (target) {
-                                    copyCell(target, cell);
-                                    addClass(cell, 'md-table-merged-cell');
-                                    setSpan(cell, 'colSpan', getSpan(cell, 'colSpan') + 1);
-                                    removed.add(target);
-                                    owners[rowIndex][cellIndex] = cell;
-                                    owners[rowIndex][cellIndex + 1] = cell;
-                                }
-                            } else if (marker === 'v') {
-                                const target = ownerAt(rowIndex + 1, cellIndex);
-                                if (target) {
-                                    copyCell(target, cell);
-                                    addClass(cell, 'md-table-merged-cell');
-                                    setSpan(cell, 'rowSpan', getSpan(cell, 'rowSpan') + 1);
-                                    removed.add(target);
-                                    owners[rowIndex][cellIndex] = cell;
-                                    owners[rowIndex + 1][cellIndex] = cell;
-                                }
-                            }
-                        });
-                    });
-
-                    rows.flat().forEach(deleteMarker);
-                    rowNodes.forEach(row => {
-                        row.children = (row.children || []).filter(
-                            (child: any) => !(child.type === 'element' && removed.has(child))
-                        );
+                        if (dir.copyTarget) {
+                            cell.tagName = target.tagName;
+                            cell.properties = { ...(target.properties || {}) };
+                            cell.children = target.children || [];
+                            deleteMarker(cell);
+                            addClass(cell, 'md-table-merged-cell');
+                            setSpan(cell, dir.span, getSpan(cell, dir.span) + 1);
+                            removed.add(target);
+                            owners[rowIndex][cellIndex] = cell;
+                            owners[targetRow][targetCol] = cell;
+                        } else {
+                            addClass(target, 'md-table-merged-cell');
+                            setSpan(target, dir.span, getSpan(target, dir.span) + 1);
+                            removed.add(cell);
+                            owners[rowIndex][cellIndex] = target;
+                        }
                     });
                 });
-            };
-        }
 
-        function rehypeBilibiliEmbeds() {
-            return (tree: Root) => {
-                visit(tree, 'element', node => {
-                    if (node.tagName !== 'div' || !node.properties) return;
-                    const classes = Array.isArray(node.properties.className)
-                        ? node.properties.className
-                        : [];
-                    if (!classes.includes('bilibili-video-container')) return;
+                rows.flat().forEach(deleteMarker);
+                rowNodes.forEach(row => {
+                    row.children = (row.children || []).filter(
+                        (child: any) => !(child.type === 'element' && removed.has(child))
+                    );
+                });
+            });
+        };
+    }
 
+    // Fused pre-KaTeX/pre-Shiki HAST pass: guarantees `node.properties`, hydrates Bilibili embeds,
+    // transforms epigraph/callout containers, and wraps tables BEFORE KaTeX/Shiki expand the tree.
+    function rehypePostSanitize() {
+        return (tree: Root) => {
+            visit(tree, 'element', (node, index, parent) => {
+                node.properties ||= {};
+                const classes = Array.isArray(node.properties.className)
+                    ? (node.properties.className as string[])
+                    : [];
+
+                if (node.tagName === 'table' && parent && typeof index === 'number') {
+                    const parentClasses =
+                        parent.type === 'element' && Array.isArray(parent.properties?.className)
+                            ? (parent.properties.className as string[])
+                            : [];
+                    if (!parentClasses.includes('table-container')) {
+                        parent.children[index] = el('div', { className: ['table-container'] }, [
+                            node
+                        ]);
+                    }
+                    return;
+                }
+
+                if (node.tagName === 'div' && classes.includes('bilibili-video-container')) {
                     const rawBvid = node.properties.dataBilibiliBvid;
                     const rawAid = node.properties.dataBilibiliAid;
                     const rawPage = node.properties.dataBilibiliPage;
@@ -1345,90 +1272,117 @@ async function getProcessor() {
                     params.set('autoplay', '0');
 
                     node.children = [
-                        {
-                            type: 'element',
-                            tagName: 'iframe',
-                            properties: {
-                                src: `https://player.bilibili.com/player.html?${params.toString()}`,
-                                scrolling: 'no',
-                                border: '0',
-                                frameBorder: 'no',
-                                framespacing: '0',
-                                allowFullScreen: true,
-                                width: '100%',
-                                height: '500',
-                                sandbox: 'allow-scripts allow-same-origin allow-presentation',
-                                referrerPolicy: 'no-referrer'
-                            },
-                            children: []
-                        }
+                        el('iframe', {
+                            src: `https://player.bilibili.com/player.html?${params.toString()}`,
+                            scrolling: 'no',
+                            border: '0',
+                            frameBorder: 'no',
+                            framespacing: '0',
+                            allowFullScreen: true,
+                            width: '100%',
+                            height: '500',
+                            sandbox: 'allow-scripts allow-same-origin allow-presentation',
+                            referrerPolicy: 'no-referrer'
+                        })
                     ];
-                });
-            };
-        }
-
-        function rehypeWrapTables() {
-            return (tree: Root) => {
-                visit(tree, 'element', (node, index, parent) => {
-                    if (node.tagName !== 'table' || !parent || typeof index !== 'number') return;
-                    if (
-                        parent.type === 'element' &&
-                        parent.tagName === 'div' &&
-                        Array.isArray(parent.properties?.className) &&
-                        parent.properties.className.includes('table-container')
-                    ) {
-                        return;
-                    }
-                    parent.children[index] = {
-                        type: 'element',
-                        tagName: 'div',
-                        properties: { className: ['table-container'] },
-                        children: [node]
-                    };
-                });
-            };
-        }
-
-        return unified()
-            .use(remarkParse)
-            .use(remarkGfm)
-            .use(remarkMath)
-            .use(remarkSmartypants)
-            .use(remarkDirective)
-            .use(remarkCuteTable)
-            .use(remarkCustomContainers)
-            .use(remarkTableMergeMarkers)
-            .use(remarkImages)
-            .use(remarkCodeHighlightMeta)
-            .use(remarkRehype, { allowDangerousHtml: true })
-            .use(rehypeRaw)
-            .use(rehypeApplyTableMerges)
-            .use(rehypeSanitize, schema)
-            .use(rehypeBilibiliEmbeds)
-            .use(rehypeSlug)
-            .use(rehypeAutolinkHeadings, {
-                behavior: 'prepend',
-                content: headingAnchorIcon,
-                properties: {
-                    className: ['heading-anchor'],
-                    ariaHidden: 'true',
-                    tabIndex: -1
+                    return;
                 }
-            })
-            .use(rehypeCustomContainers)
-            .use(rehypeSafeKatex, { strict: 'ignore', output: 'html' })
-            .use(rehypeLazyShiki)
-            .use(rehypeWrapTables)
-            .use(rehypeStringify);
-    })();
 
-    return processorPromise;
+                if (classes.includes('md-epigraph')) {
+                    const author = node.children.find(
+                        child =>
+                            child.type === 'element' &&
+                            Array.isArray(child.properties?.className) &&
+                            child.properties.className.includes('epigraph-author')
+                    );
+                    const body = el(
+                        'div',
+                        { className: ['epigraph-body'] },
+                        node.children.filter(child => child !== author)
+                    );
+                    node.children = author ? [body, author] : [body];
+                    return;
+                }
+
+                const typeClass = classes.find(className => CALLOUT_TYPES.has(className));
+                if (typeClass && classes.includes('md-block')) {
+                    const title = String(node.properties.dataTitle || typeClass.toUpperCase());
+                    const useTitleChildren = classes.includes('has-title-children');
+                    const open = node.properties.dataOpen === 'true';
+                    node.properties.className = classes.filter(
+                        className => className !== 'has-title-children'
+                    );
+                    delete node.properties.dataTitle;
+                    delete node.properties.dataOpen;
+
+                    const titleChildren: ElementContent[] = useTitleChildren
+                        ? node.children
+                              .splice(0, 1)
+                              .flatMap(child =>
+                                  child.type === 'element' && child.children
+                                      ? child.children
+                                      : [child]
+                              )
+                        : [{ type: 'text', value: title }];
+
+                    node.children = [
+                        el('div', { className: ['md-block-title'] }, [
+                            el('span', {}, titleChildren),
+                            el('i', {
+                                className: [
+                                    'toggle-btn',
+                                    'fa',
+                                    `fa-caret-${open ? 'down' : 'right'}`
+                                ]
+                            })
+                        ]),
+                        el(
+                            'div',
+                            {
+                                className: ['md-block-body'],
+                                style: open ? '' : 'display:none'
+                            },
+                            node.children
+                        )
+                    ];
+                }
+            });
+        };
+    }
+
+    cachedProcessor = unified()
+        .use(remarkParse)
+        .use(remarkGfm)
+        .use(remarkMath)
+        .use(remarkSmartypants)
+        .use(remarkDirective)
+        .use(remarkCustomTransforms)
+        .use(remarkRehype, { allowDangerousHtml: true })
+        .use(rehypeRaw)
+        .use(rehypeApplyTableMerges)
+        .use(rehypeSanitize, schema)
+        .use(rehypePostSanitize)
+        .use(rehypeSlug)
+        .use(rehypeAutolinkHeadings, {
+            behavior: 'prepend',
+            content: headingAnchorIcon,
+            properties: {
+                className: ['heading-anchor'],
+                ariaHidden: 'true',
+                tabIndex: -1
+            }
+        })
+        .use(rehypeSafeKatex, { strict: 'ignore', output: 'html' })
+        .use(rehypeLazyShiki)
+        .use(rehypeStringify);
+
+    return cachedProcessor;
 }
 
 export default async function renderMarkdown(src: string, options?: RenderMarkdownOptions) {
     if (!src) return '';
 
-    const processor = await getProcessor();
+    const processor = getProcessor();
     const { file, tree } = parseMarkdown(processor, src);
     file.data = {
         ...(file.data || {}),
