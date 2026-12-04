@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { NTooltip } from 'naive-ui';
 
 const props = withDefaults(
     defineProps<{
@@ -52,41 +51,35 @@ const XCPC_PATH =
 
 <template>
     <span v-if="oi || xcpc" class="user-prize-badges" :style="{ height: `${size}px` }">
-        <n-tooltip v-if="oi" :delay="200">
-            <template #trigger>
-                <svg
-                    class="user-prize-badge"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 16 16"
-                    :width="size"
-                    :height="size"
-                    :fill="oi.color"
-                    role="img"
-                    :aria-label="oi.label"
-                >
-                    <path :d="OI_PATH" />
-                </svg>
-            </template>
-            {{ oi.label }}
-        </n-tooltip>
+        <span v-if="oi" class="user-prize-badge-wrap" :title="oi.label">
+            <svg
+                class="user-prize-badge"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 16 16"
+                :width="size"
+                :height="size"
+                :fill="oi.color"
+                role="img"
+                :aria-label="oi.label"
+            >
+                <path :d="OI_PATH" />
+            </svg>
+        </span>
 
-        <n-tooltip v-if="xcpc" :delay="200">
-            <template #trigger>
-                <svg
-                    class="user-prize-badge"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 384 512"
-                    :width="size"
-                    :height="size"
-                    :fill="xcpc.color"
-                    role="img"
-                    :aria-label="xcpc.label"
-                >
-                    <path :d="XCPC_PATH" />
-                </svg>
-            </template>
-            {{ xcpc.label }}
-        </n-tooltip>
+        <span v-if="xcpc" class="user-prize-badge-wrap" :title="xcpc.label">
+            <svg
+                class="user-prize-badge"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 384 512"
+                :width="size"
+                :height="size"
+                :fill="xcpc.color"
+                role="img"
+                :aria-label="xcpc.label"
+            >
+                <path :d="XCPC_PATH" />
+            </svg>
+        </span>
     </span>
 </template>
 
@@ -98,6 +91,10 @@ const XCPC_PATH =
     margin-left: var(--ui-space-1);
     vertical-align: middle;
     line-height: 1;
+}
+.user-prize-badge-wrap {
+    display: inline-flex;
+    align-items: center;
 }
 .user-prize-badge {
     display: inline-block;

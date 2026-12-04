@@ -142,7 +142,6 @@
 html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
 }
 
 html[data-ui-reading-font='serif'] {
@@ -509,7 +508,7 @@ html[data-ui-surface='flat'] .n-tag.persona-tag .n-tag__content {
     border-color: var(--ui-slider-fill-color, currentColor) !important;
 }
 
-* {
+:root {
     scrollbar-color: var(--ui-scrollbar-thumb-color) var(--ui-scrollbar-track-color);
 }
 

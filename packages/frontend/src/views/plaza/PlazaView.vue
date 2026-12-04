@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
+import {
+    computed,
+    defineAsyncComponent,
+    ref,
+    shallowRef,
+    watch,
+    onMounted,
+    onUnmounted
+} from 'vue';
 import { NSpin, NDivider, NButton, NIcon, NEmpty, NTag, NAlert, NTooltip } from 'naive-ui';
 import {
     Newspaper,
@@ -23,8 +31,9 @@ import type { PlazaArticle } from '@/types/article';
 import Card from '@/components/Card.vue';
 import CardTitle from '@/components/CardTitle.vue';
 import UserLink from '@/components/UserLink.vue';
-import InterestProfileDrawer from './InterestProfileDrawer.vue';
 import { navigateWithArticleCurtain } from '@/composables/useArticleTransition';
+
+const InterestProfileDrawer = defineAsyncComponent(() => import('./InterestProfileDrawer.vue'));
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
 import {
@@ -69,12 +78,14 @@ const PERSONA_TONE_COLORS: Record<PersonaTagTone, string> = {
     purple: 'var(--ui-category-study-color)'
 };
 
-const articles = ref<PlazaArticle[]>([]);
+const articles = shallowRef<PlazaArticle[]>([]);
+const seenArticleIds = new Set<string>();
 const loading = ref(false);
 const error = ref<string | null>(null);
 const noMore = ref(false);
 let requestId = 0;
 
+const profileDrawerMounted = ref(false);
 const profileDrawerOpen = ref(false);
 const profileLoading = ref(false);
 const profileError = ref<string | null>(null);
@@ -129,10 +140,15 @@ const loadMore = async () => {
         }
 
         const newArticles = response.data || [];
-        const existingIds = new Set(articles.value.map(a => a.id));
-        const uniqueArticles = newArticles.filter(a => !existingIds.has(a.id));
+        const uniqueArticles: PlazaArticle[] = [];
+        for (const item of newArticles) {
+            if (!seenArticleIds.has(item.id)) {
+                seenArticleIds.add(item.id);
+                uniqueArticles.push(item);
+            }
+        }
         if (uniqueArticles.length > 0) {
-            articles.value.push(...uniqueArticles);
+            articles.value = [...articles.value, ...uniqueArticles];
         } else {
             noMore.value = true;
             if (observer) {
@@ -174,6 +190,7 @@ const fetchInterestProfile = async () => {
 };
 
 const openProfileDrawer = () => {
+    profileDrawerMounted.value = true;
     profileDrawerOpen.value = true;
     if (trackingAllowed.value && !profileLoading.value) {
         void fetchInterestProfile();
@@ -220,6 +237,7 @@ const handleProfileCleared = () => {
 const resetAndReload = () => {
     requestId++;
     loading.value = false;
+    seenArticleIds.clear();
     articles.value = [];
     error.value = null;
     noMore.value = false;
@@ -438,6 +456,7 @@ onUnmounted(() => {
         </div>
 
         <InterestProfileDrawer
+            v-if="profileDrawerMounted"
             v-model:show="profileDrawerOpen"
             :loading="profileLoading"
             :error="profileError"
@@ -561,6 +580,14 @@ onUnmounted(() => {
 .clickable-card {
     position: relative;
     cursor: pointer;
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 180px;
+}
+
+@media (max-width: 768px) {
+    .plaza-page.is-flat .clickable-card {
+        content-visibility: visible;
+    }
 }
 
 .clickable-card :deep(.card-title-link)::after {

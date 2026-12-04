@@ -25,8 +25,18 @@ const MONO_FALLBACK_STACK =
 let codeFontStorage: Ref<CodeFontPreset | null> | null = null;
 let customCodeFontStorage: Ref<string | null> | null = null;
 let initialized = false;
+let jetbrainsMonoPromise: Promise<unknown> | null = null;
 const customInputActive = ref(false);
 const syncScope = effectScope(true);
+
+function ensureJetBrainsMonoLoaded() {
+    jetbrainsMonoPromise ??= Promise.all([
+        import('@fontsource-variable/jetbrains-mono'),
+        import('@fontsource-variable/jetbrains-mono/wght-italic.css')
+    ]).catch(() => {
+        jetbrainsMonoPromise = null;
+    });
+}
 
 function isCodeFontPreset(value: unknown): value is CodeFontPreset {
     return (
@@ -50,6 +60,9 @@ function applyCodeFontToDocument(preset: CodeFontPreset, customFamily: string) {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     root.dataset.uiCodeFont = preset;
+    if (preset === 'jetbrains-mono') {
+        ensureJetBrainsMonoLoaded();
+    }
 
     const trimmed = customFamily.trim();
     if (preset === 'custom' && trimmed) {

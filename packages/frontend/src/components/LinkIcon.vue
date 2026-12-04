@@ -1,13 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import type { LinkIconGroup } from '@/utils/enhanced-links';
-import { LINK_ICON_DEFS } from '@/utils/link-icons';
+import { atcoderIconDef, LINK_ICON_DEFS, loadAtCoderIcon } from '@/utils/link-icons';
 
 const props = defineProps<{
     group: LinkIconGroup;
 }>();
 
-const def = computed(() => LINK_ICON_DEFS[props.group]);
+watch(
+    () => props.group,
+    group => {
+        if (group === 'atcoder' && !atcoderIconDef.value) {
+            void loadAtCoderIcon().catch(() => {});
+        }
+    },
+    { immediate: true }
+);
+
+const def = computed(() =>
+    props.group === 'atcoder' && atcoderIconDef.value
+        ? atcoderIconDef.value
+        : LINK_ICON_DEFS[props.group]
+);
 </script>
 
 <template>

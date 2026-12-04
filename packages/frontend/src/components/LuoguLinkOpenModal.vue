@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { NButton, NCheckbox, NModal, NSpace } from 'naive-ui';
 import { useLuoguLinkOpenPreference } from '@/composables/useLuoguLinkOpenPreference';
 
 const router = useRouter();
 const { mode, pendingPrompt, closePrompt } = useLuoguLinkOpenPreference();
+const modalReady = ref(false);
 const rememberChoice = ref(false);
+
+onMounted(() => {
+    void nextTick(() => {
+        modalReady.value = true;
+    });
+});
 
 watch(pendingPrompt, next => {
     if (next) {
@@ -49,7 +56,7 @@ function handleOpenLuoguOriginal() {
 
 <template>
     <n-modal
-        :show="Boolean(pendingPrompt)"
+        :show="modalReady && Boolean(pendingPrompt)"
         preset="card"
         :bordered="false"
         :title="modalTitle"

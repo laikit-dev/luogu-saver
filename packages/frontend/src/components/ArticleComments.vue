@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { isCancel } from 'axios';
 import { NAlert, NSkeleton, NSpace, NEmpty, NButton, NIcon, useMessage } from 'naive-ui';
@@ -45,7 +45,7 @@ const loadMoreError = ref('');
 const refreshing = ref(false);
 const remoteRefreshing = ref(false);
 const isRefreshing = computed(() => refreshing.value || remoteRefreshing.value);
-const comments = ref<ArticleComment[]>([]);
+const comments = shallowRef<ArticleComment[]>([]);
 const nextCursor = ref<string | null>(null);
 const fetchedAt = ref<string | null>(null);
 
@@ -53,11 +53,16 @@ const resolvedUsers = ref<Record<string, ResolvedLinkUser>>({});
 const resolvedArticles = ref<Record<string, ResolvedLinkArticle>>({});
 const resolvedPastes = ref<Record<string, ResolvedLinkPaste>>({});
 
+const commentSegmentsCache = new WeakMap<ArticleComment, TextLinkSegment[]>();
 const parsedComments = computed(() =>
-    comments.value.map(comment => ({
-        comment,
-        segments: splitTextWithEnhancedLinks(comment.content)
-    }))
+    comments.value.map(comment => {
+        let segments = commentSegmentsCache.get(comment);
+        if (!segments) {
+            segments = splitTextWithEnhancedLinks(comment.content);
+            commentSegmentsCache.set(comment, segments);
+        }
+        return { comment, segments };
+    })
 );
 
 function getResolvedUser(seg: TextLinkSegment): ResolvedLinkUser | undefined {
@@ -252,7 +257,9 @@ async function load(append = false, silent = false) {
         if (append) {
             const existing = new Set(comments.value.map(item => item.id));
             const added = incoming.filter(item => !existing.has(item.id));
-            comments.value.push(...added);
+            if (added.length > 0) {
+                comments.value = [...comments.value, ...added];
+            }
             loadMoreError.value = '';
             void resolveCommentLinks(added);
         } else {

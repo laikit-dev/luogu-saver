@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
+import { ref, onMounted, onUnmounted, computed, defineAsyncComponent, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import {
     useMessage,
@@ -50,14 +50,20 @@ import UserLink from '@/components/UserLink.vue';
 import MarkdownViewer from '@/components/MarkdownViewer.vue';
 import ArticleComments from '@/components/ArticleComments.vue';
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue';
-import DeletionRequestModal from '@/components/DeletionRequestModal.vue';
-import SourceCodeModal from '@/components/SourceCodeModal.vue';
 import LuoguSourceButton from '@/components/LuoguSourceButton.vue';
-import VersionCompareModal, {
-    type CompareSnapshotContent,
-    type CompareVersionOption
+import type {
+    CompareSnapshotContent,
+    CompareVersionOption
 } from '@/components/VersionCompareModal.vue';
 import TableOfContents from '@/components/TableOfContents.vue';
+
+const DeletionRequestModal = defineAsyncComponent(
+    () => import('@/components/DeletionRequestModal.vue')
+);
+const SourceCodeModal = defineAsyncComponent(() => import('@/components/SourceCodeModal.vue'));
+const VersionCompareModal = defineAsyncComponent(
+    () => import('@/components/VersionCompareModal.vue')
+);
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/constants';
 import { hasMarkdownHeadings } from '@/utils/article';
 import { formatDate } from '@/utils/render';
@@ -217,6 +223,7 @@ const handleVersionClick = async (version: number) => {
     await router.replace({ query });
 };
 
+const compareModalMounted = ref(false);
 const compareOpen = ref(false);
 const compareLeftVersion = ref<number | null>(null);
 const compareRightVersion = ref<number | null>(null);
@@ -260,6 +267,7 @@ const openVersionCompare = (left?: number, right?: number) => {
         compareLeftVersion.value = previous;
         compareRightVersion.value = latest;
     }
+    compareModalMounted.value = true;
     compareOpen.value = true;
 };
 
@@ -480,9 +488,11 @@ setupUpdateListener(
     () => Boolean(article.value) && !notFound.value,
     `article:${articleId}:refresh-state`
 );
+const sourceModalMounted = ref(false);
 const showSource = ref(false);
 const openSource = () => {
     if (article.value?.deleted || forbiddenReason.value || versionError.value) return;
+    sourceModalMounted.value = true;
     showSource.value = true;
 };
 
@@ -511,6 +521,7 @@ const handleUpdate = async () => {
     }
 };
 
+const deletionModalMounted = ref(false);
 const showDeletionModal = ref(false);
 const restoring = ref(false);
 const isAdmin = computed(() => hasRole(currentRole.value, UserRole.MODERATOR));
@@ -526,6 +537,7 @@ const handleDelete = () => {
         });
         return;
     }
+    deletionModalMounted.value = true;
     showDeletionModal.value = true;
 };
 
@@ -1092,17 +1104,20 @@ onMounted(() => {
     </Transition>
 
     <SourceCodeModal
-        v-if="article && !article.deleted && !forbiddenReason && !versionError"
+        v-if="
+            sourceModalMounted && article && !article.deleted && !forbiddenReason && !versionError
+        "
         v-model:show="showSource"
         :source="versionContent"
     />
     <DeletionRequestModal
+        v-if="deletionModalMounted"
         v-model:show="showDeletionModal"
         target-type="article"
         :target-id="articleId"
     />
     <VersionCompareModal
-        v-if="canCompareVersions"
+        v-if="compareModalMounted && canCompareVersions"
         v-model:show="compareOpen"
         v-model:left-version="compareLeftVersion"
         v-model:right-version="compareRightVersion"

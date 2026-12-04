@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { NAlert, NButton, NEmpty, NIcon, NModal, NSelect, NSpin, NSwitch, NTag } from 'naive-ui';
 import { ArrowLeftRight, ArrowRight, GitCompareArrows } from 'lucide-vue-next';
 import {
@@ -49,8 +49,23 @@ const emit = defineEmits<{
     retry: [];
 }>();
 
+const modalReady = ref(false);
+const modalRendered = ref(props.show);
 const changesOnly = ref(true);
 const expandedHunks = ref<Set<number>>(new Set());
+
+onMounted(() => {
+    void nextTick(() => {
+        modalReady.value = true;
+    });
+});
+
+watch(
+    () => props.show,
+    show => {
+        if (show) modalRendered.value = true;
+    }
+);
 
 watch(
     () => [props.leftVersion, props.rightVersion, props.show],
@@ -67,6 +82,7 @@ const sameVersionSelected = computed(
 );
 
 const fieldDiffs = computed(() => {
+    if (!modalRendered.value) return [];
     const leftFields = props.leftContent?.fields ?? [];
     const rightFields = props.rightContent?.fields ?? [];
     if (leftFields.length === 0 && rightFields.length === 0) return [];
@@ -81,6 +97,7 @@ const fieldDiffs = computed(() => {
 });
 
 const listDiff = computed(() => {
+    if (!modalRendered.value) return { added: [], removed: [] };
     const leftItems = props.leftContent?.listItems;
     const rightItems = props.rightContent?.listItems;
     if (!leftItems && !rightItems) return { added: [], removed: [] };
@@ -88,7 +105,7 @@ const listDiff = computed(() => {
 });
 
 const textDiff = computed(() => {
-    if (!props.leftContent || !props.rightContent) {
+    if (!modalRendered.value || !props.leftContent || !props.rightContent) {
         return { lines: [], added: 0, removed: 0, identical: true };
     }
     return computeLineDiff(props.leftContent.text, props.rightContent.text);
@@ -126,13 +143,18 @@ function handleSwap() {
 
 <template>
     <n-modal
-        :show="show"
+        :show="modalReady && show"
         preset="card"
         :title="title"
         class="version-compare-modal"
         :style="{ width: 'min(980px, calc(100vw - 24px))' }"
         :mask-closable="true"
         @update:show="value => emit('update:show', value)"
+        @after-leave="
+            () => {
+                if (!show) modalRendered = false;
+            }
+        "
     >
         <template #header>
             <div class="modal-title">

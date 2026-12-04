@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { NSpin } from 'naive-ui';
+import { CODE_THEME_PRESETS } from '@/composables/codeThemePresets.ts';
 import { useCodeTheme } from '@/composables/useCodeTheme.ts';
 import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { uiThemeKey } from '@/styles/theme/themeKeys.ts';
 
 const uiTheme = inject(uiThemeKey);
 const { currentReadingFontOption, readingFontLoading } = useReadingFont();
-const { codeThemePresets, lightShikiTheme, darkShikiTheme } = useCodeTheme();
+const { lightShikiTheme, darkShikiTheme } = useCodeTheme();
 
 const activeCodePreview = computed(() => {
     const scheme = uiTheme?.value.codeTheme === 'dark' ? 'dark' : 'light';
     const matched =
-        codeThemePresets.find(
+        CODE_THEME_PRESETS.find(
             item =>
                 item.lightTheme === lightShikiTheme.value && item.darkTheme === darkShikiTheme.value
-        ) ?? codeThemePresets[0]!;
+        ) ?? CODE_THEME_PRESETS[0]!;
     return matched.preview[scheme];
 });
 </script>

@@ -32,6 +32,10 @@ const navRef = ref<HTMLElement | null>(null);
 const activeId = ref('');
 
 let scrollContainer: HTMLElement | null = null;
+let observedContentEl: Element | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let cachedHeadings: { id: string; top: number }[] = [];
+let lastMeasuredScrollHeight = -1;
 let rafId: number | null = null;
 let clickLockTimer: number | null = null;
 let clickLockedUntil = 0;
@@ -88,6 +92,61 @@ function getScrollMetrics() {
     };
 }
 
+function bindScrollContainer() {
+    if (scrollContainer && scrollContainer.isConnected) return;
+    if (scrollContainer) {
+        scrollContainer.removeEventListener('scroll', scheduleSync);
+    } else {
+        window.removeEventListener('scroll', scheduleSync);
+    }
+    scrollContainer = document.querySelector<HTMLElement>(
+        '.app-main .n-scrollbar-container, .app-main > .n-layout-scroll-container'
+    );
+    if (scrollContainer) {
+        scrollContainer.addEventListener('scroll', scheduleSync, { passive: true });
+    } else {
+        window.addEventListener('scroll', scheduleSync, { passive: true });
+    }
+    if (resizeObserver) {
+        resizeObserver.disconnect();
+        observedContentEl = null;
+        const outerTarget =
+            scrollContainer?.firstElementChild ?? document.querySelector('.page-scroll-container');
+        if (outerTarget) resizeObserver.observe(outerTarget);
+    }
+}
+
+function invalidateHeadingCache() {
+    cachedHeadings = [];
+    lastMeasuredScrollHeight = -1;
+}
+
+function measureHeadings(topEdge: number, scrollTop: number, scrollHeight: number) {
+    const measured: { id: string; top: number }[] = [];
+    for (const item of flatItems.value) {
+        const el = document.getElementById(item.id);
+        // Skip hidden headings inside collapsed blocks/details whose rect top is 0.
+        if (!el || el.getClientRects().length === 0) continue;
+        measured.push({
+            id: item.id,
+            top: scrollTop + el.getBoundingClientRect().top - topEdge
+        });
+    }
+    // Sort ascending so binary search remains monotonic even under unusual layout ordering.
+    measured.sort((a, b) => a.top - b.top);
+    cachedHeadings = measured;
+    lastMeasuredScrollHeight = scrollHeight;
+
+    if (resizeObserver) {
+        const mdBody = document.querySelector('.md-body');
+        if (mdBody && mdBody !== observedContentEl) {
+            if (observedContentEl) resizeObserver.unobserve(observedContentEl);
+            observedContentEl = mdBody;
+            resizeObserver.observe(mdBody);
+        }
+    }
+}
+
 function syncActiveHeading() {
     const items = flatItems.value;
     if (items.length === 0) {
@@ -102,32 +161,47 @@ function syncActiveHeading() {
         return;
     }
 
+    bindScrollContainer();
     const { topEdge, scrollTop, clientHeight, scrollHeight } = getScrollMetrics();
-    const isScrollable = scrollHeight > clientHeight + 16;
-    const nearBottom =
-        isScrollable && scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 16;
-
-    let firstExistingId = '';
-    let lastExistingId = '';
-    let candidateId = '';
-
-    for (const item of items) {
-        const el = document.getElementById(item.id);
-        if (!el) continue;
-        if (!firstExistingId) firstExistingId = item.id;
-        lastExistingId = item.id;
-
-        if (el.getBoundingClientRect().top <= topEdge + 110) {
-            candidateId = item.id;
-        }
+    if (cachedHeadings.length === 0 || scrollHeight !== lastMeasuredScrollHeight) {
+        measureHeadings(topEdge, scrollTop, scrollHeight);
     }
 
-    if (nearBottom && lastExistingId) {
-        activeId.value = lastExistingId;
+    if (cachedHeadings.length === 0) {
+        activeId.value = items[0]?.id || '';
         return;
     }
 
-    activeId.value = candidateId || firstExistingId || items[0]?.id || '';
+    const isScrollable = scrollHeight > clientHeight + 16;
+    const nearBottom =
+        isScrollable && scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 16;
+    if (nearBottom) {
+        activeId.value = cachedHeadings[cachedHeadings.length - 1]!.id;
+        return;
+    }
+
+    // Binary search for the last heading whose cached offset is <= scrollTop + 110.
+    const threshold = scrollTop + 110;
+    let lo = 0;
+    let hi = cachedHeadings.length - 1;
+    let matchIdx = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (cachedHeadings[mid]!.top <= threshold) {
+            matchIdx = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+
+    activeId.value = matchIdx >= 0 ? cachedHeadings[matchIdx]!.id : cachedHeadings[0]!.id;
+}
+
+function handleResize() {
+    bindScrollContainer();
+    invalidateHeadingCache();
+    scheduleSync();
 }
 
 function scheduleSync() {
@@ -186,6 +260,7 @@ watch(activeId, async nextId => {
 watch(
     flatItems,
     () => {
+        invalidateHeadingCache();
         void nextTick(() => {
             syncActiveHeading();
         });
@@ -194,15 +269,11 @@ watch(
 );
 
 onMounted(() => {
-    scrollContainer = document.querySelector<HTMLElement>(
-        '.app-main .n-scrollbar-container, .app-main > .n-layout-scroll-container'
-    );
-    if (scrollContainer) {
-        scrollContainer.addEventListener('scroll', scheduleSync, { passive: true });
-    } else {
-        window.addEventListener('scroll', scheduleSync, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(handleResize);
     }
-    window.addEventListener('resize', scheduleSync, { passive: true });
+    bindScrollContainer();
+    window.addEventListener('resize', handleResize, { passive: true });
     void nextTick(() => {
         syncActiveHeading();
     });
@@ -214,7 +285,10 @@ onBeforeUnmount(() => {
     } else {
         window.removeEventListener('scroll', scheduleSync);
     }
-    window.removeEventListener('resize', scheduleSync);
+    window.removeEventListener('resize', handleResize);
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    observedContentEl = null;
     if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;

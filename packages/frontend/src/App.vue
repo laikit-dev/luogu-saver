@@ -10,7 +10,6 @@
                 <n-layout
                     class="app-shell"
                     :class="{ 'is-mobile-shell': isMobile }"
-                    :style="shellStyle"
                     :data-ui-code-theme="effectiveThemeVars.codeTheme"
                 >
                     <div
@@ -101,6 +100,7 @@
                             <div class="router-view">
                                 <SiteNotificationCenter />
                                 <UserNotificationCenter
+                                    v-if="isAuthenticated"
                                     ref="notificationCenterRef"
                                     @update:unread-count="unreadNotificationCount = $event"
                                 />
@@ -230,8 +230,11 @@
                         @update:visible="cdnSwitchPromptVisible = $event"
                     />
                     <StarPrompt :blocked="starPromptBlocked" />
-                    <TrackingConsent @update:blocking="trackingConsentBlocking = $event" />
-                    <LuoguLinkOpenModal />
+                    <TrackingConsent
+                        v-if="trackingConsentMounted"
+                        @update:blocking="trackingConsentBlocking = $event"
+                    />
+                    <LuoguLinkOpenModal v-if="luoguLinkModalMounted" />
                 </n-layout>
             </n-dialog-provider>
         </n-message-provider>
@@ -247,6 +250,7 @@ import {
     onBeforeUnmount,
     provide,
     ref,
+    shallowRef,
     watch
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -254,6 +258,7 @@ import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
 import { applyGrayscaleToDocument, useGrayscaleMode } from '@/composables/useGrayscaleMode';
 import { useWhatsNew } from '@/composables/useWhatsNew';
+import { useLuoguLinkOpenPreference } from '@/composables/useLuoguLinkOpenPreference';
 import {
     createDiscreteApi,
     darkTheme,
@@ -298,24 +303,18 @@ import {
 import { mixThemeColor } from '@/styles/theme/colorUtils.ts';
 import { resolveMonochromeThemeVars } from '@/styles/theme/monochrome.ts';
 import {
+    DEFAULT_THEME_PRESET,
     resolveEffectiveColorScheme,
-    resolvePresetThemeVars,
     resolveStoredThemeSelection,
-    shouldClearLegacyThemeOverrides
-} from '@/styles/theme/presets.ts';
+    shouldClearLegacyThemeOverrides,
+    type UiThemePreset
+} from '@/styles/theme/defaultPreset.ts';
 import { PAINTBOARD_ANNOUNCEMENT_URL } from '@/config/navigation.ts';
 import AppSidebarContent from '@/components/AppSidebarContent.vue';
 import MobileTopBar from '@/components/MobileTopBar.vue';
-import TrackingConsent from '@/components/TrackingConsent.vue';
-import StarPrompt from '@/components/StarPrompt.vue';
-import WhatsNewPrompt from '@/components/WhatsNewPrompt.vue';
-import FeatureTryPrompt from '@/components/FeatureTryPrompt.vue';
-import CdnSwitchPrompt from '@/components/CdnSwitchPrompt.vue';
-import LuoguLinkOpenModal from '@/components/LuoguLinkOpenModal.vue';
-import SiteNotificationCenter from '@/components/SiteNotificationCenter.vue';
-import UserNotificationCenter from '@/components/UserNotificationCenter.vue';
 import SiteUptime from '@/components/SiteUptime.vue';
 import { authToken, currentAuth, currentRole, isAuthenticated } from '@/utils/auth.ts';
+import { trackingConsent } from '@/utils/tracking-consent.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
 import { dismissWhatsNewRelease, ensureCurrentAuth } from '@/api/auth.ts';
 import {
@@ -331,6 +330,20 @@ const ThemeEditor = defineAsyncComponent(() => import('@/components/ThemeEditor.
 const WhatsNewDrawer = defineAsyncComponent(() => import('@/components/WhatsNewDrawer.vue'));
 const BookmarkCenterDrawer = defineAsyncComponent(
     () => import('@/components/BookmarkCenterDrawer.vue')
+);
+const TrackingConsent = defineAsyncComponent(() => import('@/components/TrackingConsent.vue'));
+const StarPrompt = defineAsyncComponent(() => import('@/components/StarPrompt.vue'));
+const WhatsNewPrompt = defineAsyncComponent(() => import('@/components/WhatsNewPrompt.vue'));
+const FeatureTryPrompt = defineAsyncComponent(() => import('@/components/FeatureTryPrompt.vue'));
+const CdnSwitchPrompt = defineAsyncComponent(() => import('@/components/CdnSwitchPrompt.vue'));
+const LuoguLinkOpenModal = defineAsyncComponent(
+    () => import('@/components/LuoguLinkOpenModal.vue')
+);
+const SiteNotificationCenter = defineAsyncComponent(
+    () => import('@/components/SiteNotificationCenter.vue')
+);
+const UserNotificationCenter = defineAsyncComponent(
+    () => import('@/components/UserNotificationCenter.vue')
 );
 const router = useRouter();
 const route = useRoute();
@@ -372,7 +385,28 @@ const whatsNewDrawerOpen = ref(false);
 const bookmarksDrawerMounted = ref(false);
 const bookmarksDrawerOpen = ref(false);
 const unreadNotificationCount = ref(0);
-const notificationCenterRef = ref<InstanceType<typeof UserNotificationCenter> | null>(null);
+const notificationCenterRef = ref<{ openDrawer: () => void } | null>(null);
+const pendingNotificationsOpen = ref(false);
+const { pendingPrompt: pendingLuoguLinkPrompt } = useLuoguLinkOpenPreference();
+const luoguLinkModalMounted = ref(false);
+watch(
+    pendingLuoguLinkPrompt,
+    next => {
+        if (next) luoguLinkModalMounted.value = true;
+    },
+    { immediate: true }
+);
+watch([notificationCenterRef, isAuthenticated], ([center, authed]) => {
+    if (!authed) {
+        unreadNotificationCount.value = 0;
+        pendingNotificationsOpen.value = false;
+        return;
+    }
+    if (pendingNotificationsOpen.value && center?.openDrawer) {
+        pendingNotificationsOpen.value = false;
+        center.openDrawer();
+    }
+});
 
 const reducedMotion = useReducedMotion();
 const routeProgress = ref(0);
@@ -457,7 +491,15 @@ onBeforeUnmount(() => {
     removeAfterEachGuard();
     removeErrorHandler();
 });
-const trackingConsentBlocking = ref(true);
+const trackingConsentMounted = ref(trackingConsent.value === 'unset');
+const trackingConsentBlocking = ref(trackingConsent.value === 'unset');
+watch(trackingConsent, value => {
+    if (value === 'unset') {
+        trackingConsentMounted.value = true;
+    } else {
+        trackingConsentBlocking.value = false;
+    }
+});
 const {
     release: whatsNewRelease,
     state: whatsNewState,
@@ -677,7 +719,12 @@ const openBookmarksDrawer = () => {
 };
 
 const openNotifications = () => {
-    notificationCenterRef.value?.openDrawer();
+    if (!isAuthenticated.value) return;
+    if (notificationCenterRef.value?.openDrawer) {
+        notificationCenterRef.value.openDrawer();
+    } else {
+        pendingNotificationsOpen.value = true;
+    }
 };
 
 const getPageScrollElement = () =>
@@ -742,8 +789,32 @@ window.addEventListener('keydown', handleGlobalKeydown);
 onBeforeUnmount(() => window.removeEventListener('keydown', handleGlobalKeydown));
 
 const canShowAdminMenu = computed(() => hasRole(currentRole.value, UserRole.MODERATOR));
-const resolveThemeBase = (presetName: UiThemePresetName, mode: UiThemeMode): UiThemeVars =>
-    resolvePresetThemeVars(presetName, mode, systemPrefersDark.value);
+const loadedPresets = shallowRef<Record<UiThemePresetName, UiThemePreset> | null>(null);
+let presetsLoadPromise: Promise<Record<UiThemePresetName, UiThemePreset>> | null = null;
+const ensureAllPresetsLoaded = (): Promise<Record<UiThemePresetName, UiThemePreset>> => {
+    if (loadedPresets.value) return Promise.resolve(loadedPresets.value);
+    presetsLoadPromise ??= import('@/styles/theme/presets.ts')
+        .then(mod => {
+            loadedPresets.value = mod.presets;
+            return mod.presets;
+        })
+        .catch(err => {
+            presetsLoadPromise = null;
+            throw err;
+        });
+    return presetsLoadPromise;
+};
+const resolveThemeBase = (presetName: UiThemePresetName, mode: UiThemeMode): UiThemeVars => {
+    const scheme = resolveEffectiveColorScheme(mode, systemPrefersDark.value);
+    if (presetName === 'default') {
+        return { ...DEFAULT_THEME_PRESET[scheme] };
+    }
+    const allPresets = loadedPresets.value;
+    if (allPresets) {
+        return { ...allPresets[presetName][scheme] };
+    }
+    return { ...DEFAULT_THEME_PRESET[scheme] };
+};
 
 const applyUserOverrides = (base: UiThemeVars, stored: Partial<UiThemeVars> | null): UiThemeVars =>
     stored ? { ...base, ...stored } : base;
@@ -780,6 +851,21 @@ const effectiveColorScheme = computed(() =>
 const uiThemeVars = ref<UiThemeVars>(
     applyUserOverrides(resolveThemeBase(uiThemePreset.value, uiThemeMode.value), themeStorage.value)
 );
+// Tracks user-initiated theme changes so async preset loads never overwrite newer edits.
+let themeActionRevision = 0;
+let initialThemeVarsModified = false;
+if (uiThemePreset.value !== 'default') {
+    const startRevision = themeActionRevision;
+    void ensureAllPresetsLoaded()
+        .then(() => {
+            if (themeActionRevision !== startRevision || initialThemeVarsModified) return;
+            uiThemeVars.value = applyUserOverrides(
+                resolveThemeBase(uiThemePreset.value, uiThemeMode.value),
+                themeStorage.value
+            );
+        })
+        .catch(() => {});
+}
 const { surfaceStyle } = useSurfaceStyle();
 const { grayscaleEnabled } = useGrayscaleMode();
 const appliedPreset = ref<UiThemePresetName>(uiThemePreset.value);
@@ -819,6 +905,12 @@ watch(authToken, () => void ensureCurrentAuth(), { immediate: true });
 let themePersistTimer: number | null = null;
 
 const persistThemeDiff = (newVal: UiThemeVars) => {
+    if (uiThemePreset.value !== 'default' && !loadedPresets.value) {
+        void ensureAllPresetsLoaded()
+            .then(() => persistThemeDiff(uiThemeVars.value))
+            .catch(() => {});
+        return;
+    }
     const base = resolveThemeBase(uiThemePreset.value, uiThemeMode.value);
     const diffs: Record<string, unknown> = {};
     for (const key of Object.keys(newVal) as Array<keyof UiThemeVars>) {
@@ -837,6 +929,7 @@ const persistThemeDiff = (newVal: UiThemeVars) => {
 watch(
     uiThemeVars,
     newVal => {
+        initialThemeVarsModified = true;
         if (themePersistTimer !== null) {
             window.clearTimeout(themePersistTimer);
         }
@@ -942,7 +1035,25 @@ const applyThemeWithTransition = (update: () => void) => {
     }
 };
 
-watch(uiThemePreset, newPreset => {
+let revertingPreset = false;
+watch(uiThemePreset, async newPreset => {
+    if (revertingPreset) {
+        revertingPreset = false;
+        return;
+    }
+    const revision = ++themeActionRevision;
+    if (newPreset !== 'default' && !loadedPresets.value) {
+        try {
+            await ensureAllPresetsLoaded();
+        } catch {
+            if (uiThemePreset.value === newPreset && appliedPreset.value !== newPreset) {
+                revertingPreset = true;
+                uiThemePreset.value = appliedPreset.value;
+            }
+            return;
+        }
+        if (revision !== themeActionRevision || uiThemePreset.value !== newPreset) return;
+    }
     applyThemeWithTransition(() => {
         appliedPreset.value = newPreset;
         themePresetStorage.value = newPreset;
@@ -951,7 +1062,16 @@ watch(uiThemePreset, newPreset => {
     });
 });
 
-watch(uiThemeMode, newMode => {
+watch(uiThemeMode, async newMode => {
+    const revision = ++themeActionRevision;
+    if (uiThemePreset.value !== 'default' && !loadedPresets.value) {
+        try {
+            await ensureAllPresetsLoaded();
+        } catch {
+            // Fall through to resolveThemeBase (default preset fallback) so theme vars match the new scheme.
+        }
+        if (revision !== themeActionRevision || uiThemeMode.value !== newMode) return;
+    }
     applyThemeWithTransition(() => {
         themeModeStorage.value = newMode;
         themeStorage.value = null;
@@ -966,8 +1086,17 @@ watch(grayscaleEnabled, next => {
     });
 });
 
-watch(systemPrefersDark, () => {
+watch(systemPrefersDark, async () => {
     if (uiThemeMode.value !== 'auto') return;
+    const revision = ++themeActionRevision;
+    if (uiThemePreset.value !== 'default' && !loadedPresets.value) {
+        try {
+            await ensureAllPresetsLoaded();
+        } catch {
+            // Fall through to resolveThemeBase (default preset fallback) so theme vars match the new scheme.
+        }
+        if (revision !== themeActionRevision || uiThemeMode.value !== 'auto') return;
+    }
     applyThemeWithTransition(() => {
         themeStorage.value = null;
         uiThemeVars.value = resolveThemeBase(uiThemePreset.value, 'auto');
@@ -1423,11 +1552,6 @@ const themeCssVars = computed(() => {
     };
 });
 
-const shellStyle = computed(() => ({
-    ...themeCssVars.value,
-    '--ui-sider-current-width': desktopReservedWidth.value
-}));
-
 watch(
     [themeCssVars, isDarkTheme],
     ([vars, dark]) => {
@@ -1449,18 +1573,27 @@ watch(
     { immediate: true }
 );
 
-const { dialog, unmount: unmountSidebarDialog } = createDiscreteApi(['dialog'], {
-    configProviderProps: computed(() => ({
-        theme: naiveTheme.value,
-        locale: zhCN,
-        dateLocale: dateZhCN,
-        themeOverrides: themeOverrides.value
-    }))
+let sidebarDiscreteDialog: ReturnType<typeof createDiscreteApi<'dialog'>> | null = null;
+const getSidebarDialog = () => {
+    if (!sidebarDiscreteDialog) {
+        sidebarDiscreteDialog = createDiscreteApi(['dialog'], {
+            configProviderProps: computed(() => ({
+                theme: naiveTheme.value,
+                locale: zhCN,
+                dateLocale: dateZhCN,
+                themeOverrides: themeOverrides.value
+            }))
+        });
+    }
+    return sidebarDiscreteDialog.dialog;
+};
+onBeforeUnmount(() => {
+    sidebarDiscreteDialog?.unmount();
+    sidebarDiscreteDialog = null;
 });
-onBeforeUnmount(unmountSidebarDialog);
 
 const openPaintboardDialog = () => {
-    dialog.info({
+    getSidebarDialog().info({
         title: '冬日绘板',
         content: () =>
             h('span', [
@@ -1557,7 +1690,6 @@ const openPaintboardDialog = () => {
     background: var(--ui-card-color);
     border-right: 1px solid var(--ui-border-color);
     box-sizing: border-box;
-    will-change: width;
     transition:
         width var(--ui-motion-slow) var(--ui-motion-ease-out),
         box-shadow var(--ui-motion-slow) var(--ui-motion-ease-out);

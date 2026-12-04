@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import { NAlert, NButton, NCard, NInput, NModal, useMessage } from 'naive-ui';
 import { createDeletionRequest, type DeletionRequestTargetType } from '@/api/deletion-request';
 import { requestErrorMessage } from '@/utils/request';
@@ -16,8 +16,15 @@ const emit = defineEmits<{
 }>();
 
 const message = useMessage();
+const modalReady = ref(false);
 const reason = ref('');
 const submitting = ref(false);
+
+onMounted(() => {
+    void nextTick(() => {
+        modalReady.value = true;
+    });
+});
 
 const targetLabel = () => (props.targetType === 'article' ? '文章' : '剪贴板');
 
@@ -57,7 +64,7 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-    <n-modal :show="show" @update:show="value => emit('update:show', value)">
+    <n-modal :show="modalReady && show" @update:show="value => emit('update:show', value)">
         <n-card
             :bordered="false"
             role="dialog"
