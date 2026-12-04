@@ -4,6 +4,7 @@ import { evictCache } from '@/decorators/cache-evict';
 import { Article } from '@/entities/article';
 import { ArticleComment } from '@/entities/article-comment';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import { httpError } from '@/utils/http-error';
 
 const COMMENTS_TTL_MS = 6 * 60 * 60 * 1000;
 export const DEFAULT_COMMENTS_PAGE_LIMIT = 20;
@@ -25,7 +26,7 @@ export interface CommentsPageResult {
 }
 
 function invalidCommentsQuery(message: string): never {
-    throw Object.assign(new Error(message), { status: 400 });
+    throw httpError(400, message);
 }
 
 export function encodeCommentCursor(time: number | string, id: number | string): string {

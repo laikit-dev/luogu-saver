@@ -7,15 +7,13 @@ import { QUEUE_NAMES, WORKFLOW_PRIORITY } from '@/shared/constants';
 import { TaskStatus } from '@/shared/task';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
+import {
+    countTaskStatuses,
+    TERMINAL_TASK_STATUS_SET,
+    TERMINAL_WORKFLOW_STATUS_SET
+} from '@/services/helpers/workflow-shared.helper';
 import { ContentRefreshStateService } from '@/services/content-refresh-state.service';
 import { TaskDefinition, WorkflowDefinition } from '@/utils/flow-validator';
-
-const TERMINAL_WORKFLOW_STATUSES: Record<string, true | undefined> = {
-    completed: true,
-    failed: true,
-    expired: true
-};
-const TERMINAL_TASK_STATUSES = new Set([TaskStatus.COMPLETED, TaskStatus.FAILED]);
 
 export class WorkflowScheduler {
     static async dispatchEntryPoints(entrypointIds: string[]) {
@@ -78,14 +76,14 @@ export class WorkflowScheduler {
     }
 
     static async dispatchReadyTasksForWorkflow(workflow: Workflow, taskRows: TaskEntity[]) {
-        if (TERMINAL_WORKFLOW_STATUSES[workflow.status] === true) return [];
+        if (TERMINAL_WORKFLOW_STATUS_SET.has(workflow.status)) return [];
 
         logger.info(
             {
                 workflowId: workflow.id,
                 status: workflow.status,
                 taskCount: taskRows.length,
-                statusCounts: this.countTaskStatuses(taskRows)
+                statusCounts: countTaskStatuses(taskRows)
             },
             'Scanning workflow for ready tasks'
         );
@@ -105,7 +103,7 @@ export class WorkflowScheduler {
                 );
                 continue;
             }
-            if (TERMINAL_TASK_STATUSES.has(taskRow.status)) {
+            if (TERMINAL_TASK_STATUS_SET.has(taskRow.status)) {
                 logger.debug(
                     {
                         workflowId: workflow.id,
@@ -174,7 +172,7 @@ export class WorkflowScheduler {
                     select: ['id', 'status'],
                     lock: { mode: 'pessimistic_write' }
                 });
-                if (!workflow || TERMINAL_WORKFLOW_STATUSES[workflow.status] === true) {
+                if (!workflow || TERMINAL_WORKFLOW_STATUS_SET.has(workflow.status)) {
                     logger.debug(
                         {
                             workflowId: runtimeTask.workflowId,
@@ -205,7 +203,7 @@ export class WorkflowScheduler {
                 );
                 return;
             }
-            if (TERMINAL_TASK_STATUSES.has(taskRow.status)) {
+            if (TERMINAL_TASK_STATUS_SET.has(taskRow.status)) {
                 logger.debug(
                     {
                         workflowId: runtimeTask.workflowId,
@@ -273,33 +271,5 @@ export class WorkflowScheduler {
             if (!fatherTask || fatherTask.status !== TaskStatus.COMPLETED) return false;
         }
         return true;
-    }
-
-    private static countTaskStatuses(taskRows: Array<Pick<TaskEntity, 'status'>>) {
-        const counts = {
-            pending: 0,
-            processing: 0,
-            completed: 0,
-            failed: 0
-        };
-
-        for (const task of taskRows) {
-            counts[this.formatTaskStatus(task.status)] += 1;
-        }
-
-        return counts;
-    }
-
-    private static formatTaskStatus(status: TaskStatus) {
-        switch (status) {
-            case TaskStatus.PENDING:
-                return 'pending' as const;
-            case TaskStatus.PROCESSING:
-                return 'processing' as const;
-            case TaskStatus.COMPLETED:
-                return 'completed' as const;
-            case TaskStatus.FAILED:
-                return 'failed' as const;
-        }
     }
 }

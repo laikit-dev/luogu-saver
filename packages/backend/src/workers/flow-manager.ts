@@ -10,13 +10,16 @@ import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.
 import { WorkflowScheduler } from '@/services/workflow-scheduler.service';
 import { WorkflowStatusStore } from '@/services/helpers/workflow-status-store.helper';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import {
+    getResultKeys,
+    getTaskStatusCounts,
+    TERMINAL_TASK_STATUS_SET,
+    TERMINAL_WORKFLOW_STATUS_SET
+} from '@/services/helpers/workflow-shared.helper';
 import { TaskService } from '@/services/task.service';
 import { WorkflowCleanupService } from '@/services/workflow-cleanup.service';
 import { normalizeErrorReason } from '@/utils/error-reason';
 import { Job } from 'bullmq';
-
-const TERMINAL_WORKFLOW_STATUSES = ['completed', 'failed', 'expired'];
-const TERMINAL_TASK_STATUSES = [TaskStatus.COMPLETED, TaskStatus.FAILED];
 
 export class FlowManager {
     private static recoveryRunning = false;
@@ -34,7 +37,7 @@ export class FlowManager {
                     taskName,
                     track: job.data.track === true,
                     report: job.data.report === true,
-                    resultKeys: this.getResultKeys(returnvalue?.__result)
+                    resultKeys: getResultKeys(returnvalue?.__result)
                 },
                 'Workflow task completion received'
             );
@@ -63,7 +66,7 @@ export class FlowManager {
                     track: job.data.track === true,
                     report: job.data.report === true,
                     changed,
-                    resultKeys: this.getResultKeys(returnvalue?.__result),
+                    resultKeys: getResultKeys(returnvalue?.__result),
                     dispatchedTaskIds
                 },
                 'Workflow task completion processed'
@@ -135,7 +138,7 @@ export class FlowManager {
                         {
                             workflowId,
                             taskName,
-                            resultKeys: this.getResultKeys(result.__result)
+                            resultKeys: getResultKeys(result.__result)
                         },
                         'Updating workflow result'
                     );
@@ -158,7 +161,7 @@ export class FlowManager {
                     { workflowId, status, reason: normalizedReason },
                     'Workflow status updated'
                 );
-                if (TERMINAL_WORKFLOW_STATUSES.includes(status)) {
+                if (TERMINAL_WORKFLOW_STATUS_SET.has(status)) {
                     try {
                         await getServiceRepository<WorkflowDeduplication>(
                             WorkflowDeduplication
@@ -308,7 +311,7 @@ export class FlowManager {
             {
                 workflowId: workflow.id,
                 taskCount: taskRows.length,
-                ...this.getTaskStatusCounts(taskRows)
+                ...getTaskStatusCounts(taskRows)
             },
             'Recovering workflow'
         );
@@ -316,7 +319,7 @@ export class FlowManager {
         await WorkflowRuntimeStore.rebuildRuntimeFromRows(workflow, taskRows);
 
         for (const task of taskRows) {
-            if (TERMINAL_TASK_STATUSES.includes(task.status)) continue;
+            if (TERMINAL_TASK_STATUS_SET.has(task.status)) continue;
 
             const queueName = QUEUE_NAMES[task.type];
             if (!queueName) continue;
@@ -381,7 +384,7 @@ export class FlowManager {
             logger.info(
                 {
                     workflowId: workflow.id,
-                    ...this.getTaskStatusCounts(latestTaskRows)
+                    ...getTaskStatusCounts(latestTaskRows)
                 },
                 'Workflow recovery detected failed workflow'
             );
@@ -393,7 +396,7 @@ export class FlowManager {
             logger.info(
                 {
                     workflowId: workflow.id,
-                    ...this.getTaskStatusCounts(latestTaskRows)
+                    ...getTaskStatusCounts(latestTaskRows)
                 },
                 'Workflow recovery detected completed workflow'
             );
@@ -409,7 +412,7 @@ export class FlowManager {
             {
                 workflowId: workflow.id,
                 dispatchedTaskIds,
-                ...this.getTaskStatusCounts(latestTaskRows)
+                ...getTaskStatusCounts(latestTaskRows)
             },
             'Workflow recovery completed for active workflow'
         );
@@ -428,7 +431,7 @@ export class FlowManager {
                 {
                     workflowId,
                     taskCount: taskRows.length,
-                    ...this.getTaskStatusCounts(taskRows)
+                    ...getTaskStatusCounts(taskRows)
                 },
                 'Workflow completion check detected failed task'
             );
@@ -440,7 +443,7 @@ export class FlowManager {
                 {
                     workflowId,
                     taskCount: taskRows.length,
-                    ...this.getTaskStatusCounts(taskRows)
+                    ...getTaskStatusCounts(taskRows)
                 },
                 'Workflow completion check detected completed workflow'
             );
@@ -452,43 +455,10 @@ export class FlowManager {
             {
                 workflowId,
                 taskCount: taskRows.length,
-                ...this.getTaskStatusCounts(taskRows)
+                ...getTaskStatusCounts(taskRows)
             },
             'Workflow completion check remains active'
         );
-    }
-
-    private static getResultKeys(result: any) {
-        if (!result || typeof result !== 'object') return [];
-        return Object.keys(result);
-    }
-
-    private static getTaskStatusCounts(taskRows: Array<Pick<Task, 'status'>>) {
-        const counts = {
-            pendingCount: 0,
-            processingCount: 0,
-            completedCount: 0,
-            failedCount: 0
-        };
-
-        for (const task of taskRows) {
-            switch (task.status) {
-                case TaskStatus.PENDING:
-                    counts.pendingCount += 1;
-                    break;
-                case TaskStatus.PROCESSING:
-                    counts.processingCount += 1;
-                    break;
-                case TaskStatus.COMPLETED:
-                    counts.completedCount += 1;
-                    break;
-                case TaskStatus.FAILED:
-                    counts.failedCount += 1;
-                    break;
-            }
-        }
-
-        return counts;
     }
 
     private static async runWithConcurrency<T>(

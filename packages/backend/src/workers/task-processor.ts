@@ -1,6 +1,7 @@
 import type { CommonTask, TaskHandler } from '@/workers/types';
 import { logger } from '@/lib/logger';
 import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
+import { getResultKeys } from '@/services/helpers/workflow-shared.helper';
 import { Job, UnrecoverableError } from 'bullmq';
 import { normalizeErrorReason } from '@/utils/error-reason';
 
@@ -76,7 +77,7 @@ export class TaskProcessor<T extends CommonTask> {
                 workflowId: task.workflowId,
                 taskName: task.taskName,
                 handlerKey: typeName,
-                resultKeys: this.getResultKeys(result)
+                resultKeys: getResultKeys(result)
             },
             'Task processor handler completed'
         );
@@ -86,9 +87,4 @@ export class TaskProcessor<T extends CommonTask> {
             __name: job.name
         };
     };
-
-    private getResultKeys(result: any) {
-        if (!result || typeof result !== 'object') return [];
-        return Object.keys(result);
-    }
 }

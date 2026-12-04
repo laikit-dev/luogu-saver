@@ -7,6 +7,11 @@ import { logger } from '@/lib/logger';
 import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
 import { WorkflowScheduler } from '@/services/workflow-scheduler.service';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import {
+    countTaskStatuses,
+    formatTaskStatus,
+    TERMINAL_WORKFLOW_STATUS_SET
+} from '@/services/helpers/workflow-shared.helper';
 import { QUEUE_NAMES, WORKFLOW_PRIORITY } from '@/shared/constants';
 import { TaskStatus, TaskType } from '@/shared/task';
 import { validateFlowStructure, WorkflowDefinition } from '@/utils/flow-validator';
@@ -197,7 +202,7 @@ export class WorkflowService {
             return {
                 taskId: task?.id || null,
                 taskName: taskDef.name,
-                status: task ? this.formatTaskStatus(task.status) : 'missing',
+                status: task ? formatTaskStatus(task.status) : 'missing',
                 type: taskDef.data?.type || task?.type || null,
                 target: taskDef.data?.payload?.target || task?.payload?.target || null,
                 fathers,
@@ -217,7 +222,7 @@ export class WorkflowService {
                 workflowId: workflow.id,
                 status: workflow.status,
                 taskCount: taskRows.length,
-                statusCounts: this.countTaskStatuses(taskRows)
+                statusCounts: countTaskStatuses(taskRows)
             },
             'Workflow queried'
         );
@@ -252,7 +257,7 @@ export class WorkflowService {
                 where: { id: claim.workflowId },
                 lock: { mode: 'pessimistic_write' }
             });
-            if (!workflow || ['completed', 'failed', 'expired'].includes(workflow.status)) {
+            if (!workflow || TERMINAL_WORKFLOW_STATUS_SET.has(workflow.status)) {
                 return null;
             }
 
@@ -376,34 +381,6 @@ export class WorkflowService {
             logger.info({ workflowId, taskIds }, 'Workflow creation cleanup completed');
         } catch (cleanupError) {
             logger.error({ cleanupError, workflowId }, 'Failed to clean up workflow creation');
-        }
-    }
-
-    private static countTaskStatuses(taskRows: Task[]) {
-        const counts = {
-            pending: 0,
-            processing: 0,
-            completed: 0,
-            failed: 0
-        };
-
-        for (const task of taskRows) {
-            counts[this.formatTaskStatus(task.status)] += 1;
-        }
-
-        return counts;
-    }
-
-    private static formatTaskStatus(status: TaskStatus) {
-        switch (status) {
-            case TaskStatus.PENDING:
-                return 'pending' as const;
-            case TaskStatus.PROCESSING:
-                return 'processing' as const;
-            case TaskStatus.COMPLETED:
-                return 'completed' as const;
-            case TaskStatus.FAILED:
-                return 'failed' as const;
         }
     }
 

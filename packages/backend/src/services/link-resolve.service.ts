@@ -4,6 +4,7 @@ import { Article } from '@/entities/article';
 import { Paste } from '@/entities/paste';
 import { User } from '@/entities/user';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import { httpError } from '@/utils/http-error';
 
 const UINT32_MAX = 4_294_967_295;
 const MAX_IDS_PER_KIND = 100;
@@ -46,7 +47,7 @@ export interface ResolveLinksResult {
 }
 
 function invalidResolveInput(message: string): never {
-    throw Object.assign(new Error(message), { status: 400 });
+    throw httpError(400, message);
 }
 
 function parseIdArray<T>(raw: unknown, field: string, parseItem: (item: unknown) => T): T[] {

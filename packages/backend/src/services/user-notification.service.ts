@@ -2,6 +2,7 @@ import { EntityManager, In, IsNull } from 'typeorm';
 import { UserNotification } from '@/entities/user-notification';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { clampInt } from '@/utils/number';
+import { httpError } from '@/utils/http-error';
 
 type CreateNotificationInput = {
     recipientId: number;
@@ -27,13 +28,13 @@ export class UserNotificationService {
         manager?: EntityManager
     ): Promise<UserNotification> {
         if (!Number.isInteger(input.recipientId) || input.recipientId <= 0) {
-            throw Object.assign(new Error('Valid recipientId is required'), { status: 400 });
+            throw httpError(400, 'Valid recipientId is required');
         }
 
         const type = String(input.type ?? '').trim();
         const title = String(input.title ?? '').trim();
         if (!type || !title) {
-            throw Object.assign(new Error('Valid type and title are required'), { status: 400 });
+            throw httpError(400, 'Valid type and title are required');
         }
 
         const content = String(input.content ?? '').trim();
@@ -95,7 +96,7 @@ export class UserNotificationService {
             ids.length <= 100 &&
             ids.every(id => Number.isInteger(id) && id > 0);
         if (!isValidIdArray) {
-            throw Object.assign(new Error('Valid ids array is required'), { status: 400 });
+            throw httpError(400, 'Valid ids array is required');
         }
 
         const result = await getServiceRepository<UserNotification>(UserNotification).update(

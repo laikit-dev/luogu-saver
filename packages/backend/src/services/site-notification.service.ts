@@ -1,11 +1,12 @@
 import { In } from 'typeorm';
-import { evictCache } from '@/decorators/cache-evict';
 import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { SiteNotification, type SiteNotificationChannel } from '@/entities/site-notification';
 import { NotificationReadState } from '@/entities/notification-read-state';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import { replaceManagedList } from '@/services/helpers/managed-list.helper';
 import { sanitizeSiteHtml } from '@/utils/html-sanitizer';
+import { httpError } from '@/utils/http-error';
 
 const ENABLED_NOTIFICATIONS_CACHE_KEY = 'site_notification:enabled';
 const ENABLED_NOTIFICATIONS_CACHE_TTL_SECONDS = 300;
@@ -78,45 +79,24 @@ export class SiteNotificationService {
         input: ReplaceNotificationsInput
     ): Promise<AdminNotificationItem[]> {
         if (!Array.isArray(input.notifications)) {
-            throw Object.assign(new Error('notifications must be an array'), { status: 400 });
+            throw httpError(400, 'notifications must be an array');
         }
 
         const normalized = input.notifications.map(item => this.normalizeInput(item));
 
-        await SiteNotification.transaction(async manager => {
-            const notificationRepository = getServiceRepository<SiteNotification>(
-                SiteNotification,
-                manager
-            );
-            const readStateRepository = getServiceRepository<NotificationReadState>(
-                NotificationReadState,
-                manager
-            );
-            const existing = await notificationRepository.find();
-            const existingById = new Map(existing.map(row => [row.id, row]));
-            const keptIds = new Set<number>();
-
-            for (const item of normalized) {
-                const notification =
-                    item.id && existingById.has(item.id)
-                        ? existingById.get(item.id)!
-                        : notificationRepository.create();
-
-                const changed = this.applyNotificationInput(notification, item);
-                if (!notification.id || changed) {
-                    await notificationRepository.save(notification);
-                }
-                keptIds.add(notification.id);
-            }
-
-            const deleteIds = existing.map(row => row.id).filter(id => !keptIds.has(id));
-            if (deleteIds.length > 0) {
-                await readStateRepository.delete({ notificationId: In(deleteIds) });
-                await notificationRepository.delete(deleteIds);
-            }
+        await replaceManagedList<SiteNotification, NormalizedNotificationInput>({
+            entity: SiteNotification,
+            items: normalized,
+            apply: (notification, item) => this.applyNotificationInput(notification, item),
+            beforeDelete: async (manager, deleteIds) => {
+                await getServiceRepository<NotificationReadState>(
+                    NotificationReadState,
+                    manager
+                ).delete({ notificationId: In(deleteIds) });
+            },
+            cacheKey: ENABLED_NOTIFICATIONS_CACHE_KEY
         });
 
-        await evictCache(ENABLED_NOTIFICATIONS_CACHE_KEY);
         return await this.getAdminNotifications();
     }
 
@@ -153,7 +133,7 @@ export class SiteNotificationService {
         expectedUpdatedAt?: unknown
     ) {
         if (!Number.isInteger(notificationId) || notificationId <= 0) {
-            throw Object.assign(new Error('Valid notificationId is required'), { status: 400 });
+            throw httpError(400, 'Valid notificationId is required');
         }
 
         const notification = await getServiceRepository<SiteNotification>(SiteNotification).findOne(
@@ -162,14 +142,14 @@ export class SiteNotificationService {
             }
         );
         if (!notification) {
-            throw Object.assign(new Error('Notification not found'), { status: 404 });
+            throw httpError(404, 'Notification not found');
         }
 
         if (
             expectedUpdatedAt !== undefined &&
             !this.isSameTimestamp(expectedUpdatedAt, notification.updatedAt)
         ) {
-            throw Object.assign(new Error('Notification version changed'), { status: 409 });
+            throw httpError(409, 'Notification version changed');
         }
 
         const repository = getServiceRepository<NotificationReadState>(NotificationReadState);
@@ -257,7 +237,7 @@ export class SiteNotificationService {
         const item = (input && typeof input === 'object' ? input : {}) as SiteNotificationInput;
         const channel = item.channel;
         if (channel !== 'banner' && channel !== 'popup') {
-            throw Object.assign(new Error('Invalid notification channel'), { status: 400 });
+            throw httpError(400, 'Invalid notification channel');
         }
 
         const id = Number(item.id);

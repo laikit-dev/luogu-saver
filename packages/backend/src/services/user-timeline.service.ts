@@ -9,6 +9,7 @@ import {
     type TimelineQuery
 } from '@/utils/archive-query';
 import { normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import { httpError } from '@/utils/http-error';
 
 export interface ArchiveEvent {
     eventId: string;
@@ -113,13 +114,13 @@ function eventSources(userId: number, kinds: ArchiveKind[]): EventSource[] {
 function decodeCursor(raw: string, binding: string): Cursor {
     const bytes = Buffer.from(raw, 'base64url');
     if (bytes.toString('base64url') !== raw) {
-        throw Object.assign(new Error('Invalid archive cursor'), { status: 400 });
+        throw httpError(400, 'Invalid archive cursor');
     }
     let value: Cursor;
     try {
         value = JSON.parse(bytes.toString('utf8')) as Cursor;
     } catch {
-        throw Object.assign(new Error('Invalid archive cursor'), { status: 400 });
+        throw httpError(400, 'Invalid archive cursor');
     }
     if (
         !value ||
@@ -130,7 +131,7 @@ function decodeCursor(raw: string, binding: string): Cursor {
         Math.abs(value.t) > 8_640_000_000_000_000 ||
         typeof value.i !== 'string'
     ) {
-        throw Object.assign(new Error('Invalid archive cursor'), { status: 400 });
+        throw httpError(400, 'Invalid archive cursor');
     }
     return value;
 }
@@ -158,7 +159,7 @@ export class UserTimelineService {
                 !(cursor.k === 1 ? /^[A-Za-z0-9]{1,8}$/ : /^\d{20}$/).test(cursor.i) ||
                 (cursor.k !== 1 && Number(cursor.i) < 1))
         ) {
-            throw Object.assign(new Error('Invalid archive cursor'), { status: 400 });
+            throw httpError(400, 'Invalid archive cursor');
         }
         const sources = eventSources(uid, kinds);
         // Retain DATETIME so results and Date parameters use the driver's entity-read timezone.
@@ -278,7 +279,7 @@ export class UserTimelineService {
                     cursor.p !== null &&
                     (typeof cursor.p !== 'number' || normalizePublishTime(cursor.p) === null)))
         ) {
-            throw Object.assign(new Error('Invalid archive cursor'), { status: 400 });
+            throw httpError(400, 'Invalid archive cursor');
         }
         const articleQuery = AppDataSource.getRepository(Article)
             .createQueryBuilder('article')

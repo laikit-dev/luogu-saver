@@ -15,6 +15,7 @@ import { SearchService } from '@/services/search.service';
 import { EmbeddingService } from '@/services/embedding.service';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { clampInt } from '@/utils/number';
+import { httpError } from '@/utils/http-error';
 
 const TARGET_DELETE_REASON = '应用户申请删除';
 const AUTOMATIC_APPROVAL_COMMENT = '自动通过';
@@ -50,28 +51,28 @@ export class DeletionRequestService {
     ): Promise<DeletionRequestItem> {
         const targetType = input.targetType;
         if (targetType !== 'article' && targetType !== 'paste') {
-            throw Object.assign(new Error('Invalid target type'), { status: 400 });
+            throw httpError(400, 'Invalid target type');
         }
 
         const targetId = String(input.targetId ?? '').trim();
         if (!targetId || targetId.length > 8) {
-            throw Object.assign(new Error('Valid targetId is required'), { status: 400 });
+            throw httpError(400, 'Valid targetId is required');
         }
 
         const reason = String(input.reason ?? '').trim();
         if (!reason) {
-            throw Object.assign(new Error('Reason is required'), { status: 400 });
+            throw httpError(400, 'Reason is required');
         }
         if (reason.length > 500) {
-            throw Object.assign(new Error('Reason is too long (max 500 chars)'), { status: 400 });
+            throw httpError(400, 'Reason is too long (max 500 chars)');
         }
 
         const target = await this.findTarget(targetType, targetId);
         if (!target) {
-            throw Object.assign(new Error('Target content not found'), { status: 404 });
+            throw httpError(404, 'Target content not found');
         }
         if (target.deleted) {
-            throw Object.assign(new Error('Target content already deleted'), { status: 400 });
+            throw httpError(400, 'Target content already deleted');
         }
 
         const pendingDuplicate = await getServiceRepository<DeletionRequest>(
@@ -80,9 +81,7 @@ export class DeletionRequestService {
             where: { targetType, targetId, requesterId, status: 'pending' }
         });
         if (pendingDuplicate) {
-            throw Object.assign(new Error('A pending deletion request already exists'), {
-                status: 409
-            });
+            throw httpError(409, 'A pending deletion request already exists');
         }
 
         const requester = await getServiceRepository<RegisteredUser>(RegisteredUser).findOne({
@@ -158,7 +157,7 @@ export class DeletionRequestService {
     }> {
         const statusFilter = String(status ?? 'pending');
         if (!['pending', 'approved', 'rejected', 'all'].includes(statusFilter)) {
-            throw Object.assign(new Error('Invalid status filter'), { status: 400 });
+            throw httpError(400, 'Invalid status filter');
         }
 
         const normalizedPage = clampInt(page, 1, 1, Number.MAX_SAFE_INTEGER);
@@ -191,7 +190,7 @@ export class DeletionRequestService {
 
         const target = await this.findTarget(request.targetType, request.targetId);
         if (!target) {
-            throw Object.assign(new Error('Target content not found'), { status: 404 });
+            throw httpError(404, 'Target content not found');
         }
 
         await this.approveTargetAndFinalize(request, target, handlerId, 'user', resolutionComment);
@@ -201,12 +200,12 @@ export class DeletionRequestService {
     static async restoreArticle(articleId: unknown): Promise<{ id: string; restored: boolean }> {
         const normalizedId = String(articleId ?? '').trim();
         if (!normalizedId || normalizedId.length > 8) {
-            throw Object.assign(new Error('Valid article id is required'), { status: 400 });
+            throw httpError(400, 'Valid article id is required');
         }
 
         const article = await ArticleService.getArticleByIdWithoutCache(normalizedId);
         if (!article) {
-            throw Object.assign(new Error('Article not found'), { status: 404 });
+            throw httpError(404, 'Article not found');
         }
 
         const restored = Boolean(article.deleted);
@@ -222,12 +221,12 @@ export class DeletionRequestService {
     static async restorePaste(pasteId: unknown): Promise<{ id: string; restored: boolean }> {
         const normalizedId = String(pasteId ?? '').trim();
         if (!normalizedId || normalizedId.length > 8) {
-            throw Object.assign(new Error('Valid paste id is required'), { status: 400 });
+            throw httpError(400, 'Valid paste id is required');
         }
 
         const paste = await PasteService.getPasteByIdWithoutCache(normalizedId);
         if (!paste) {
-            throw Object.assign(new Error('Paste not found'), { status: 404 });
+            throw httpError(404, 'Paste not found');
         }
 
         const restored = Boolean(paste.deleted);
@@ -255,10 +254,10 @@ export class DeletionRequestService {
             where: { id: requestId }
         });
         if (!request) {
-            throw Object.assign(new Error('Deletion request not found'), { status: 404 });
+            throw httpError(404, 'Deletion request not found');
         }
         if (request.status !== 'pending') {
-            throw Object.assign(new Error('Deletion request already handled'), { status: 409 });
+            throw httpError(409, 'Deletion request already handled');
         }
         return request;
     }
@@ -340,7 +339,7 @@ export class DeletionRequestService {
     private static normalizeComment(comment: unknown): string | null {
         const normalized = String(comment ?? '').trim();
         if (normalized.length > 500) {
-            throw Object.assign(new Error('Comment is too long (max 500 chars)'), { status: 400 });
+            throw httpError(400, 'Comment is too long (max 500 chars)');
         }
         return normalized || null;
     }

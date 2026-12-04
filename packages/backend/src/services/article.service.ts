@@ -7,6 +7,7 @@ import { ArticleCategory } from '@/shared/article';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { markContentChecked, saveHashedContent } from '@/services/helpers/hashed-content.helper';
 import { backfillPublishTime, normalizePublishTime } from '@/services/helpers/publish-time.helper';
+import { PUBLIC_AUTHOR_COLUMNS } from '@/services/helpers/public-author.helper';
 import type { Article as LuoguArticle } from '@/types/luogu-api';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
 import { logger } from '@/lib/logger';
@@ -42,17 +43,6 @@ if #entries > 0 then
 end
 return entries
 `;
-
-const PUBLIC_AUTHOR_COLUMNS = [
-    'author.id',
-    'author.name',
-    'author.color',
-    'author.ccfLevel',
-    'author.xcpcLevel',
-    'author.badge',
-    'author.createdAt',
-    'author.updatedAt'
-];
 
 const RECENT_ARTICLE_COLUMNS = [
     'article.id',

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import axios from 'axios';
 import { AppDataSource } from '@/data-source';
 import { config } from '@/config';
@@ -6,6 +5,7 @@ import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { evictCache } from '@/decorators/cache-evict';
 import { normalizeErrorReason } from '@/utils/error-reason';
+import { acquireRedisLock, extendRedisLock, releaseRedisLock } from '@/utils/redis-lock';
 import { SearchService } from '@/services/search.service';
 import { PeerExportService } from '@/services/peer-export.service';
 import {
@@ -28,11 +28,6 @@ const REQUEST_TIMEOUT_MS = 120_000;
 const MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 const MEDIUMTEXT_MAX_BYTES = 16_777_215;
 const STATEMENT_TEXT_BUDGET = 4 * 1024 * 1024;
-
-const RELEASE_SCRIPT =
-    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
-const EXTEND_SCRIPT =
-    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
 
 interface FeedPage {
     items: unknown[];
@@ -80,12 +75,10 @@ export class PeerSyncScheduler {
     private static async tick() {
         if (this.running) return;
         this.running = true;
-        const token = randomUUID();
-        let lockOwned = false;
+        let token: string | null = null;
         try {
-            const acquired = await redisClient.set(LOCK_KEY, token, 'PX', LOCK_TTL_MS, 'NX');
-            if (acquired !== 'OK') return;
-            lockOwned = true;
+            token = await acquireRedisLock(LOCK_KEY, LOCK_TTL_MS);
+            if (!token) return;
 
             const finishedAt = Number(await redisClient.get(FINISHED_AT_KEY));
             if (finishedAt && Date.now() - finishedAt < config.peer.intervalMinutes * 60_000) {
@@ -102,9 +95,9 @@ export class PeerSyncScheduler {
                 'Peer synchronization tick failed'
             );
         } finally {
-            if (lockOwned) {
+            if (token) {
                 try {
-                    await redisClient.eval(RELEASE_SCRIPT, 1, LOCK_KEY, token);
+                    await releaseRedisLock(LOCK_KEY, token);
                 } catch (error) {
                     logger.error(
                         { reason: normalizeErrorReason(error) },
@@ -172,14 +165,9 @@ export class PeerSyncScheduler {
         let pages = 0;
         let items = 0;
         while (true) {
-            const extended = await redisClient.eval(
-                EXTEND_SCRIPT,
-                1,
-                LOCK_KEY,
-                lockToken,
-                String(LOCK_TTL_MS)
-            );
-            if (Number(extended) !== 1) throw new RoundStop('Peer synchronization lock lost');
+            if (!(await extendRedisLock(LOCK_KEY, lockToken, LOCK_TTL_MS))) {
+                throw new RoundStop('Peer synchronization lock lost');
+            }
 
             const page = await this.fetchPage(stream, cursor);
             const valid = PeerImportService.validateItems(stream, page.items, schemas);

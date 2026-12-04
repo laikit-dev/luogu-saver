@@ -6,6 +6,11 @@ import { QUEUE_NAMES, WORKFLOW_PRIORITY } from '@/shared/constants';
 import { TaskStatus, TaskType } from '@/shared/task';
 import type { CommonTask } from '@/workers/types';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import {
+    buildWorkflowTaskMaps,
+    countTaskStatuses,
+    getResultKeys
+} from '@/services/helpers/workflow-shared.helper';
 import { TaskDefinition, WorkflowDefinition } from '@/utils/flow-validator';
 
 type RuntimeWorkflowTask = CommonTask & {
@@ -93,19 +98,10 @@ export class WorkflowRuntimeStore {
         }
         await multi.exec();
 
-        const reportTaskIds = Object.fromEntries(
-            definition.tasks
-                .filter(task => task.report === true)
-                .map(task => [task.name, taskIds[task.name]])
+        const { reportTaskIds, trackTaskIds, entryPointIds } = buildWorkflowTaskMaps(
+            definition,
+            taskIds
         );
-        const trackTaskIds = Object.fromEntries(
-            definition.tasks
-                .filter(task => task.track === true)
-                .map(task => [task.name, taskIds[task.name]])
-        );
-        const entryPointIds = definition.tasks
-            .filter(task => !task.fathers || task.fathers.length === 0)
-            .map(task => taskIds[task.name]);
 
         logger.info(
             {
@@ -191,7 +187,7 @@ export class WorkflowRuntimeStore {
         logger.debug(
             {
                 taskId,
-                resultKeys: this.getResultKeys(result)
+                resultKeys: getResultKeys(result)
             },
             'Stored workflow task result in runtime cache'
         );
@@ -202,7 +198,7 @@ export class WorkflowRuntimeStore {
             {
                 workflowId: workflow.id,
                 taskCount: taskRows.length,
-                statusCounts: this.countTaskStatuses(taskRows)
+                statusCounts: countTaskStatuses(taskRows)
             },
             'Rebuilding workflow runtime state from database rows'
         );
@@ -331,39 +327,6 @@ export class WorkflowRuntimeStore {
             fatherIds,
             priority
         };
-    }
-
-    private static getResultKeys(value: unknown) {
-        if (!value || typeof value !== 'object') return [];
-        return Object.keys(value);
-    }
-
-    private static countTaskStatuses(taskRows: Array<Pick<TaskEntity, 'status'>>) {
-        const counts = {
-            pending: 0,
-            processing: 0,
-            completed: 0,
-            failed: 0
-        };
-
-        for (const task of taskRows) {
-            counts[this.formatTaskStatus(task.status)] += 1;
-        }
-
-        return counts;
-    }
-
-    private static formatTaskStatus(status: TaskStatus) {
-        switch (status) {
-            case TaskStatus.PENDING:
-                return 'pending' as const;
-            case TaskStatus.PROCESSING:
-                return 'processing' as const;
-            case TaskStatus.COMPLETED:
-                return 'completed' as const;
-            case TaskStatus.FAILED:
-                return 'failed' as const;
-        }
     }
 
     private static unwrapStoredResult(value: unknown) {

@@ -5,11 +5,11 @@ import { WorkflowDeduplication } from '@/entities/workflow-deduplication';
 import { logger } from '@/lib/logger';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { WorkflowRuntimeStore } from '@/services/helpers/workflow-runtime-store.helper';
-import { TaskStatus } from '@/shared/task';
+import {
+    TERMINAL_TASK_STATUSES,
+    TERMINAL_WORKFLOW_STATUSES
+} from '@/services/helpers/workflow-shared.helper';
 import { In, IsNull, LessThan } from 'typeorm';
-
-const TERMINAL_WORKFLOW_STATUSES = ['completed', 'failed', 'expired'];
-const TERMINAL_TASK_STATUSES = [TaskStatus.COMPLETED, TaskStatus.FAILED];
 
 export class WorkflowCleanupService {
     private static timer: NodeJS.Timeout | null = null;
@@ -92,7 +92,7 @@ export class WorkflowCleanupService {
         const workflows = await getServiceRepository<Workflow>(Workflow).find({
             select: ['id'],
             where: {
-                status: In(TERMINAL_WORKFLOW_STATUSES),
+                status: In([...TERMINAL_WORKFLOW_STATUSES]),
                 updatedAt: LessThan(cutoff)
             },
             order: { updatedAt: 'ASC' },
@@ -148,7 +148,7 @@ export class WorkflowCleanupService {
         const taskRows = await getServiceRepository<Task>(Task).find({
             where: {
                 workflowId: IsNull(),
-                status: In(TERMINAL_TASK_STATUSES),
+                status: In([...TERMINAL_TASK_STATUSES]),
                 updatedAt: LessThan(cutoff)
             },
             order: { updatedAt: 'ASC' },

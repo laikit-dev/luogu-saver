@@ -3,6 +3,7 @@ import type { Article } from '@/entities/article';
 import { ArticleService } from '@/services/article.service';
 import { logger } from '@/lib/logger';
 import { clampInt } from '@/utils/number';
+import { withTimeout } from '@/utils/timeout';
 
 type DynamicImport = (specifier: string) => Promise<any>;
 type MeilisearchConstructor = new (options: {
@@ -445,20 +446,10 @@ export class SearchService {
         q: string,
         limit: number
     ): Promise<Array<{ id: string; score: number }>> {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const abortController = new AbortController();
         try {
-            const timeoutPromise = new Promise<never>((_, reject) => {
-                timer = setTimeout(() => {
-                    abortController.abort();
-                    reject(new Error('Semantic search recall timed out'));
-                }, HYBRID_SEMANTIC_TIMEOUT_MS);
-                timer.unref?.();
-            });
-
-            const candidates = await Promise.race([
-                (async () => {
-                    const embedding = await this.getQueryEmbedding(q, abortController.signal);
+            const candidates = await withTimeout(
+                async signal => {
+                    const embedding = await this.getQueryEmbedding(q, signal);
                     if (embedding.length === 0) return [];
                     const { EmbeddingService } = await import('@/services/embedding.service');
                     return EmbeddingService.getNearestArticleCandidates(
@@ -467,9 +458,10 @@ export class SearchService {
                         undefined,
                         false
                     );
-                })(),
-                timeoutPromise
-            ]);
+                },
+                HYBRID_SEMANTIC_TIMEOUT_MS,
+                'Semantic search recall timed out'
+            );
 
             return candidates
                 .filter(candidate => candidate.score >= HYBRID_MIN_SEMANTIC_SCORE)
@@ -477,8 +469,6 @@ export class SearchService {
         } catch (error) {
             logger.warn({ error }, 'Semantic search recall failed; falling back to lexical');
             return [];
-        } finally {
-            if (timer !== undefined) clearTimeout(timer);
         }
     }
 

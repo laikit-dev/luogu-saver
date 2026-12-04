@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { SaveTarget, TaskType } from '@/shared/task';
 import { TaskService } from '@/services/task.service';
 import { normalizeErrorReason } from '@/utils/error-reason';
+import { acquireRedisLock, releaseRedisLock } from '@/utils/redis-lock';
 
 const LOCK_KEY = 'scheduler:judgement-sync';
 const SYNC_INTERVAL_MS = 20 * 60_000;
@@ -28,26 +27,15 @@ export class JudgementSyncScheduler {
         this.timer = null;
     }
 
-    private static async releaseOwnedLock(token: string) {
-        await redisClient.eval(
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-            1,
-            LOCK_KEY,
-            token
-        );
-    }
-
     private static async runOnce() {
-        const token = randomUUID();
-        let lockOwned = false;
+        let lockToken: string | null = null;
 
         try {
-            const acquired = await redisClient.set(LOCK_KEY, token, 'PX', SYNC_INTERVAL_MS, 'NX');
-            if (acquired !== 'OK') {
+            lockToken = await acquireRedisLock(LOCK_KEY, SYNC_INTERVAL_MS);
+            if (!lockToken) {
                 logger.info('Judgement synchronization dispatch skipped: lock held');
                 return;
             }
-            lockOwned = true;
 
             const task = await TaskService.createTask(TaskType.SAVE, {
                 target: SaveTarget.JUDGEMENT,
@@ -57,9 +45,9 @@ export class JudgementSyncScheduler {
             await TaskService.dispatchTask(task.id);
             logger.info({ taskId: task.id }, 'Judgement synchronization task dispatched');
         } catch (error) {
-            if (lockOwned) {
+            if (lockToken) {
                 try {
-                    await this.releaseOwnedLock(token);
+                    await releaseRedisLock(LOCK_KEY, lockToken);
                 } catch (releaseError) {
                     logger.error(
                         { reason: normalizeErrorReason(releaseError) },
