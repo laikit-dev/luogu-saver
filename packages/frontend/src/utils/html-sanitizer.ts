@@ -1,4 +1,7 @@
 import DOMPurify from 'dompurify';
+import { isSafeHttpUrl } from '@/utils/safe-url.ts';
+
+export { isSafeHttpUrl };
 
 const ALLOWED_TAGS = [
     'p',
@@ -81,26 +84,8 @@ const ALLOWED_ATTR = [
 ];
 
 let hookInstalled = false;
-
-export function isSafeHttpUrl(
-    value: string | null | undefined,
-    options: { allowRelative?: boolean; allowMailto?: boolean } = {}
-): boolean {
-    if (typeof value !== 'string') return false;
-    const trimmed = value.trim();
-    if (!trimmed) return false;
-    if (options.allowRelative && trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-        return true;
-    }
-    try {
-        const parsed = new URL(trimmed);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return true;
-        if (options.allowMailto && parsed.protocol === 'mailto:') return true;
-        return false;
-    } catch {
-        return false;
-    }
-}
+const MAX_SANITIZED_CACHE_ENTRIES = 64;
+const sanitizedHtmlCache = new Map<string, string>();
 
 function ensureSanitizerHook() {
     if (hookInstalled || !DOMPurify.isSupported) return;
@@ -147,8 +132,25 @@ function ensureSanitizerHook() {
  */
 export function sanitizeRichHtml(raw: string | null | undefined): string {
     if (!raw) return '';
+    if (!DOMPurify.isSupported) {
+        return DOMPurify.sanitize(raw, {
+            ALLOWED_TAGS,
+            ALLOWED_ATTR,
+            FORBID_TAGS,
+            FORBID_ATTR: ['style', 'id', 'name'],
+            ALLOW_DATA_ATTR: false,
+            ALLOW_ARIA_ATTR: false,
+            RETURN_TRUSTED_TYPE: false
+        });
+    }
+    const cached = sanitizedHtmlCache.get(raw);
+    if (cached !== undefined) {
+        sanitizedHtmlCache.delete(raw);
+        sanitizedHtmlCache.set(raw, cached);
+        return cached;
+    }
     ensureSanitizerHook();
-    return DOMPurify.sanitize(raw, {
+    const sanitized = DOMPurify.sanitize(raw, {
         ALLOWED_TAGS,
         ALLOWED_ATTR,
         FORBID_TAGS,
@@ -157,4 +159,10 @@ export function sanitizeRichHtml(raw: string | null | undefined): string {
         ALLOW_ARIA_ATTR: false,
         RETURN_TRUSTED_TYPE: false
     });
+    if (sanitizedHtmlCache.size >= MAX_SANITIZED_CACHE_ENTRIES) {
+        const oldestKey = sanitizedHtmlCache.keys().next().value;
+        if (oldestKey !== undefined) sanitizedHtmlCache.delete(oldestKey);
+    }
+    sanitizedHtmlCache.set(raw, sanitized);
+    return sanitized;
 }

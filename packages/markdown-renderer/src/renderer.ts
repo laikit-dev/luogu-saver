@@ -670,7 +670,9 @@ function loadCached<K>(cache: Map<K, Promise<void>>, key: K, loader: () => Promi
     let promise = cache.get(key);
     if (!promise) {
         promise = loader().catch(err => {
-            cache.delete(key);
+            if (cache.get(key) === promise) {
+                cache.delete(key);
+            }
             throw err;
         });
         cache.set(key, promise);
@@ -678,18 +680,21 @@ function loadCached<K>(cache: Map<K, Promise<void>>, key: K, loader: () => Promi
     return promise;
 }
 
-function loadShikiTheme(highlighter: HighlighterCore, themeId: ShikiThemeId) {
+function loadShikiTheme(runtimePromise: Promise<ShikiRuntime>, themeId: ShikiThemeId) {
     return loadCached(shikiThemePromises, themeId, async () => {
-        const module = await shikiThemeLoaders[themeId]();
-        await highlighter.loadTheme(module.default);
+        const [runtime, module] = await Promise.all([runtimePromise, shikiThemeLoaders[themeId]()]);
+        await runtime.highlighter.loadTheme(module.default);
     });
 }
 
-function loadShikiLanguage(highlighter: HighlighterCore, language: ShikiLanguage) {
+function loadShikiLanguage(runtimePromise: Promise<ShikiRuntime>, language: ShikiLanguage) {
     return loadCached(shikiLanguagePromises, language, async () => {
-        const module = await shikiLanguageLoaders[language]();
+        const [runtime, module] = await Promise.all([
+            runtimePromise,
+            shikiLanguageLoaders[language]()
+        ]);
         const registrations = Array.isArray(module.default) ? module.default : [module.default];
-        await highlighter.loadLanguage(...registrations);
+        await runtime.highlighter.loadLanguage(...registrations);
     });
 }
 
@@ -830,13 +835,13 @@ function rehypeLazyShiki() {
                 DEFAULT_LIGHT_SHIKI_THEME
             );
             const darkTheme = normalizeShikiTheme(requestedThemes?.dark, DEFAULT_DARK_SHIKI_THEME);
-            const runtime = await getShikiRuntime();
-            await Promise.all([
-                ...[...languages].map(language => loadShikiLanguage(runtime.highlighter, language)),
-                loadShikiTheme(runtime.highlighter, lightTheme),
-                ...(darkTheme !== lightTheme
-                    ? [loadShikiTheme(runtime.highlighter, darkTheme)]
-                    : [])
+            // Download the Shiki runtime, language grammars, and themes concurrently to avoid a two-RTT waterfall.
+            const runtimePromise = getShikiRuntime();
+            const [runtime] = await Promise.all([
+                runtimePromise,
+                ...[...languages].map(language => loadShikiLanguage(runtimePromise, language)),
+                loadShikiTheme(runtimePromise, lightTheme),
+                ...(darkTheme !== lightTheme ? [loadShikiTheme(runtimePromise, darkTheme)] : [])
             ]);
             const transform = getShikiTransform(runtime, lightTheme, darkTheme);
             await transform(tree);

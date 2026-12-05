@@ -680,8 +680,10 @@ watch(
 );
 
 watch(
-    () => [authToken.value, currentAuth.value?.role],
-    () => {
+    () => [authToken.value, currentAuth.value?.role] as const,
+    ([nextToken], [prevToken, prevRole]) => {
+        // Ignore initial /auth/me role hydration when the token was already attached on cold load.
+        if (nextToken === prevToken && prevRole === undefined) return;
         latestJudgementRequestId++;
         judgements.value = [];
         judgementTotal.value = 0;

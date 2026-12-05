@@ -69,17 +69,19 @@ function readLocalState(): LocalReadState {
 
 // Persisting the dismissal is best-effort: unavailable storage (private mode, quota) must not
 // keep a notification on screen.
-function markLocalRead(item: SiteNotificationItem) {
-    const key = String(item.id);
+function markLocalReadBatch(items: SiteNotificationItem[]) {
+    if (items.length === 0) return;
     const stored = readLocalState();
-    const merged: LocalReadState = { ...localReadState.value, ...stored, [key]: item.updatedAt };
+    const merged: LocalReadState = { ...localReadState.value, ...stored };
+    for (const item of items) {
+        merged[String(item.id)] = item.updatedAt;
+    }
     const prev = localReadState.value;
     const prevKeys = Object.keys(prev);
     const mergedKeys = Object.keys(merged);
     const sameAsLocal =
         prevKeys.length === mergedKeys.length && mergedKeys.every(k => prev[k] === merged[k]);
     const sameAsStored =
-        stored[key] === item.updatedAt &&
         Object.keys(stored).length === mergedKeys.length &&
         mergedKeys.every(k => stored[k] === merged[k]);
     if (sameAsLocal && sameAsStored) return;
@@ -89,6 +91,10 @@ function markLocalRead(item: SiteNotificationItem) {
     } catch {
         // Ignored: the reactive read flag already hides the item for this session.
     }
+}
+
+function markLocalRead(item: SiteNotificationItem) {
+    markLocalReadBatch([item]);
 }
 
 function handleStorageSync(event: StorageEvent) {
@@ -107,23 +113,33 @@ function isRead(item: SiteNotificationItem) {
 
 async function syncLocalAndRemoteReadState(revision: number) {
     const items = [...notifications.value.banners, ...notifications.value.popups];
+    const alreadyRead: SiteNotificationItem[] = [];
+    const pendingRemoteSync: SiteNotificationItem[] = [];
 
     for (const item of items) {
-        if (revision !== loadRevision) return;
         if (item.read) {
-            markLocalRead(item);
-            continue;
+            alreadyRead.push(item);
+        } else if (isAuthenticated.value && isLocalRead(item)) {
+            pendingRemoteSync.push(item);
         }
+    }
 
-        if (isAuthenticated.value && isLocalRead(item)) {
+    markLocalReadBatch(alreadyRead);
+    if (pendingRemoteSync.length === 0) return;
+
+    const syncedItems: SiteNotificationItem[] = [];
+    await Promise.all(
+        pendingRemoteSync.map(async item => {
             const response = await markNotificationRead(item.id, item.updatedAt).catch(() => null);
             if (revision !== loadRevision) return;
             if (response?.code === 200) {
                 item.read = true;
-                markLocalRead(item);
+                syncedItems.push(item);
             }
-        }
-    }
+        })
+    );
+    if (revision !== loadRevision) return;
+    markLocalReadBatch(syncedItems);
 }
 
 // Each call supersedes the previous one, so an auth change always reloads for the new session.

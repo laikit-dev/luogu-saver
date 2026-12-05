@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, reactive, ref, watch } from 'vue';
+import { computed, h, inject, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NBadge, NIcon, NPopover, NSpin, NTooltip, useDialog, useMessage } from 'naive-ui';
 import {
@@ -28,6 +28,7 @@ import {
 import LuoguLogo from '@/components/icons/LuoguLogo.vue';
 import {
     isNavBranch,
+    PAINTBOARD_ANNOUNCEMENT_URL,
     PRIMARY_NAV_GROUPS,
     type NavBranchItem,
     type NavLeafItem
@@ -71,7 +72,6 @@ const emit = defineEmits<{
     'open-whats-new': [];
     'open-bookmarks': [];
     'open-notifications': [];
-    'open-paintboard-dialog': [];
     navigate: [];
 }>();
 
@@ -144,10 +144,36 @@ function toggleSubmenu(key: string) {
     openSubmenus[key] = !openSubmenus[key];
 }
 
+function openPaintboardDialog() {
+    dialog.info({
+        title: '冬日绘板',
+        content: () =>
+            h('span', [
+                '活动尚未开始，',
+                h(
+                    'a',
+                    {
+                        href: PAINTBOARD_ANNOUNCEMENT_URL,
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        style: { color: 'var(--ui-link-color)' }
+                    },
+                    '有关公告'
+                ),
+                '请点击前往查看，敬请期待。'
+            ]),
+        positiveText: '查看公告',
+        negativeText: '取消',
+        onPositiveClick: () => {
+            window.open(PAINTBOARD_ANNOUNCEMENT_URL, '_blank', 'noopener,noreferrer');
+        }
+    });
+}
+
 function handleLeafAction(item: NavLeafItem, parentBranchKey?: string) {
     if (parentBranchKey) openBranchPopovers[parentBranchKey] = false;
     if (item.action === 'paintboard-dialog') {
-        emit('open-paintboard-dialog');
+        openPaintboardDialog();
     }
     emit('navigate');
 }

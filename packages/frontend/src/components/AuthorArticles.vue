@@ -8,7 +8,7 @@ import {
     type ArchiveArticleSummary,
     type AuthorArticlesQuery
 } from '@/api/archive.ts';
-import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/constants.ts';
+import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { formatDate } from '@/utils/render.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
 
