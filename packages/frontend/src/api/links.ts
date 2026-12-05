@@ -65,27 +65,34 @@ async function fetchResolveBatch(
     const pasteChunks = chunkArray(pasteIds, MAX_BATCH_SIZE);
     const totalChunks = Math.max(userChunks.length, articleChunks.length, pasteChunks.length);
 
+    const chunkTasks: Promise<void>[] = [];
     for (let i = 0; i < totalChunks; i++) {
         const uChunk = userChunks[i] ?? [];
         const aChunk = articleChunks[i] ?? [];
         const pChunk = pasteChunks[i] ?? [];
-        const res = (await apiFetch('/archive/resolve-links', {
-            method: 'POST',
-            data: { userIds: uChunk, articleIds: aChunk, pasteIds: pChunk }
-        })) as ApiResponse<ResolveLinksResponse>;
+        chunkTasks.push(
+            (
+                apiFetch('/archive/resolve-links', {
+                    method: 'POST',
+                    data: { userIds: uChunk, articleIds: aChunk, pasteIds: pChunk }
+                }) as Promise<ApiResponse<ResolveLinksResponse>>
+            ).then(res => {
+                if (res.code !== 200 || !res.data) return;
 
-        if (res.code !== 200 || !res.data) continue;
-
-        for (const uid of uChunk) {
-            userCache.set(uid, res.data.users?.[String(uid)] ?? null);
-        }
-        for (const aid of aChunk) {
-            articleCache.set(aid, res.data.articles?.[aid] ?? null);
-        }
-        for (const pid of pChunk) {
-            pasteCache.set(pid, res.data.pastes?.[pid] ?? null);
-        }
+                for (const uid of uChunk) {
+                    userCache.set(uid, res.data.users?.[String(uid)] ?? null);
+                }
+                for (const aid of aChunk) {
+                    articleCache.set(aid, res.data.articles?.[aid] ?? null);
+                }
+                for (const pid of pChunk) {
+                    pasteCache.set(pid, res.data.pastes?.[pid] ?? null);
+                }
+            })
+        );
     }
+    // Wait for every dispatched chunk so inFlight* tracking is never cleared while sibling chunks are still pending.
+    await Promise.allSettled(chunkTasks);
 }
 
 export async function resolveLinksBatch(req: ResolveLinksRequest): Promise<ResolveLinksResponse> {

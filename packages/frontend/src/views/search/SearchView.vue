@@ -3,8 +3,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router';
 import { isCancel } from 'axios';
 import {
+    dateZhCN,
     NAlert,
     NButton,
+    NConfigProvider,
     NDatePicker,
     NEmpty,
     NIcon,
@@ -36,7 +38,7 @@ import Card from '@/components/Card.vue';
 import MarkedText from '@/components/MarkedText.vue';
 import SearchResultAuthor from './SearchResultAuthor.vue';
 import { searchArticles, type ArticleSearchHit, type ArticleSearchSort } from '@/api/search.ts';
-import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/constants.ts';
+import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { formatDate } from '@/utils/render.ts';
 import { getCategoryTagStyle } from '@/utils/article.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
@@ -525,13 +527,15 @@ onUnmounted(() => {
                     <div class="advanced-panel" role="region" aria-label="高级筛选条件">
                         <div class="advanced-field advanced-date">
                             <label class="advanced-label">更新时间</label>
-                            <n-date-picker
-                                v-model:value="updatedRange"
-                                type="daterange"
-                                clearable
-                                :shortcuts="dateRangeShortcuts"
-                                @update:value="handleSearch"
-                            />
+                            <n-config-provider abstract :date-locale="dateZhCN">
+                                <n-date-picker
+                                    v-model:value="updatedRange"
+                                    type="daterange"
+                                    clearable
+                                    :shortcuts="dateRangeShortcuts"
+                                    @update:value="handleSearch"
+                                />
+                            </n-config-provider>
                         </div>
 
                         <div class="advanced-field advanced-views">

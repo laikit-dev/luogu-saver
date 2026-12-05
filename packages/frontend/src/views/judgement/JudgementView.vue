@@ -2,8 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { isCancel } from 'axios';
 import {
+    dateZhCN,
     NAlert,
     NButton,
+    NConfigProvider,
     NDatePicker,
     NEmpty,
     NIcon,
@@ -375,17 +377,19 @@ onUnmounted(() => {
             </div>
 
             <div class="filter-toolbar" role="region" aria-label="快捷筛选与显示设置">
-                <n-date-picker
-                    v-model:value="filterTimeRange"
-                    class="filter-date-picker"
-                    type="datetimerange"
-                    clearable
-                    :shortcuts="dateRangeShortcuts"
-                    :actions="['confirm']"
-                    start-placeholder="开始时间"
-                    end-placeholder="结束时间"
-                    @update:value="handleSearch"
-                />
+                <n-config-provider abstract :date-locale="dateZhCN">
+                    <n-date-picker
+                        v-model:value="filterTimeRange"
+                        class="filter-date-picker"
+                        type="datetimerange"
+                        clearable
+                        :shortcuts="dateRangeShortcuts"
+                        :actions="['confirm']"
+                        start-placeholder="开始时间"
+                        end-placeholder="结束时间"
+                        @update:value="handleSearch"
+                    />
+                </n-config-provider>
                 <n-popover
                     v-if="!mobileViewport"
                     :show="expandedPanel === 'permissions'"

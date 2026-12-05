@@ -1,4 +1,4 @@
-import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/constants';
+import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import type { TocItem } from '@/types/article';
 
 const getCategory = (id?: number) => (id && ARTICLE_CATEGORIES[id]) || UNKNOWN_CATEGORY;
