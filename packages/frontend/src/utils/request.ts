@@ -1,8 +1,67 @@
 import axios, { isAxiosError } from 'axios';
 import { getDeviceId } from '@/utils/device-id.ts';
 import { API_BASE_URL } from '@/utils/api-base-url.ts';
-import { authToken } from '@/utils/auth.ts';
+import { authToken, currentAuthState, currentRole, type CurrentAuthState } from '@/utils/auth.ts';
+import { hasRole, UserRole } from '@/utils/permissions.ts';
 import { trackingAllowed } from '@/utils/tracking-consent.ts';
+
+const PUBLIC_UNAUTH_EXACT_PATHS = new Set([
+    '/announcement/current',
+    '/advertisement/current',
+    '/article/count',
+    '/paste/count',
+    '/stats/overview',
+    '/stats/queues',
+    '/article/recent'
+]);
+
+const PUBLIC_UNAUTH_PREFIXES = ['/article/comments/'];
+
+const MODERATOR_DIFF_READ_PREFIXES = [
+    '/article/query/',
+    '/article/relevant/',
+    '/article/history/',
+    '/paste/query/'
+];
+
+function extractRequestPathname(url: string | undefined): string {
+    if (!url) return '/';
+    const withoutOrigin = url.replace(/^https?:\/\/[^/?#]+/i, '');
+    const pathname = withoutOrigin.split(/[?#]/, 1)[0] || '/';
+    return pathname.startsWith('/') ? pathname : `/${pathname}`;
+}
+
+/**
+ * Determines whether the `Authorization` header should be attached to an outgoing API request.
+ *
+ * Strictly public GET endpoints omit `Authorization` for all users so shared edge caches apply,
+ * while endpoints where moderators/admins can view deleted items only omit `Authorization` once
+ * auth state is hydrated and confirmed below `UserRole.MODERATOR`.
+ */
+export function shouldAttachAuthHeader(
+    method: string | undefined,
+    url: string | undefined,
+    authState: CurrentAuthState,
+    role: number | null | undefined
+): boolean {
+    if ((method || 'get').toUpperCase() !== 'GET') {
+        return true;
+    }
+
+    const pathname = extractRequestPathname(url);
+    if (
+        PUBLIC_UNAUTH_EXACT_PATHS.has(pathname) ||
+        PUBLIC_UNAUTH_PREFIXES.some(prefix => pathname.startsWith(prefix))
+    ) {
+        return false;
+    }
+
+    if (MODERATOR_DIFF_READ_PREFIXES.some(prefix => pathname.startsWith(prefix))) {
+        return !(authState === 'ready' && !hasRole(role, UserRole.MODERATOR));
+    }
+
+    return true;
+}
 
 export const apiFetch = axios.create({
     baseURL: API_BASE_URL,
@@ -10,7 +69,10 @@ export const apiFetch = axios.create({
 });
 
 apiFetch.interceptors.request.use(config => {
-    if (authToken.value) {
+    if (
+        authToken.value &&
+        shouldAttachAuthHeader(config.method, config.url, currentAuthState.value, currentRole.value)
+    ) {
         config.headers['Authorization'] = `Bearer ${authToken.value}`;
     }
 
