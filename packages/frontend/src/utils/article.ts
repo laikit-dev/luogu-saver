@@ -33,6 +33,9 @@ export const extractTocFromElement = (container: ParentNode | null): TocItem[] =
     const stack: { level: number; item: TocItem }[] = [];
 
     headers.forEach((header, index) => {
+        if (header.classList.contains('sr-only') || header.closest('section.footnotes')) {
+            return;
+        }
         const level = parseInt(header.tagName.substring(1), 10);
         const title = getHeadingTitle(header);
 

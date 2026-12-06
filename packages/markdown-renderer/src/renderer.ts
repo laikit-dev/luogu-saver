@@ -883,6 +883,8 @@ function getProcessor() {
 
     const schema: Options = {
         ...defaultSchema,
+        // remark-rehype already prefixes footnote IDs with `user-content-`; avoid double-prefixing.
+        clobberPrefix: '',
         attributes: {
             ...defaultSchema.attributes,
             '*': [],
@@ -916,7 +918,31 @@ function getProcessor() {
                 ['className', /^language-[a-z0-9_+-]+$/i, 'math-inline', 'math-display'],
                 ['dataHighlightLines', HIGHLIGHT_LINES_PATTERN]
             ],
-            table: [...(defaultSchema.attributes?.table || []), ['className', 'cute-table']],
+            table: [
+                ...(defaultSchema.attributes?.table || []),
+                ['className', 'cute-table', 'cute-table-three']
+            ],
+            section: [
+                ...(defaultSchema.attributes?.section || []),
+                ['className', 'footnotes'],
+                'dataFootnotes'
+            ],
+            h2: [
+                ...(defaultSchema.attributes?.h2 || []),
+                ['className', 'sr-only'],
+                ['id', 'footnote-label']
+            ],
+            li: [
+                ...(defaultSchema.attributes?.li || []),
+                ['id', /^(?:user-content-)?fn-[A-Za-z0-9_.-]+$/]
+            ],
+            a: [
+                ...(defaultSchema.attributes?.a || []),
+                ['id', /^(?:user-content-)?fnref-[A-Za-z0-9_.-]+$/],
+                ['className', 'data-footnote-backref'],
+                'dataFootnoteRef',
+                'dataFootnoteBackref'
+            ],
             th: [
                 ...(defaultSchema.attributes?.th || []),
                 'align',
@@ -945,29 +971,45 @@ function getProcessor() {
     const inlineText = (node: any): string =>
         node.value || node.children?.map(inlineText).join('') || '';
 
-    function remarkCustomTransforms() {
-        return (tree: any, file: VFile) => {
-            // 1. Top-level ::cute-table{tuack} markers must be stripped before directives are stringified.
-            const topChildren = tree.children || [];
-            for (let index = 0; index < topChildren.length; index++) {
-                const node = topChildren[index];
-                const next = topChildren[index + 1];
-                if (
-                    node?.type === 'leafDirective' &&
-                    node.name === 'cute-table' &&
-                    node.attributes?.tuack !== undefined &&
-                    next?.type === 'table'
-                ) {
+    const applyCuteTableDirectives = (container: any) => {
+        const children = container?.children;
+        if (!Array.isArray(children)) return;
+        for (let index = 0; index < children.length; index++) {
+            const node = children[index];
+            const next = children[index + 1];
+            if (
+                node?.type === 'leafDirective' &&
+                node.name === 'cute-table' &&
+                next?.type === 'table'
+            ) {
+                const variantClasses =
+                    node.attributes?.tuack !== undefined
+                        ? ['cute-table']
+                        : node.attributes?.three !== undefined
+                          ? ['cute-table', 'cute-table-three']
+                          : null;
+                if (variantClasses) {
                     next.data ||= {};
                     next.data.hProperties ||= {};
-                    const className = next.data.hProperties.className || [];
-                    next.data.hProperties.className = Array.isArray(className)
-                        ? [...className, 'cute-table']
-                        : [className, 'cute-table'].filter(Boolean);
-                    topChildren.splice(index, 1);
+                    const existing = next.data.hProperties.className || [];
+                    const list = Array.isArray(existing) ? existing : [existing].filter(Boolean);
+                    for (const cls of variantClasses) {
+                        if (!list.includes(cls)) list.push(cls);
+                    }
+                    next.data.hProperties.className = list;
+                    children.splice(index, 1);
                     index--;
+                    continue;
                 }
             }
+            applyCuteTableDirectives(node);
+        }
+    };
+
+    function remarkCustomTransforms() {
+        return (tree: any, file: VFile) => {
+            // Strip recognized ::cute-table{tuack|three} markers before generic directives are stringified.
+            applyCuteTableDirectives(tree);
 
             const source = String(file.value || '');
             // 2. Single fused MDAST walk for directives, table merge markers, images, and code meta.
@@ -1362,7 +1404,11 @@ function getProcessor() {
         .use(remarkSmartypants)
         .use(remarkDirective)
         .use(remarkCustomTransforms)
-        .use(remarkRehype, { allowDangerousHtml: true })
+        .use(remarkRehype, {
+            allowDangerousHtml: true,
+            footnoteLabel: '脚注',
+            footnoteBackLabel: '回到正文'
+        })
         .use(rehypeRaw)
         .use(rehypeApplyTableMerges)
         .use(rehypeSanitize, schema)
@@ -1375,6 +1421,12 @@ function getProcessor() {
                 className: ['heading-anchor'],
                 ariaHidden: 'true',
                 tabIndex: -1
+            },
+            test(node) {
+                return !(
+                    Array.isArray(node.properties?.className) &&
+                    node.properties.className.includes('sr-only')
+                );
             }
         })
         .use(rehypeSafeKatex, { strict: 'ignore', output: 'html' })
@@ -1386,9 +1438,12 @@ function getProcessor() {
 
 export default async function renderMarkdown(src: string, options?: RenderMarkdownOptions) {
     if (!src) return '';
+    // Strip leading UTF-8 BOM so AST source offsets stay aligned with `source.slice(...)`.
+    const input = src.charCodeAt(0) === 0xfeff ? src.slice(1) : src;
+    if (!input) return '';
 
     const processor = getProcessor();
-    const { file, tree } = parseMarkdown(processor, src);
+    const { file, tree } = parseMarkdown(processor, input);
     file.data = {
         ...(file.data || {}),
         codeThemes: {

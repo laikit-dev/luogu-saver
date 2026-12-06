@@ -528,3 +528,58 @@ html[data-ui-code-wrap='on'] .md-body pre span.line {
 .md-body table.cute-table td.merge-down {
     border-bottom-color: transparent !important;
 }
+
+.md-body table.cute-table.cute-table-three {
+    border-top: 2px solid var(--ui-text-color);
+    border-bottom: 2px solid var(--ui-text-color);
+    border-inline-style: hidden;
+}
+
+.md-body table.cute-table.cute-table-three > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+    border-right: 0 !important;
+}
+
+.md-body table.cute-table.cute-table-three th {
+    background: transparent;
+    color: var(--ui-text-color);
+    border-top: 0 !important;
+}
+
+.md-body table.cute-table.cute-table-three td {
+    border-top: 0 !important;
+}
+
+.md-body table.cute-table.cute-table-three thead tr:last-child th {
+    border-top: 0 !important;
+    border-bottom: 1px solid var(--ui-text-color) !important;
+}
+
+.md-body table.cute-table.cute-table-three tbody tr:first-child td,
+.md-body table.cute-table.cute-table-three thead + tbody tr:first-child td {
+    border-top: 1px solid var(--ui-text-color) !important;
+}
+
+.md-body .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.md-body section.footnotes {
+    margin-top: 24px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ui-border-color);
+    font-size: 0.92em;
+    color: var(--ui-secondary-text-color);
+}
+
+.md-body section.footnotes ol {
+    margin: 0;
+    padding-left: 1.5em;
+}
