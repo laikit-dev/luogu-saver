@@ -103,81 +103,6 @@ jobs:
                     --cache-control "public, max-age=86400" \
                     --size-only
 
-            - name: Build Domestic Frontend (RainYun ROS)
-              env:
-                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
-                  OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
-                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
-                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
-                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
-              run: |
-                  set -euo pipefail
-                  if [ -z "${OSS_DOMAIN:-}" ] || [ -z "${OSS_BUCKET:-}" ] || [ -z "${OSS_ENDPOINT:-}" ] || [ -z "${OSS_KEY_ID:-}" ] || [ -z "${OSS_KEY_SECRET:-}" ]; then
-                    echo "RainYun ROS secrets not configured; skipping domestic frontend build."
-                    exit 0
-                  fi
-                  VITE_CDN_URL="${OSS_DOMAIN%/}/luogu-saver/" npm run build:app -w @luogu-saver-next/frontend
-                  rm -rf /tmp/frontend-dist-cn
-                  mv packages/frontend/dist /tmp/frontend-dist-cn
-
-            - name: Sync Domestic Assets to RainYun ROS (rclone)
-              env:
-                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
-                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
-                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
-              run: |
-                  set -euo pipefail
-                  if [ ! -d /tmp/frontend-dist-cn ]; then
-                    echo "No domestic frontend bundle; skipping RainYun ROS sync."
-                    exit 0
-                  fi
-
-                  if ! command -v rclone >/dev/null 2>&1; then
-                    sudo apt-get update -qq
-                    sudo apt-get install -y -qq rclone
-                  fi
-
-                  export RCLONE_CONFIG_ROS_TYPE=s3
-                  export RCLONE_CONFIG_ROS_PROVIDER=Other
-                  export RCLONE_CONFIG_ROS_ACCESS_KEY_ID="$OSS_KEY_ID"
-                  export RCLONE_CONFIG_ROS_SECRET_ACCESS_KEY="$OSS_KEY_SECRET"
-                  export RCLONE_CONFIG_ROS_ENDPOINT="$OSS_ENDPOINT"
-                  export RCLONE_CONFIG_ROS_REGION=us-east-1
-                  export RCLONE_CONFIG_ROS_ACL=public-read
-                  export RCLONE_CONFIG_ROS_FORCE_PATH_STYLE=true
-
-                  rm -f /tmp/ros-sync-ok
-                  if rclone copy /tmp/frontend-dist-cn/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
-                    --ignore-existing \
-                    --fast-list \
-                    --transfers 4 \
-                    --checkers 8 \
-                    --retries 10 \
-                    --low-level-retries 20 \
-                    --timeout 30s \
-                    --contimeout 15s \
-                    --s3-no-check-bucket \
-                    --stats=0 \
-                    --header-upload "Cache-Control: public, max-age=31536000, immutable" && \
-                    rclone copy /tmp/frontend-dist-cn "ros:$OSS_BUCKET/luogu-saver" \
-                    --exclude "assets/**" \
-                    --exclude "index.html" \
-                    --size-only \
-                    --transfers 4 \
-                    --retries 10 \
-                    --low-level-retries 20 \
-                    --timeout 30s \
-                    --contimeout 15s \
-                    --s3-no-check-bucket \
-                    --stats=0 \
-                    --header-upload "Cache-Control: public, max-age=86400"; then
-                    touch /tmp/ros-sync-ok
-                  else
-                    echo "::warning::RainYun ROS rclone sync failed; /cn/index.html will fall back to Vercel Edge."
-                  fi
-
             - name: Build Frontend (Vercel)
               env:
                   VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
@@ -189,11 +114,7 @@ jobs:
                   mv /tmp/frontend-dist-vercel/index.html /tmp/frontend-dist-vercel/app.html
                   cp packages/frontend/vercel.cdn.json /tmp/frontend-dist-vercel/vercel.json
                   mkdir -p /tmp/frontend-dist-vercel/cn /tmp/frontend-dist-vercel/r2
-                  if [ -f /tmp/ros-sync-ok ] && [ -f /tmp/frontend-dist-cn/index.html ]; then
-                    cp /tmp/frontend-dist-cn/index.html /tmp/frontend-dist-vercel/cn/index.html
-                  else
-                    cp /tmp/frontend-dist-vercel/app.html /tmp/frontend-dist-vercel/cn/index.html
-                  fi
+                  cp /tmp/frontend-dist-vercel/app.html /tmp/frontend-dist-vercel/cn/index.html
                   if [ -f /tmp/frontend-dist-global/index.html ]; then
                     cp /tmp/frontend-dist-global/index.html /tmp/frontend-dist-vercel/r2/index.html
                   else
@@ -319,3 +240,92 @@ jobs:
                   pm2 save
                   rm -rf "$PREVIOUS_DIR"
                   REMOTE_SCRIPT
+
+            - name: Build Domestic Frontend (RainYun ROS)
+              env:
+                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
+                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${OSS_DOMAIN:-}" ] || [ -z "${OSS_BUCKET:-}" ] || [ -z "${OSS_ENDPOINT:-}" ] || [ -z "${OSS_KEY_ID:-}" ] || [ -z "${OSS_KEY_SECRET:-}" ]; then
+                    echo "RainYun ROS secrets not configured; skipping domestic frontend build."
+                    exit 0
+                  fi
+                  VITE_CDN_URL="${OSS_DOMAIN%/}/luogu-saver/" npm run build:app -w @luogu-saver-next/frontend
+                  rm -rf /tmp/frontend-dist-cn
+                  mv packages/frontend/dist /tmp/frontend-dist-cn
+
+            - name: Sync Domestic Assets to RainYun ROS (rclone)
+              env:
+                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+              run: |
+                  set -euo pipefail
+                  if [ ! -d /tmp/frontend-dist-cn ]; then
+                    echo "No domestic frontend bundle; skipping RainYun ROS sync."
+                    exit 0
+                  fi
+
+                  if ! command -v rclone >/dev/null 2>&1; then
+                    sudo apt-get update -qq
+                    sudo apt-get install -y -qq rclone
+                  fi
+
+                  export RCLONE_CONFIG_ROS_TYPE=s3
+                  export RCLONE_CONFIG_ROS_PROVIDER=Other
+                  export RCLONE_CONFIG_ROS_ACCESS_KEY_ID="$OSS_KEY_ID"
+                  export RCLONE_CONFIG_ROS_SECRET_ACCESS_KEY="$OSS_KEY_SECRET"
+                  export RCLONE_CONFIG_ROS_ENDPOINT="$OSS_ENDPOINT"
+                  export RCLONE_CONFIG_ROS_REGION=us-east-1
+                  export RCLONE_CONFIG_ROS_ACL=public-read
+                  export RCLONE_CONFIG_ROS_FORCE_PATH_STYLE=true
+
+                  rm -f /tmp/ros-sync-ok
+                  if rclone copy /tmp/frontend-dist-cn/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
+                    --ignore-existing \
+                    --fast-list \
+                    --transfers 4 \
+                    --checkers 8 \
+                    --retries 10 \
+                    --low-level-retries 20 \
+                    --timeout 30s \
+                    --contimeout 15s \
+                    --s3-no-check-bucket \
+                    --stats=0 \
+                    --header-upload "Cache-Control: public, max-age=31536000, immutable" && \
+                    rclone copy /tmp/frontend-dist-cn "ros:$OSS_BUCKET/luogu-saver" \
+                    --exclude "assets/**" \
+                    --exclude "index.html" \
+                    --size-only \
+                    --transfers 4 \
+                    --retries 10 \
+                    --low-level-retries 20 \
+                    --timeout 30s \
+                    --contimeout 15s \
+                    --s3-no-check-bucket \
+                    --stats=0 \
+                    --header-upload "Cache-Control: public, max-age=86400"; then
+                    touch /tmp/ros-sync-ok
+                  else
+                    echo "::warning::RainYun ROS rclone sync failed; /cn/index.html will fall back to Vercel Edge."
+                  fi
+
+            - name: Activate RainYun ROS Entry on Vercel
+              env:
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+              run: |
+                  set -euo pipefail
+                  if [ -f /tmp/ros-sync-ok ] && [ -f /tmp/frontend-dist-cn/index.html ]; then
+                    cp /tmp/frontend-dist-cn/index.html /tmp/frontend-dist-vercel/cn/index.html
+                    (cd /tmp/frontend-dist-vercel && npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN")
+                  else
+                    echo "RainYun ROS sync skipped or failed; /cn/index.html remains on Vercel Edge."
+                  fi
