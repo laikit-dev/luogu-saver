@@ -1,0 +1,294 @@
+name: Sync RainYun ROS
+permissions:
+    contents: read
+
+on:
+    workflow_run:
+        workflows:
+            - Auto Deploy with OSS
+        types:
+            - completed
+        branches:
+            - master
+    workflow_dispatch:
+
+concurrency:
+    group: production-ros-sync
+    cancel-in-progress: true
+
+jobs:
+    sync-ros:
+        runs-on: ubuntu-latest
+        environment: production
+        timeout-minutes: 15
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v6.0.1
+              with:
+                  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+            - name: Setup Node
+              uses: actions/setup-node@v6.1.0
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Validate ROS & Vercel configuration
+              id: config
+              env:
+                  BACKEND_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
+                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${OSS_DOMAIN:-}" ] || [ -z "${OSS_BUCKET:-}" ] || [ -z "${OSS_ENDPOINT:-}" ] || [ -z "${OSS_KEY_ID:-}" ] || [ -z "${OSS_KEY_SECRET:-}" ]; then
+                    echo "RainYun ROS secrets not configured; skipping ROS sync."
+                    echo "enabled=false" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+                  test -n "$BACKEND_API_URL"
+                  test -n "$VERCEL_TOKEN"
+                  test -n "$VERCEL_ORG_ID"
+                  test -n "$VERCEL_PROJECT_ID"
+                  echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+            - name: Install Dependencies
+              if: steps.config.outputs.enabled == 'true'
+              run: npm ci
+
+            - name: Build Markdown Renderer
+              if: steps.config.outputs.enabled == 'true'
+              run: npm run build -w @luogu-saver-next/markdown-renderer
+
+            - name: Build Frontend Bundles (R2, Vercel, RainYun ROS)
+              if: steps.config.outputs.enabled == 'true'
+              env:
+                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  R2_DOMAIN: ${{ secrets.R2_DOMAIN }}
+                  OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
+              run: |
+                  set -euo pipefail
+
+                  if [ -n "${R2_DOMAIN:-}" ]; then
+                    VITE_CDN_URL="${R2_DOMAIN}/luogu-saver/" npm run build:app -w @luogu-saver-next/frontend
+                    rm -rf /tmp/frontend-dist-global
+                    mv packages/frontend/dist /tmp/frontend-dist-global
+                  fi
+
+                  npm run build:app -w @luogu-saver-next/frontend
+                  rm -rf /tmp/frontend-dist-vercel
+                  mv packages/frontend/dist /tmp/frontend-dist-vercel
+                  mv /tmp/frontend-dist-vercel/index.html /tmp/frontend-dist-vercel/app.html
+                  cp packages/frontend/vercel.cdn.json /tmp/frontend-dist-vercel/vercel.json
+                  mkdir -p /tmp/frontend-dist-vercel/cn /tmp/frontend-dist-vercel/r2
+                  if [ -f /tmp/frontend-dist-global/index.html ]; then
+                    cp /tmp/frontend-dist-global/index.html /tmp/frontend-dist-vercel/r2/index.html
+                  else
+                    cp /tmp/frontend-dist-vercel/app.html /tmp/frontend-dist-vercel/r2/index.html
+                  fi
+
+                  VITE_CDN_URL="${OSS_DOMAIN%/}/luogu-saver/" npm run build:app -w @luogu-saver-next/frontend
+                  rm -rf /tmp/frontend-dist-cn
+                  mv packages/frontend/dist /tmp/frontend-dist-cn
+
+            - name: Ensure sshpass is installed
+              if: steps.config.outputs.enabled == 'true'
+              run: |
+                  if ! command -v sshpass >/dev/null 2>&1; then
+                    sudo apt-get update -qq
+                    sudo apt-get install -y -qq sshpass
+                  fi
+
+            - name: Sync Domestic Assets to RainYun ROS
+              if: steps.config.outputs.enabled == 'true'
+              env:
+                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+                  ROS_RELAY_HOST: ${{ secrets.ROS_RELAY_HOST }}
+                  ROS_RELAY_PASSWORD: ${{ secrets.ROS_RELAY_PASSWORD }}
+                  ROS_RELAY_SSH_KEY: ${{ secrets.ROS_RELAY_SSH_KEY }}
+                  ROS_RELAY_USER: ${{ secrets.ROS_RELAY_USER }}
+                  ROS_RELAY_PORT: ${{ secrets.ROS_RELAY_PORT }}
+                  ROS_RELAY_OSS_ENDPOINT: ${{ secrets.ROS_RELAY_OSS_ENDPOINT }}
+              run: |
+                  set -euo pipefail
+
+                  TARGET_ENDPOINT="${ROS_RELAY_OSS_ENDPOINT:-$OSS_ENDPOINT}"
+
+                  if [ -n "${ROS_RELAY_HOST:-}" ]; then
+                    RELAY_USER="${ROS_RELAY_USER:-root}"
+                    RELAY_PORT="${ROS_RELAY_PORT:-22}"
+                    CTRL_SOCK="/tmp/ssh-ros-relay.sock"
+                    KEY_FILE=""
+
+                    SSH_BASE_OPTS=(
+                      -p "$RELAY_PORT"
+                      -o StrictHostKeyChecking=no
+                      -o UserKnownHostsFile=/dev/null
+                      -o ConnectTimeout=30
+                      -o ServerAliveInterval=15
+                      -o ServerAliveCountMax=6
+                      -o TCPKeepAlive=yes
+                    )
+
+                    cleanup() {
+                      ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" -O exit "${RELAY_USER}@${ROS_RELAY_HOST}" >/dev/null 2>&1 || true
+                      rm -f "$CTRL_SOCK"
+                      if [ -n "$KEY_FILE" ] && [ -f "$KEY_FILE" ]; then
+                        rm -f "$KEY_FILE"
+                      fi
+                    }
+                    trap cleanup EXIT
+
+                    if [ -n "${ROS_RELAY_SSH_KEY:-}" ]; then
+                      KEY_FILE=$(mktemp /tmp/ros-relay-key.XXXXXX)
+                      printf '%s\n' "$ROS_RELAY_SSH_KEY" > "$KEY_FILE"
+                      chmod 600 "$KEY_FILE"
+                      SSH_AUTH_CMD=(ssh -i "$KEY_FILE" "${SSH_BASE_OPTS[@]}")
+                    elif [ -n "${ROS_RELAY_PASSWORD:-}" ]; then
+                      export SSHPASS="$ROS_RELAY_PASSWORD"
+                      SSH_AUTH_CMD=(sshpass -e ssh "${SSH_BASE_OPTS[@]}")
+                    else
+                      echo "ROS_RELAY_HOST is set, but neither ROS_RELAY_SSH_KEY nor ROS_RELAY_PASSWORD is configured." >&2
+                      exit 1
+                    fi
+
+                    for attempt in 1 2 3; do
+                      if "${SSH_AUTH_CMD[@]}" \
+                        -o ControlMaster=auto \
+                        -o ControlPath="$CTRL_SOCK" \
+                        -o ControlPersist=180 \
+                        "${RELAY_USER}@${ROS_RELAY_HOST}" true; then
+                        break
+                      fi
+                      if [ "$attempt" -eq 3 ]; then
+                        echo "Failed to connect to ROS relay ${ROS_RELAY_HOST}:${RELAY_PORT} after 3 attempts." >&2
+                        exit 1
+                      fi
+                      delay=$((attempt * 10))
+                      echo "SSH connect failed (attempt $attempt), retrying in ${delay}s..." >&2
+                      sleep "$delay"
+                    done
+
+                    echo "Streaming RainYun ROS bundle to relay (${RELAY_USER}@${ROS_RELAY_HOST}:${RELAY_PORT})..."
+                    tar -czf - -C /tmp/frontend-dist-cn . | ssh "${SSH_BASE_OPTS[@]}" \
+                      -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" \
+                      'set -eu; rm -rf /tmp/luogu-saver-ros-sync && mkdir -p /tmp/luogu-saver-ros-sync && tar -xzf - -C /tmp/luogu-saver-ros-sync'
+
+                    echo "Running rclone on domestic relay against ${TARGET_ENDPOINT}..."
+                    {
+                      printf 'export RCLONE_CONFIG_ROS_TYPE=%q\n' 's3'
+                      printf 'export RCLONE_CONFIG_ROS_PROVIDER=%q\n' 'Other'
+                      printf 'export RCLONE_CONFIG_ROS_ACCESS_KEY_ID=%q\n' "$OSS_KEY_ID"
+                      printf 'export RCLONE_CONFIG_ROS_SECRET_ACCESS_KEY=%q\n' "$OSS_KEY_SECRET"
+                      printf 'export RCLONE_CONFIG_ROS_ENDPOINT=%q\n' "$TARGET_ENDPOINT"
+                      printf 'export RCLONE_CONFIG_ROS_REGION=%q\n' 'us-east-1'
+                      printf 'export RCLONE_CONFIG_ROS_ACL=%q\n' 'public-read'
+                      printf 'export RCLONE_CONFIG_ROS_FORCE_PATH_STYLE=%q\n' 'true'
+                      printf 'export OSS_BUCKET=%q\n' "$OSS_BUCKET"
+                      cat <<'REMOTE_SCRIPT'
+                  set -euo pipefail
+                  trap 'rm -rf /tmp/luogu-saver-ros-sync' EXIT
+
+                  if ! command -v rclone >/dev/null 2>&1; then
+                    if [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
+                      apt-get update -qq
+                      apt-get install -y -qq rclone
+                    else
+                      echo "rclone is required on the domestic relay host when running as non-root or non-Debian." >&2
+                      exit 1
+                    fi
+                  fi
+
+                  timeout 300 rclone copy /tmp/luogu-saver-ros-sync/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
+                    --ignore-existing \
+                    --no-traverse \
+                    --transfers 12 \
+                    --checkers 12 \
+                    --retries 5 \
+                    --low-level-retries 10 \
+                    --timeout 20s \
+                    --contimeout 10s \
+                    --s3-no-check-bucket \
+                    --stats 15s \
+                    --stats-one-line \
+                    --header-upload "Cache-Control: public, max-age=31536000, immutable"
+
+                  timeout 120 rclone copy /tmp/luogu-saver-ros-sync "ros:$OSS_BUCKET/luogu-saver" \
+                    --exclude "assets/**" \
+                    --exclude "index.html" \
+                    --size-only \
+                    --no-traverse \
+                    --transfers 8 \
+                    --retries 5 \
+                    --low-level-retries 10 \
+                    --timeout 20s \
+                    --contimeout 10s \
+                    --s3-no-check-bucket \
+                    --stats=0 \
+                    --header-upload "Cache-Control: public, max-age=86400"
+                  REMOTE_SCRIPT
+                    } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" 'bash -s'
+                  else
+                    if ! command -v rclone >/dev/null 2>&1; then
+                      sudo apt-get update -qq
+                      sudo apt-get install -y -qq rclone
+                    fi
+
+                    export RCLONE_CONFIG_ROS_TYPE=s3
+                    export RCLONE_CONFIG_ROS_PROVIDER=Other
+                    export RCLONE_CONFIG_ROS_ACCESS_KEY_ID="$OSS_KEY_ID"
+                    export RCLONE_CONFIG_ROS_SECRET_ACCESS_KEY="$OSS_KEY_SECRET"
+                    export RCLONE_CONFIG_ROS_ENDPOINT="$TARGET_ENDPOINT"
+                    export RCLONE_CONFIG_ROS_REGION=us-east-1
+                    export RCLONE_CONFIG_ROS_ACL=public-read
+                    export RCLONE_CONFIG_ROS_FORCE_PATH_STYLE=true
+
+                    timeout 300 rclone copy /tmp/frontend-dist-cn/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
+                      --ignore-existing \
+                      --no-traverse \
+                      --transfers 12 \
+                      --checkers 12 \
+                      --retries 3 \
+                      --low-level-retries 5 \
+                      --timeout 15s \
+                      --contimeout 10s \
+                      --s3-no-check-bucket \
+                      --stats 15s \
+                      --stats-one-line \
+                      --header-upload "Cache-Control: public, max-age=31536000, immutable"
+
+                    timeout 120 rclone copy /tmp/frontend-dist-cn "ros:$OSS_BUCKET/luogu-saver" \
+                      --exclude "assets/**" \
+                      --exclude "index.html" \
+                      --size-only \
+                      --no-traverse \
+                      --transfers 8 \
+                      --retries 3 \
+                      --low-level-retries 5 \
+                      --timeout 15s \
+                      --contimeout 10s \
+                      --s3-no-check-bucket \
+                      --stats=0 \
+                      --header-upload "Cache-Control: public, max-age=86400"
+                  fi
+
+            - name: Activate RainYun ROS Entry on Vercel
+              if: steps.config.outputs.enabled == 'true'
+              env:
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+              run: |
+                  set -euo pipefail
+                  cp /tmp/frontend-dist-cn/index.html /tmp/frontend-dist-vercel/cn/index.html
+                  (cd /tmp/frontend-dist-vercel && npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN")
