@@ -111,6 +111,38 @@ jobs:
                     --cache-control "public, max-age=86400" \
                     --size-only
 
+            - name: Build Overseas Frontend (Vercel)
+              env:
+                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  VERCEL_CDN_DOMAIN: ${{ secrets.VERCEL_CDN_DOMAIN }}
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${VERCEL_CDN_DOMAIN:-}" ] || [ -z "${VERCEL_TOKEN:-}" ] || [ -z "${VERCEL_ORG_ID:-}" ] || [ -z "${VERCEL_PROJECT_ID:-}" ]; then
+                    echo "Vercel secrets not configured; skipping overseas Vercel frontend build."
+                    exit 0
+                  fi
+                  VERCEL_BASE="${VERCEL_CDN_DOMAIN%/}/"
+                  VITE_CDN_URL="$VERCEL_BASE" npm run build:app -w @luogu-saver-next/frontend
+                  rm -rf /tmp/frontend-dist-vercel
+                  mv packages/frontend/dist /tmp/frontend-dist-vercel
+                  cp packages/frontend/vercel.cdn.json /tmp/frontend-dist-vercel/vercel.json
+
+            - name: Deploy Overseas Assets to Vercel
+              env:
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+              run: |
+                  set -euo pipefail
+                  if [ ! -d /tmp/frontend-dist-vercel ]; then
+                    echo "No overseas Vercel frontend bundle; skipping Vercel deploy."
+                    exit 0
+                  fi
+                  (cd /tmp/frontend-dist-vercel && npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN")
+
             - name: Build Frontend
               run: npm run build:app -w @luogu-saver-next/frontend
               env:
@@ -274,6 +306,13 @@ jobs:
                     ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" \
                       'set -eu; mkdir -p /opt/luogu-saver-frontend/global && cat > /opt/luogu-saver-frontend/global/.index.html.tmp && mv -f /opt/luogu-saver-frontend/global/.index.html.tmp /opt/luogu-saver-frontend/global/index.html' \
                       < /tmp/frontend-dist-global/index.html
+                  fi
+
+                  if [ -f /tmp/frontend-dist-vercel/index.html ]; then
+                    echo "Uploading Vercel index.html over multiplexed SSH..."
+                    ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" \
+                      'set -eu; mkdir -p /opt/luogu-saver-frontend/vercel && cat > /opt/luogu-saver-frontend/vercel/.index.html.tmp && mv -f /opt/luogu-saver-frontend/vercel/.index.html.tmp /opt/luogu-saver-frontend/vercel/index.html' \
+                      < /tmp/frontend-dist-vercel/index.html
                   fi
 
             - name: Deploy Backend

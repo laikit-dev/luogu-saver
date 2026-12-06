@@ -5,6 +5,7 @@ import { X, Zap } from 'lucide-vue-next';
 import {
     dismissCdnSuggestion,
     evaluateCdnSwitchRecommendation,
+    getCdnNodeShortLabel,
     probeCdnLatencies,
     readCdnProbeState,
     recordCdnProbeRun,
@@ -40,7 +41,7 @@ let probeInFlight = false;
 const promptMessage = computed(() => {
     const rec = recommendation.value;
     if (!rec) return '';
-    const targetName = rec.recommended === 'global' ? '海外' : '国内';
+    const targetName = getCdnNodeShortLabel(rec.recommended);
     if (rec.currentMs === null) {
         return `当前节点响应超时，${targetName}节点更快（${rec.recommendedMs}ms）`;
     }
