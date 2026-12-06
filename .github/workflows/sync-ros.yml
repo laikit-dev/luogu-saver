@@ -20,7 +20,7 @@ jobs:
     sync-ros:
         runs-on: ubuntu-latest
         environment: production
-        timeout-minutes: 20
+        timeout-minutes: 30
         if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
         steps:
             - name: Checkout
@@ -206,7 +206,7 @@ jobs:
                       exit 1
                     fi
                   fi
-                  timeout 600 rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" \
+                  timeout 1200 rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" \
                     --files-only \
                     --fast-list \
                     --s3-no-check-bucket \
