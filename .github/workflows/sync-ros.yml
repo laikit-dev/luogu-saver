@@ -20,7 +20,7 @@ jobs:
     sync-ros:
         runs-on: ubuntu-latest
         environment: production
-        timeout-minutes: 30
+        timeout-minutes: 15
         if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
         steps:
             - name: Checkout
@@ -109,6 +109,7 @@ jobs:
             - name: Sync Domestic Assets to RainYun ROS
               if: steps.config.outputs.enabled == 'true'
               env:
+                  OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
                   OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
                   OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
                   OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
@@ -191,41 +192,36 @@ jobs:
                       printf 'export OSS_BUCKET=%q\n' "$OSS_BUCKET"
                     }
 
-                    echo "Fetching existing RainYun ROS asset list via domestic relay (${RELAY_USER}@${ROS_RELAY_HOST}:${RELAY_PORT})..."
-                    {
-                      emit_rclone_env
-                      cat <<'REMOTE_LIST'
-                  set -euo pipefail
-                  if ! command -v rclone >/dev/null 2>&1; then
-                    if [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
-                      export DEBIAN_FRONTEND=noninteractive
-                      apt-get update -qq >&2
-                      apt-get install -y -qq rclone >&2
-                    else
-                      echo "rclone is required on the domestic relay host when running as non-root or non-Debian." >&2
-                      exit 1
-                    fi
-                  fi
-                  timeout 1200 rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" \
-                    --files-only \
-                    --fast-list \
-                    --s3-no-check-bucket \
-                    --timeout 30s \
-                    --contimeout 15s \
-                    --retries 5 \
-                    --low-level-retries 10 \
-                    --log-level NOTICE
-                  REMOTE_LIST
-                    } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" 'bash -s' | LC_ALL=C sort -u > /tmp/ros-existing-assets.txt
-
+                    ASSET_BASE_URL="${OSS_DOMAIN%/}/luogu-saver/assets"
                     (cd /tmp/frontend-dist-cn/assets && find . -maxdepth 1 -type f -printf '%f\n') | LC_ALL=C sort -u > /tmp/local-assets.txt
-                    comm -23 /tmp/local-assets.txt /tmp/ros-existing-assets.txt | sed 's|^|assets/|' > /tmp/delta-files.txt
+
+                    echo "Uploading asset list to domestic relay and probing missing files via HTTP/1.1 HEAD (${ASSET_BASE_URL})..."
+                    ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" \
+                      'cat > /tmp/luogu-saver-local-assets.txt' < /tmp/local-assets.txt
+
+                    {
+                      printf 'export ASSET_BASE_URL=%q\n' "$ASSET_BASE_URL"
+                      cat <<'REMOTE_PROBE'
+                  set -euo pipefail
+                  trap 'rm -f /tmp/luogu-saver-local-assets.txt' EXIT
+                  if ! command -v curl >/dev/null 2>&1; then
+                    cat /tmp/luogu-saver-local-assets.txt
+                    exit 0
+                  fi
+                  timeout 120 xargs -r -P 24 -n 1 sh -c '
+                    code=$(curl --http1.1 -s -o /dev/null -w "%{http_code}" -I --connect-timeout 5 --max-time 10 "$1/$2" || echo 000)
+                    [ "$code" = "200" ] || printf "%s\n" "$2"
+                  ' _ "$ASSET_BASE_URL" < /tmp/luogu-saver-local-assets.txt
+                  REMOTE_PROBE
+                    } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" 'bash -s' | LC_ALL=C sort -u > /tmp/missing-assets.txt
+
+                    sed 's|^|assets/|' /tmp/missing-assets.txt > /tmp/delta-files.txt
                     (cd /tmp/frontend-dist-cn && find . -type f ! -path './assets/*' ! -path './index.html' -printf '%P\n') | LC_ALL=C sort -u >> /tmp/delta-files.txt
 
                     LOCAL_ASSET_COUNT=$(wc -l < /tmp/local-assets.txt)
-                    REMOTE_ASSET_COUNT=$(wc -l < /tmp/ros-existing-assets.txt)
+                    MISSING_ASSET_COUNT=$(wc -l < /tmp/missing-assets.txt)
                     DELTA_COUNT=$(wc -l < /tmp/delta-files.txt)
-                    echo "ROS assets inventory: local=${LOCAL_ASSET_COUNT}, remote=${REMOTE_ASSET_COUNT}, delta_files=${DELTA_COUNT}"
+                    echo "ROS assets inventory: local=${LOCAL_ASSET_COUNT}, missing_assets=${MISSING_ASSET_COUNT}, delta_files=${DELTA_COUNT}"
 
                     if [ "$DELTA_COUNT" -eq 0 ]; then
                       echo "All RainYun ROS assets are already present; skipping relay upload."
@@ -246,10 +242,22 @@ jobs:
                   set -euo pipefail
                   trap 'rm -rf /tmp/luogu-saver-ros-sync' EXIT
 
+                  if ! command -v rclone >/dev/null 2>&1; then
+                    if [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
+                      export DEBIAN_FRONTEND=noninteractive
+                      apt-get update -qq
+                      apt-get install -y -qq rclone
+                    else
+                      echo "rclone is required on the domestic relay host when running as non-root or non-Debian." >&2
+                      exit 1
+                    fi
+                  fi
+
                   if [ -d /tmp/luogu-saver-ros-sync/assets ]; then
                     timeout 300 rclone copy /tmp/luogu-saver-ros-sync/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
                       --ignore-existing \
                       --no-traverse \
+                      --disable-http2 \
                       --transfers 12 \
                       --checkers 12 \
                       --retries 5 \
@@ -267,6 +275,7 @@ jobs:
                     --exclude "index.html" \
                     --size-only \
                     --no-traverse \
+                    --disable-http2 \
                     --transfers 8 \
                     --retries 5 \
                     --low-level-retries 10 \
@@ -295,6 +304,7 @@ jobs:
                     timeout 300 rclone copy /tmp/frontend-dist-cn/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
                       --ignore-existing \
                       --no-traverse \
+                      --disable-http2 \
                       --transfers 12 \
                       --checkers 12 \
                       --retries 3 \
@@ -311,6 +321,7 @@ jobs:
                       --exclude "index.html" \
                       --size-only \
                       --no-traverse \
+                      --disable-http2 \
                       --transfers 8 \
                       --retries 3 \
                       --low-level-retries 5 \
