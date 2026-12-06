@@ -28,27 +28,19 @@ jobs:
 
             - name: Validate deployment configuration
               env:
-                  SERVER_A_HOST: ${{ secrets.SERVER_A_HOST }}
-                  SERVER_A_PASSWORD: ${{ secrets.SERVER_A_PASSWORD }}
                   SERVER_B_HOST: ${{ secrets.SERVER_B_HOST }}
                   SERVER_B_PASSWORD: ${{ secrets.SERVER_B_PASSWORD }}
-                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
-                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-                  OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
-                  OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
-                  OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
                   BACKEND_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
               run: |
-                  test -n "$SERVER_A_HOST"
-                  test -n "$SERVER_A_PASSWORD"
                   test -n "$SERVER_B_HOST"
                   test -n "$SERVER_B_PASSWORD"
-                  test -n "$OSS_ENDPOINT"
-                  test -n "$OSS_BUCKET"
-                  test -n "$OSS_DOMAIN"
-                  test -n "$OSS_KEY_ID"
-                  test -n "$OSS_KEY_SECRET"
                   test -n "$BACKEND_API_URL"
+                  test -n "$VERCEL_TOKEN"
+                  test -n "$VERCEL_ORG_ID"
+                  test -n "$VERCEL_PROJECT_ID"
 
             - name: Install Dependencies
               run: npm ci
@@ -111,43 +103,28 @@ jobs:
                     --cache-control "public, max-age=86400" \
                     --size-only
 
-            - name: Build Overseas Frontend (Vercel)
+            - name: Build Frontend (Vercel)
               env:
                   VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
-                  VERCEL_CDN_DOMAIN: ${{ secrets.VERCEL_CDN_DOMAIN }}
-                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-                  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-                  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
               run: |
                   set -euo pipefail
-                  if [ -z "${VERCEL_CDN_DOMAIN:-}" ] || [ -z "${VERCEL_TOKEN:-}" ] || [ -z "${VERCEL_ORG_ID:-}" ] || [ -z "${VERCEL_PROJECT_ID:-}" ]; then
-                    echo "Vercel secrets not configured; skipping overseas Vercel frontend build."
-                    exit 0
-                  fi
-                  VERCEL_BASE="${VERCEL_CDN_DOMAIN%/}/"
-                  VITE_CDN_URL="$VERCEL_BASE" npm run build:app -w @luogu-saver-next/frontend
+                  npm run build:app -w @luogu-saver-next/frontend
                   rm -rf /tmp/frontend-dist-vercel
                   mv packages/frontend/dist /tmp/frontend-dist-vercel
                   cp packages/frontend/vercel.cdn.json /tmp/frontend-dist-vercel/vercel.json
+                  if [ -f /tmp/frontend-dist-global/index.html ]; then
+                    mkdir -p /tmp/frontend-dist-vercel/r2
+                    cp /tmp/frontend-dist-global/index.html /tmp/frontend-dist-vercel/r2/index.html
+                  fi
 
-            - name: Deploy Overseas Assets to Vercel
+            - name: Deploy Frontend to Vercel
               env:
                   VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
                   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
                   VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
               run: |
                   set -euo pipefail
-                  if [ ! -d /tmp/frontend-dist-vercel ]; then
-                    echo "No overseas Vercel frontend bundle; skipping Vercel deploy."
-                    exit 0
-                  fi
                   (cd /tmp/frontend-dist-vercel && npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN")
-
-            - name: Build Frontend
-              run: npm run build:app -w @luogu-saver-next/frontend
-              env:
-                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
-                  VITE_CDN_URL: ${{ secrets.OSS_DOMAIN }}/luogu-saver/
 
             - name: Build Backend
               run: npm run build -w @luogu-saver-next/backend
@@ -157,162 +134,6 @@ jobs:
                   if ! command -v sshpass >/dev/null 2>&1; then
                     sudo apt-get update -qq
                     sudo apt-get install -y -qq sshpass
-                  fi
-
-            - name: Deploy Frontend and Sync Assets to S3
-              timeout-minutes: 15
-              env:
-                  SERVER_A_HOST: ${{ secrets.SERVER_A_HOST }}
-                  SSHPASS: ${{ secrets.SERVER_A_PASSWORD }}
-                  AWS_ACCESS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
-                  AWS_SECRET_ACCESS_KEY: ${{ secrets.OSS_KEY_SECRET }}
-                  AWS_DEFAULT_REGION: us-east-1
-                  AWS_MAX_ATTEMPTS: '8'
-                  AWS_RETRY_MODE: adaptive
-                  OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
-                  OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-              run: |
-                  set -euo pipefail
-
-                  CTRL_SOCK="/tmp/ssh-deploy-a.sock"
-                  SSH_BASE_OPTS=(
-                    -o StrictHostKeyChecking=no
-                    -o UserKnownHostsFile=/dev/null
-                    -o ConnectTimeout=30
-                    -o ServerAliveInterval=15
-                    -o ServerAliveCountMax=6
-                    -o TCPKeepAlive=yes
-                  )
-
-                  cleanup() {
-                    ssh -S "$CTRL_SOCK" -O exit "root@$SERVER_A_HOST" >/dev/null 2>&1 || true
-                    rm -f "$CTRL_SOCK"
-                  }
-                  trap cleanup EXIT
-
-                  # Open one persistent multiplexed SSH connection with retry/backoff to avoid
-                  # triggering SSH connection rate limits on the remote host.
-                  for attempt in 1 2 3 4; do
-                    if sshpass -e ssh "${SSH_BASE_OPTS[@]}" \
-                      -o ControlMaster=auto \
-                      -o ControlPath="$CTRL_SOCK" \
-                      -o ControlPersist=300 \
-                      "root@$SERVER_A_HOST" true; then
-                      break
-                    fi
-                    if [ "$attempt" -eq 4 ]; then
-                      echo "Failed to connect to SERVER_A after 4 attempts" >&2
-                      exit 1
-                    fi
-                    delay=$((attempt * 10))
-                    echo "SSH connect to SERVER_A failed (attempt $attempt), retrying in ${delay}s..." >&2
-                    sleep "$delay"
-                  done
-
-                  echo "Streaming frontend bundle over multiplexed SSH..."
-                  tar -czf - -C packages/frontend/dist . | ssh "${SSH_BASE_OPTS[@]}" \
-                    -S "$CTRL_SOCK" "root@$SERVER_A_HOST" \
-                    'set -eu; rm -rf /opt/luogu-saver-frontend-next && mkdir -p /opt/luogu-saver-frontend-next && tar -xzf - -C /opt/luogu-saver-frontend-next'
-
-                  echo "Syncing assets to OSS and cutting over frontend..."
-                  {
-                    printf 'export AWS_ACCESS_KEY_ID=%q\n' "$AWS_ACCESS_KEY_ID"
-                    printf 'export AWS_SECRET_ACCESS_KEY=%q\n' "$AWS_SECRET_ACCESS_KEY"
-                    printf 'export AWS_DEFAULT_REGION=%q\n' "$AWS_DEFAULT_REGION"
-                    printf 'export AWS_MAX_ATTEMPTS=%q\n' "$AWS_MAX_ATTEMPTS"
-                    printf 'export AWS_RETRY_MODE=%q\n' "$AWS_RETRY_MODE"
-                    printf 'export OSS_ENDPOINT=%q\n' "$OSS_ENDPOINT"
-                    printf 'export OSS_BUCKET=%q\n' "$OSS_BUCKET"
-                    cat <<'REMOTE_SCRIPT'
-                  set -eu
-                  export PATH="/usr/local/bin:$PATH"
-
-                  if ! command -v aws >/dev/null 2>&1 || ! aws --version 2>&1 | grep -q '^aws-cli/2\.'; then
-                    if ! command -v curl >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
-                      if command -v apt-get >/dev/null 2>&1; then
-                        apt-get update -qq && apt-get install -y -qq curl unzip
-                      elif command -v dnf >/dev/null 2>&1; then
-                        dnf install -y -q curl unzip
-                      elif command -v yum >/dev/null 2>&1; then
-                        yum install -y -q curl unzip
-                      elif command -v apk >/dev/null 2>&1; then
-                        apk add --no-cache curl unzip
-                      else
-                        echo "curl and unzip are required to install AWS CLI v2" >&2
-                        exit 1
-                      fi
-                    fi
-
-                    ARCH=$(uname -m)
-                    TMP_DIR=$(mktemp -d)
-                    trap 'rm -rf "$TMP_DIR"' EXIT
-                    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${ARCH}.zip" -o "$TMP_DIR/awscliv2.zip"
-                    unzip -q "$TMP_DIR/awscliv2.zip" -d "$TMP_DIR"
-                    "$TMP_DIR/aws/install" --update
-                    rm -rf "$TMP_DIR"
-                    trap - EXIT
-                  fi
-
-                  aws configure set default.s3.max_concurrent_requests 2
-                  aws configure set default.s3.multipart_threshold 64MB
-
-                  retry_s3() {
-                    attempt=1
-                    while [ "$attempt" -le 3 ]; do
-                      if "$@"; then
-                        return 0
-                      fi
-                      if [ "$attempt" -eq 3 ]; then
-                        return 1
-                      fi
-                      delay=$((attempt * 10))
-                      echo "S3 sync failed (attempt $attempt), retrying in ${delay}s..." >&2
-                      sleep "$delay"
-                      attempt=$((attempt + 1))
-                    done
-                  }
-
-                  NEXT_DIR=/opt/luogu-saver-frontend-next
-                  LIVE_DIR=/opt/luogu-saver-frontend
-
-                  retry_s3 aws s3 sync "$NEXT_DIR/assets" "s3://$OSS_BUCKET/luogu-saver/assets/" \
-                    --endpoint-url "$OSS_ENDPOINT" \
-                    --acl public-read \
-                    --cache-control "public, max-age=31536000, immutable" \
-                    --size-only
-
-                  retry_s3 aws s3 sync "$NEXT_DIR" "s3://$OSS_BUCKET/luogu-saver/" \
-                    --endpoint-url "$OSS_ENDPOINT" \
-                    --acl public-read \
-                    --exclude "assets/*" \
-                    --exclude "index.html" \
-                    --cache-control "public, max-age=86400" \
-                    --size-only
-
-                  mkdir -p "$LIVE_DIR"
-                  for entry in "$NEXT_DIR"/*; do
-                    name=$(basename "$entry")
-                    [ "$name" = "index.html" ] && continue
-                    cp -a "$entry" "$LIVE_DIR/"
-                  done
-                  cp -a "$NEXT_DIR/index.html" "$LIVE_DIR/.index.html.tmp"
-                  mv -f "$LIVE_DIR/.index.html.tmp" "$LIVE_DIR/index.html"
-                  rm -rf "$NEXT_DIR"
-                  REMOTE_SCRIPT
-                  } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" 'bash -s'
-
-                  if [ -f /tmp/frontend-dist-global/index.html ]; then
-                    echo "Uploading overseas index.html over multiplexed SSH..."
-                    ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" \
-                      'set -eu; mkdir -p /opt/luogu-saver-frontend/global && cat > /opt/luogu-saver-frontend/global/.index.html.tmp && mv -f /opt/luogu-saver-frontend/global/.index.html.tmp /opt/luogu-saver-frontend/global/index.html' \
-                      < /tmp/frontend-dist-global/index.html
-                  fi
-
-                  if [ -f /tmp/frontend-dist-vercel/index.html ]; then
-                    echo "Uploading Vercel index.html over multiplexed SSH..."
-                    ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_A_HOST" \
-                      'set -eu; mkdir -p /opt/luogu-saver-frontend/vercel && cat > /opt/luogu-saver-frontend/vercel/.index.html.tmp && mv -f /opt/luogu-saver-frontend/vercel/.index.html.tmp /opt/luogu-saver-frontend/vercel/index.html' \
-                      < /tmp/frontend-dist-vercel/index.html
                   fi
 
             - name: Deploy Backend

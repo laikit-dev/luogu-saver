@@ -8,10 +8,6 @@
                 {
                     "key": "Access-Control-Allow-Origin",
                     "value": "*"
-                },
-                {
-                    "key": "Cache-Control",
-                    "value": "public, max-age=86400"
                 }
             ]
         },
@@ -27,6 +23,32 @@
                     "value": "*"
                 }
             ]
+        },
+        {
+            "source": "/(index\\.html|r2/index\\.html)",
+            "headers": [
+                {
+                    "key": "Cache-Control",
+                    "value": "no-cache, no-store, must-revalidate"
+                }
+            ]
+        }
+    ],
+    "rewrites": [
+        {
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|r2/index\\.html).*)",
+            "has": [
+                {
+                    "type": "cookie",
+                    "key": "lgs_cdn_region",
+                    "value": "(r2|global)"
+                }
+            ],
+            "destination": "/r2/index.html"
+        },
+        {
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|r2/index\\.html).*)",
+            "destination": "/index.html"
         }
     ]
 }
