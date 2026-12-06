@@ -12,7 +12,11 @@ import {
     type ResolvedLinkPaste,
     type ResolvedLinkUser
 } from '@/api/links';
-import { openLuoguContentLink } from '@/composables/useLuoguLinkOpenPreference';
+import {
+    isPlainLeftClick,
+    openLuoguContentLink,
+    useLuoguLinkOpenPreference
+} from '@/composables/useLuoguLinkOpenPreference';
 import socket from '@/utils/websocket';
 import { formatDate } from '@/utils/render';
 import { requestErrorMessage } from '@/utils/request';
@@ -37,6 +41,7 @@ const REFRESH_ERROR_MESSAGE = '刷新评论失败';
 
 const message = useMessage();
 const router = useRouter();
+const { mode: luoguLinkOpenMode } = useLuoguLinkOpenPreference();
 
 const loading = ref(true);
 const loadingMore = ref(false);
@@ -107,15 +112,15 @@ function resolvePromptTitle(parsed: ParsedEnhancedLink): string | undefined {
     return undefined;
 }
 
+function luoguContentHref(parsed: ParsedEnhancedLink): string {
+    return luoguLinkOpenMode.value === 'saver' && parsed.inSitePath
+        ? parsed.inSitePath
+        : parsed.externalHref || parsed.canonicalHref;
+}
+
 function handleLuoguContentClick(event: MouseEvent, parsed: ParsedEnhancedLink) {
-    if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-    ) {
+    if (luoguLinkOpenMode.value === 'luogu') return;
+    if (!isPlainLeftClick(event)) {
         return;
     }
     if ((parsed.kind !== 'article' && parsed.kind !== 'paste') || !parsed.inSitePath) return;
@@ -146,7 +151,11 @@ function linkTooltip(parsed: ParsedEnhancedLink): string {
             return paste.preview ? `[剪贴板 ${paste.id}] ${meta}: ${paste.preview}` : meta;
         }
     }
-    if (isLuoguContentPrompt(parsed)) return parsed.canonicalHref;
+    if (isLuoguContentPrompt(parsed)) {
+        return luoguLinkOpenMode.value === 'saver'
+            ? '站内打开'
+            : parsed.externalHref || parsed.canonicalHref;
+    }
     return parsed.inSitePath ? '站内打开' : parsed.canonicalHref;
 }
 
@@ -384,9 +393,13 @@ onUnmounted(() => {
                                 />
                                 <a
                                     v-else-if="seg.parsed && isLuoguContentPrompt(seg.parsed)"
-                                    :href="seg.parsed.canonicalHref"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                    :href="luoguContentHref(seg.parsed)"
+                                    :target="luoguLinkOpenMode === 'saver' ? undefined : '_blank'"
+                                    :rel="
+                                        luoguLinkOpenMode === 'saver'
+                                            ? undefined
+                                            : 'noopener noreferrer'
+                                    "
                                     class="lgs-link"
                                     :title="linkTooltip(seg.parsed)"
                                     @click="handleLuoguContentClick($event, seg.parsed)"

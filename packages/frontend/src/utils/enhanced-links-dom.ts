@@ -1,4 +1,5 @@
 import type { ResolvedLinkArticle, ResolvedLinkPaste, ResolvedLinkUser } from '@/api/links';
+import type { LuoguLinkOpenMode } from '@/composables/useLuoguLinkOpenPreference';
 import {
     isBareUrlText,
     parseEnhancedLink,
@@ -168,6 +169,38 @@ function appendOrUpdateMeta(anchor: HTMLAnchorElement, text: string): void {
     meta.textContent = text;
 }
 
+function applyLuoguContentLinkTarget(anchor: HTMLAnchorElement, mode: LuoguLinkOpenMode): void {
+    const inSitePath = anchor.getAttribute('data-lgs-route');
+    const externalHref = anchor.dataset.lgsExternalHref;
+    if (!inSitePath || !externalHref) return;
+
+    const hasDefaultTitle =
+        !anchor.dataset.lgsResolvedTitle &&
+        (!anchor.title || anchor.title === '站内打开' || anchor.title === externalHref);
+
+    if (mode === 'saver') {
+        anchor.setAttribute('href', inSitePath);
+        anchor.removeAttribute('target');
+        anchor.removeAttribute('rel');
+        if (hasDefaultTitle && !anchor.querySelector('img')) {
+            anchor.title = '站内打开';
+        }
+    } else {
+        anchor.setAttribute('href', externalHref);
+        anchor.setAttribute('target', '_blank');
+        anchor.setAttribute('rel', 'noopener noreferrer');
+        if (hasDefaultTitle && !anchor.querySelector('img')) {
+            anchor.title = externalHref;
+        }
+    }
+}
+
+export function syncLuoguContentLinkTargets(container: HTMLElement, mode: LuoguLinkOpenMode): void {
+    container
+        .querySelectorAll<HTMLAnchorElement>('a[data-lgs-luogu-prompt]')
+        .forEach(anchor => applyLuoguContentLinkTarget(anchor, mode));
+}
+
 export interface PendingMarkdownLink {
     anchor: HTMLAnchorElement;
     rawHref: string;
@@ -177,7 +210,10 @@ export interface PendingMarkdownLink {
     bareUrl: boolean;
 }
 
-export function scanAndApplyInitialLinkEnhancements(container: HTMLElement): {
+export function scanAndApplyInitialLinkEnhancements(
+    container: HTMLElement,
+    luoguLinkOpenMode: LuoguLinkOpenMode = 'ask'
+): {
     items: PendingMarkdownLink[];
     userIds: number[];
     articleIds: string[];
@@ -202,24 +238,25 @@ export function scanAndApplyInitialLinkEnhancements(container: HTMLElement): {
         const hasImage = anchor.querySelector('img') !== null;
         const bareUrl = !hasImage && isBareUrlText(originalText, rawHref);
 
-        anchor.setAttribute('href', parsed.canonicalHref);
         const isLuoguContentPrompt =
             parsed.source === 'luogu' &&
             (parsed.kind === 'article' || parsed.kind === 'paste') &&
             Boolean(parsed.inSitePath);
 
         if (isLuoguContentPrompt && parsed.inSitePath) {
-            anchor.setAttribute('target', '_blank');
-            anchor.setAttribute('rel', 'noopener noreferrer');
+            const externalHref = parsed.externalHref || parsed.canonicalHref;
             anchor.setAttribute('data-lgs-route', parsed.inSitePath);
             anchor.dataset.lgsLuoguPrompt = parsed.kind;
             anchor.dataset.lgsId = parsed.id;
-            anchor.dataset.lgsExternalHref = parsed.externalHref || parsed.canonicalHref;
+            anchor.dataset.lgsExternalHref = externalHref;
+            applyLuoguContentLinkTarget(anchor, luoguLinkOpenMode);
         } else if (parsed.inSitePath) {
+            anchor.setAttribute('href', parsed.canonicalHref);
             anchor.setAttribute('data-lgs-route', parsed.inSitePath);
             anchor.removeAttribute('target');
             anchor.removeAttribute('rel');
         } else {
+            anchor.setAttribute('href', parsed.canonicalHref);
             anchor.setAttribute('target', '_blank');
             anchor.setAttribute('rel', 'noopener noreferrer');
         }
@@ -249,7 +286,10 @@ export function scanAndApplyInitialLinkEnhancements(container: HTMLElement): {
 
             if (!anchor.title) {
                 if (isLuoguContentPrompt) {
-                    anchor.title = parsed.canonicalHref;
+                    anchor.title =
+                        luoguLinkOpenMode === 'saver'
+                            ? '站内打开'
+                            : parsed.externalHref || parsed.canonicalHref;
                 } else if (parsed.inSitePath) {
                     anchor.title = '站内打开';
                 }

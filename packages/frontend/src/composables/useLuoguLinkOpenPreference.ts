@@ -42,6 +42,22 @@ function closePrompt() {
     pendingLinkPrompt.value = null;
 }
 
+export function isPlainLeftClick(
+    event: Pick<
+        MouseEvent,
+        'defaultPrevented' | 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'
+    >
+): boolean {
+    return (
+        !event.defaultPrevented &&
+        event.button === 0 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey
+    );
+}
+
 export function openLuoguContentLink(request: LuoguLinkPromptRequest, router: Router): void {
     if (mode.value === 'saver') {
         void router.push(request.inSitePath);

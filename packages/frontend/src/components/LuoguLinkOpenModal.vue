@@ -2,7 +2,10 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { NButton, NCheckbox, NModal, NSpace } from 'naive-ui';
-import { useLuoguLinkOpenPreference } from '@/composables/useLuoguLinkOpenPreference';
+import {
+    isPlainLeftClick,
+    useLuoguLinkOpenPreference
+} from '@/composables/useLuoguLinkOpenPreference';
 
 const router = useRouter();
 const { mode, pendingPrompt, closePrompt } = useLuoguLinkOpenPreference();
@@ -25,13 +28,17 @@ const modalTitle = computed(() =>
     pendingPrompt.value?.kind === 'paste' ? '打开洛谷剪贴板链接' : '打开洛谷文章链接'
 );
 
+const saverHref = computed(() =>
+    pendingPrompt.value ? router.resolve(pendingPrompt.value.inSitePath).href : undefined
+);
+
 function handleShowUpdate(show: boolean) {
     if (!show) {
         closePrompt();
     }
 }
 
-function handleOpenInSaver() {
+function handleOpenInSaver(event: MouseEvent) {
     const prompt = pendingPrompt.value;
     if (!prompt) return;
     if (rememberChoice.value) {
@@ -39,18 +46,35 @@ function handleOpenInSaver() {
     }
     const { inSitePath } = prompt;
     closePrompt();
-    void router.push(inSitePath);
+
+    if (isPlainLeftClick(event)) {
+        event.preventDefault();
+        void router.push(inSitePath);
+    }
 }
 
-function handleOpenLuoguOriginal() {
-    const prompt = pendingPrompt.value;
-    if (!prompt) return;
+function handleOpenInSaverAux(event: MouseEvent) {
+    if (event.button !== 1 || !pendingPrompt.value) return;
+    if (rememberChoice.value) {
+        mode.value = 'saver';
+    }
+    closePrompt();
+}
+
+function handleOpenLuoguOriginal(event: MouseEvent) {
+    if (event.defaultPrevented || !pendingPrompt.value) return;
     if (rememberChoice.value) {
         mode.value = 'luogu';
     }
-    const { externalHref } = prompt;
     closePrompt();
-    window.open(externalHref, '_blank', 'noopener,noreferrer');
+}
+
+function handleOpenLuoguOriginalAux(event: MouseEvent) {
+    if (event.button !== 1 || !pendingPrompt.value) return;
+    if (rememberChoice.value) {
+        mode.value = 'luogu';
+    }
+    closePrompt();
 }
 </script>
 
@@ -72,8 +96,28 @@ function handleOpenLuoguOriginal() {
                 <div class="prompt-hint">之后可在「设置 → 导航」中修改</div>
             </div>
             <n-space justify="end" class="prompt-actions">
-                <n-button secondary @click="handleOpenLuoguOriginal">打开洛谷原站</n-button>
-                <n-button type="primary" @click="handleOpenInSaver">从保存站查看</n-button>
+                <n-button
+                    tag="a"
+                    secondary
+                    :href="pendingPrompt.externalHref"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="prompt-action-link"
+                    @click="handleOpenLuoguOriginal"
+                    @auxclick="handleOpenLuoguOriginalAux"
+                >
+                    打开洛谷原站
+                </n-button>
+                <n-button
+                    tag="a"
+                    type="primary"
+                    :href="saverHref"
+                    class="prompt-action-link"
+                    @click="handleOpenInSaver"
+                    @auxclick="handleOpenInSaverAux"
+                >
+                    从保存站查看
+                </n-button>
             </n-space>
         </div>
     </n-modal>
@@ -118,5 +162,8 @@ function handleOpenLuoguOriginal() {
 }
 .prompt-actions {
     margin-top: var(--ui-space-1);
+}
+.prompt-action-link {
+    text-decoration: none;
 }
 </style>

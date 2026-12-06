@@ -13,11 +13,16 @@ import {
     applyResolvedArticleLink,
     applyResolvedPasteLink,
     applyResolvedUserLink,
-    scanAndApplyInitialLinkEnhancements
+    scanAndApplyInitialLinkEnhancements,
+    syncLuoguContentLinkTargets
 } from '@/utils/enhanced-links-dom';
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useAutoPangu } from '@/composables/useAutoPangu';
-import { openLuoguContentLink } from '@/composables/useLuoguLinkOpenPreference';
+import {
+    isPlainLeftClick,
+    openLuoguContentLink,
+    useLuoguLinkOpenPreference
+} from '@/composables/useLuoguLinkOpenPreference';
 import { handleInPageHashClick } from '@/utils/navigation-history';
 import { applyPanguToElement } from '@/utils/pangu-dom';
 
@@ -35,6 +40,7 @@ const router = useRouter();
 const message = useMessage();
 const reducedMotion = useReducedMotion();
 const { autoPanguEnabled } = useAutoPangu();
+const { mode: luoguLinkOpenMode } = useLuoguLinkOpenPreference();
 const { lightShikiTheme, darkShikiTheme } = useCodeTheme();
 const contentRef = ref<HTMLElement | null>(null);
 const renderedContent = ref('');
@@ -199,7 +205,7 @@ const postProcessDom = async (version: number) => {
     initMarkdownBlocks(root);
     addCopyButtons(root);
 
-    const scanned = scanAndApplyInitialLinkEnhancements(root);
+    const scanned = scanAndApplyInitialLinkEnhancements(root, luoguLinkOpenMode.value);
     if (autoPanguEnabled.value) {
         applyPanguToElement(root);
     }
@@ -287,6 +293,11 @@ const reapplyDomPostProcessing = async () => {
 
 watch([() => props.content, lightShikiTheme, darkShikiTheme], () => void renderContent());
 watch([() => props.headingOffset, autoPanguEnabled], () => void reapplyDomPostProcessing());
+watch(luoguLinkOpenMode, nextMode => {
+    if (contentRef.value) {
+        syncLuoguContentLinkTargets(contentRef.value, nextMode);
+    }
+});
 
 onMounted(() => void renderContent());
 
@@ -318,23 +329,19 @@ const handleBodyClick = (event: MouseEvent) => {
     }
 
     if (handleInPageHashClick(event, reducedMotion.value)) return;
-    if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-    ) {
+    if (!isPlainLeftClick(event)) {
         return;
     }
     const anchor = target?.closest('a[data-lgs-route]');
     if (!(anchor instanceof HTMLAnchorElement)) return;
     const route = anchor.getAttribute('data-lgs-route');
     if (!route) return;
-    event.preventDefault();
     const promptKind = anchor.dataset.lgsLuoguPrompt;
     if (promptKind === 'article' || promptKind === 'paste') {
+        if (luoguLinkOpenMode.value === 'luogu') {
+            return;
+        }
+        event.preventDefault();
         openLuoguContentLink(
             {
                 kind: promptKind,
@@ -347,6 +354,7 @@ const handleBodyClick = (event: MouseEvent) => {
         );
         return;
     }
+    event.preventDefault();
     void router.push(route);
 };
 
