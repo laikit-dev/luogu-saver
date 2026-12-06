@@ -73,6 +73,17 @@
             "has": [
                 {
                     "type": "header",
+                    "key": "user-agent",
+                    "value": ".*([Bb]ot|[Cc]rawler|[Ss]pider|[Ss]lurp|[Bb]ing[Pp]review|[Gg]oogle[Oo]ther|[Gg]oogle-[Ii]nspection[Tt]ool|[Ff]acebook[Ee]xternal[Hh]it|[Ww]hats[Aa]pp|[Tt]elegram|[Dd]iscord|[Hh]eadless|[Ll]ighthouse|[Aa]hrefs|[Ss]emrush|MJ12|[Dd]ot[Bb]ot|[Bb]yte[Ss]pider|GPT[Bb]ot|[Cc]laude|[Oo]AI-[Ss]earch|[Ee]xa[Ss]earch|[Pp]erplexity|[Yy]andex|[Bb]aidu|[Ss]ogou|360[Ss]pider|[Dd]uck[Dd]uck|[Aa]pplebot|[Pp]etal[Bb]ot|[Uu]ptime|[Cc]url|[Ww]get|[Pp]ython|[Hh]ttpx|[Gg]o-http-client).*"
+                }
+            ],
+            "destination": "/r2/index.html"
+        },
+        {
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "has": [
+                {
+                    "type": "header",
                     "key": "x-vercel-ip-country",
                     "value": "CN"
                 }
@@ -81,7 +92,29 @@
         },
         {
             "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "has": [
+                {
+                    "type": "header",
+                    "key": "user-agent",
+                    "value": ".*X11; Linux.*"
+                }
+            ],
+            "destination": "/r2/index.html"
+        },
+        {
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "has": [
+                {
+                    "type": "header",
+                    "key": "x-vercel-ip-country",
+                    "value": "(HK|TW|MO|JP|SG|US|CA|GB|AU|KR|MY|NZ)"
+                }
+            ],
             "destination": "/app.html"
+        },
+        {
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "destination": "/r2/index.html"
         }
     ]
 }

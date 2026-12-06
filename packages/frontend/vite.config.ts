@@ -113,6 +113,9 @@ export default defineConfig(({ mode }) => {
                         if (/\/node_modules\/axios\//.test(normalized)) {
                             return 'vendor-utils';
                         }
+                        if (/\/node_modules\/lucide-vue-next\//.test(normalized)) {
+                            return 'vendor-icons';
+                        }
                         if (
                             /\/node_modules\/(socket\.io-client|engine\.io-client|@socket\.io)\//.test(
                                 normalized
