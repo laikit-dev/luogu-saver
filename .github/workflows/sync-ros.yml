@@ -198,6 +198,7 @@ jobs:
                   set -euo pipefail
                   if ! command -v rclone >/dev/null 2>&1; then
                     if [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
+                      export DEBIAN_FRONTEND=noninteractive
                       apt-get update -qq >&2
                       apt-get install -y -qq rclone >&2
                     else
@@ -205,7 +206,14 @@ jobs:
                       exit 1
                     fi
                   fi
-                  rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" --files-only --fast-list || true
+                  timeout 45 rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" \
+                    --files-only \
+                    --s3-no-check-bucket \
+                    --timeout 15s \
+                    --contimeout 10s \
+                    --retries 2 \
+                    --low-level-retries 2 \
+                    --log-level NOTICE
                   REMOTE_LIST
                     } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" 'bash -s' | LC_ALL=C sort -u > /tmp/ros-existing-assets.txt
 
@@ -226,7 +234,7 @@ jobs:
                     DELTA_SIZE=$(cd /tmp/frontend-dist-cn && tr '\n' '\0' < /tmp/delta-files.txt | du -ch --files0-from=- | tail -n1 | cut -f1)
                     echo "Streaming ${DELTA_COUNT} missing files (${DELTA_SIZE}) to domestic relay..."
 
-                    tar -czf - -C /tmp/frontend-dist-cn -T /tmp/delta-files.txt | ssh "${SSH_BASE_OPTS[@]}" \
+                    timeout 180 tar -czf - -C /tmp/frontend-dist-cn -T /tmp/delta-files.txt | ssh "${SSH_BASE_OPTS[@]}" \
                       -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" \
                       'set -eu; rm -rf /tmp/luogu-saver-ros-sync && mkdir -p /tmp/luogu-saver-ros-sync && tar -xzf - -C /tmp/luogu-saver-ros-sync'
 
