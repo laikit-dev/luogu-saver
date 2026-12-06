@@ -179,13 +179,7 @@ jobs:
                       sleep "$delay"
                     done
 
-                    echo "Streaming RainYun ROS bundle to relay (${RELAY_USER}@${ROS_RELAY_HOST}:${RELAY_PORT})..."
-                    tar -czf - -C /tmp/frontend-dist-cn . | ssh "${SSH_BASE_OPTS[@]}" \
-                      -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" \
-                      'set -eu; rm -rf /tmp/luogu-saver-ros-sync && mkdir -p /tmp/luogu-saver-ros-sync && tar -xzf - -C /tmp/luogu-saver-ros-sync'
-
-                    echo "Running rclone on domestic relay against ${TARGET_ENDPOINT}..."
-                    {
+                    emit_rclone_env() {
                       printf 'export RCLONE_CONFIG_ROS_TYPE=%q\n' 's3'
                       printf 'export RCLONE_CONFIG_ROS_PROVIDER=%q\n' 'Other'
                       printf 'export RCLONE_CONFIG_ROS_ACCESS_KEY_ID=%q\n' "$OSS_KEY_ID"
@@ -195,33 +189,69 @@ jobs:
                       printf 'export RCLONE_CONFIG_ROS_ACL=%q\n' 'public-read'
                       printf 'export RCLONE_CONFIG_ROS_FORCE_PATH_STYLE=%q\n' 'true'
                       printf 'export OSS_BUCKET=%q\n' "$OSS_BUCKET"
-                      cat <<'REMOTE_SCRIPT'
-                  set -euo pipefail
-                  trap 'rm -rf /tmp/luogu-saver-ros-sync' EXIT
+                    }
 
+                    echo "Fetching existing RainYun ROS asset list via domestic relay (${RELAY_USER}@${ROS_RELAY_HOST}:${RELAY_PORT})..."
+                    {
+                      emit_rclone_env
+                      cat <<'REMOTE_LIST'
+                  set -euo pipefail
                   if ! command -v rclone >/dev/null 2>&1; then
                     if [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
-                      apt-get update -qq
-                      apt-get install -y -qq rclone
+                      apt-get update -qq >&2
+                      apt-get install -y -qq rclone >&2
                     else
                       echo "rclone is required on the domestic relay host when running as non-root or non-Debian." >&2
                       exit 1
                     fi
                   fi
+                  rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" --files-only --fast-list || true
+                  REMOTE_LIST
+                    } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" 'bash -s' | LC_ALL=C sort -u > /tmp/ros-existing-assets.txt
 
-                  timeout 300 rclone copy /tmp/luogu-saver-ros-sync/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
-                    --ignore-existing \
-                    --no-traverse \
-                    --transfers 12 \
-                    --checkers 12 \
-                    --retries 5 \
-                    --low-level-retries 10 \
-                    --timeout 20s \
-                    --contimeout 10s \
-                    --s3-no-check-bucket \
-                    --stats 15s \
-                    --stats-one-line \
-                    --header-upload "Cache-Control: public, max-age=31536000, immutable"
+                    (cd /tmp/frontend-dist-cn/assets && find . -maxdepth 1 -type f -printf '%f\n') | LC_ALL=C sort -u > /tmp/local-assets.txt
+                    comm -23 /tmp/local-assets.txt /tmp/ros-existing-assets.txt | sed 's|^|assets/|' > /tmp/delta-files.txt
+                    (cd /tmp/frontend-dist-cn && find . -type f ! -path './assets/*' ! -path './index.html' -printf '%P\n') | LC_ALL=C sort -u >> /tmp/delta-files.txt
+
+                    LOCAL_ASSET_COUNT=$(wc -l < /tmp/local-assets.txt)
+                    REMOTE_ASSET_COUNT=$(wc -l < /tmp/ros-existing-assets.txt)
+                    DELTA_COUNT=$(wc -l < /tmp/delta-files.txt)
+                    echo "ROS assets inventory: local=${LOCAL_ASSET_COUNT}, remote=${REMOTE_ASSET_COUNT}, delta_files=${DELTA_COUNT}"
+
+                    if [ "$DELTA_COUNT" -eq 0 ]; then
+                      echo "All RainYun ROS assets are already present; skipping relay upload."
+                      exit 0
+                    fi
+
+                    DELTA_SIZE=$(cd /tmp/frontend-dist-cn && tr '\n' '\0' < /tmp/delta-files.txt | du -ch --files0-from=- | tail -n1 | cut -f1)
+                    echo "Streaming ${DELTA_COUNT} missing files (${DELTA_SIZE}) to domestic relay..."
+
+                    tar -czf - -C /tmp/frontend-dist-cn -T /tmp/delta-files.txt | ssh "${SSH_BASE_OPTS[@]}" \
+                      -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" \
+                      'set -eu; rm -rf /tmp/luogu-saver-ros-sync && mkdir -p /tmp/luogu-saver-ros-sync && tar -xzf - -C /tmp/luogu-saver-ros-sync'
+
+                    echo "Uploading delta from domestic relay to ${TARGET_ENDPOINT}..."
+                    {
+                      emit_rclone_env
+                      cat <<'REMOTE_SCRIPT'
+                  set -euo pipefail
+                  trap 'rm -rf /tmp/luogu-saver-ros-sync' EXIT
+
+                  if [ -d /tmp/luogu-saver-ros-sync/assets ]; then
+                    timeout 300 rclone copy /tmp/luogu-saver-ros-sync/assets "ros:$OSS_BUCKET/luogu-saver/assets" \
+                      --ignore-existing \
+                      --no-traverse \
+                      --transfers 12 \
+                      --checkers 12 \
+                      --retries 5 \
+                      --low-level-retries 10 \
+                      --timeout 20s \
+                      --contimeout 10s \
+                      --s3-no-check-bucket \
+                      --stats 15s \
+                      --stats-one-line \
+                      --header-upload "Cache-Control: public, max-age=31536000, immutable"
+                  fi
 
                   timeout 120 rclone copy /tmp/luogu-saver-ros-sync "ros:$OSS_BUCKET/luogu-saver" \
                     --exclude "assets/**" \
