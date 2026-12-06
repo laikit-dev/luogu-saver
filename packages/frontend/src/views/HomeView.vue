@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { NButton, NEmpty, NIcon, NInput, NStatistic } from 'naive-ui';
 import { ArrowRight, Clipboard, Megaphone, Newspaper, Search } from 'lucide-vue-next';
@@ -18,6 +18,7 @@ import { sanitizeRichHtml } from '@/utils/html-sanitizer.ts';
 const articleCount = ref<number | null>(null);
 const pasteCount = ref<number | null>(null);
 const announcement = ref<Announcement | null>(null);
+const sanitizedAnnouncement = computed(() => sanitizeRichHtml(announcement.value?.content));
 const announcementState = ref<'loading' | 'ready' | 'failed'>('loading');
 const advertisements = ref<Advertisement[]>([]);
 const searchText = ref('');
@@ -235,7 +236,7 @@ function handleSearch() {
                     <div
                         v-if="announcement"
                         class="announcement-content"
-                        v-html="sanitizeRichHtml(announcement.content)"
+                        v-html="sanitizedAnnouncement"
                     ></div>
                     <p
                         v-else-if="announcementState === 'loading'"

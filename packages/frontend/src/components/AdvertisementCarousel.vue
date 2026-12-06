@@ -4,7 +4,7 @@ import { NButton, NIcon } from 'naive-ui';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-vue-next';
 import type { Advertisement } from '@/api/advertisement.ts';
 import { useReducedMotion } from '@/composables/useReducedMotion';
-import { isSafeHttpUrl } from '@/utils/html-sanitizer';
+import { isSafeHttpUrl } from '@/utils/safe-url.ts';
 const props = defineProps<{
     advertisements: Advertisement[];
 }>();

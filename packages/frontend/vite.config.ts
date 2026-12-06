@@ -88,6 +88,10 @@ export default defineConfig(({ mode }) => {
         },
         base: env.VITE_CDN_URL || '/',
         build: {
+            // Keep rare small .woff2 subsets out of render-blocking CSS so unicode-range lazy loading works.
+            assetsInlineLimit(filePath) {
+                if (/\.(?:woff2?|ttf|otf|eot)$/i.test(filePath)) return false;
+            },
             rollupOptions: {
                 output: {
                     manualChunks(id) {
@@ -97,7 +101,7 @@ export default defineConfig(({ mode }) => {
                             return 'vendor-vue';
                         }
                         if (
-                            /\/node_modules\/(css-render|@css-render|vooks|seemly|evtd|vdirs|treemate)\//.test(
+                            /\/node_modules\/(css-render|@css-render|vooks|seemly|evtd|vdirs)\//.test(
                                 normalized
                             )
                         ) {
@@ -106,7 +110,7 @@ export default defineConfig(({ mode }) => {
                         if (/\/node_modules\/pangu\//.test(normalized)) {
                             return 'vendor-pangu';
                         }
-                        if (/\/node_modules\/(axios|dompurify)\//.test(normalized)) {
+                        if (/\/node_modules\/axios\//.test(normalized)) {
                             return 'vendor-utils';
                         }
                         if (

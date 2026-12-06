@@ -16,7 +16,6 @@ const emit = defineEmits<{
     openWhatsNew: [];
     openBookmarks: [];
     openNotifications: [];
-    openPaintboardDialog: [];
     navigate: [];
 }>();
 </script>
@@ -42,7 +41,6 @@ const emit = defineEmits<{
             @open-whats-new="emit('openWhatsNew')"
             @open-bookmarks="emit('openBookmarks')"
             @open-notifications="emit('openNotifications')"
-            @open-paintboard-dialog="emit('openPaintboardDialog')"
             @navigate="emit('navigate')"
         />
     </n-drawer>

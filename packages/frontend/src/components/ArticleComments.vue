@@ -59,15 +59,21 @@ const resolvedArticles = ref<Record<string, ResolvedLinkArticle>>({});
 const resolvedPastes = ref<Record<string, ResolvedLinkPaste>>({});
 
 const commentSegmentsCache = new WeakMap<ArticleComment, TextLinkSegment[]>();
+
+function getCommentSegments(comment: ArticleComment): TextLinkSegment[] {
+    let segments = commentSegmentsCache.get(comment);
+    if (!segments) {
+        segments = splitTextWithEnhancedLinks(comment.content);
+        commentSegmentsCache.set(comment, segments);
+    }
+    return segments;
+}
+
 const parsedComments = computed(() =>
-    comments.value.map(comment => {
-        let segments = commentSegmentsCache.get(comment);
-        if (!segments) {
-            segments = splitTextWithEnhancedLinks(comment.content);
-            commentSegmentsCache.set(comment, segments);
-        }
-        return { comment, segments };
-    })
+    comments.value.map(comment => ({
+        comment,
+        segments: getCommentSegments(comment)
+    }))
 );
 
 function getResolvedUser(seg: TextLinkSegment): ResolvedLinkUser | undefined {
@@ -165,7 +171,7 @@ async function resolveCommentLinks(list: ArticleComment[]) {
     const pasteIds = new Set<string>();
 
     for (const c of list) {
-        for (const seg of splitTextWithEnhancedLinks(c.content)) {
+        for (const seg of getCommentSegments(c)) {
             if (seg.type !== 'link' || !seg.parsed) continue;
             if (seg.parsed.kind === 'user' && seg.parsed.numericId)
                 userIds.add(seg.parsed.numericId);

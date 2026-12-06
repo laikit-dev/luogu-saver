@@ -64,7 +64,7 @@ const SourceCodeModal = defineAsyncComponent(() => import('@/components/SourceCo
 const VersionCompareModal = defineAsyncComponent(
     () => import('@/components/VersionCompareModal.vue')
 );
-import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/constants';
+import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { hasMarkdownHeadings } from '@/utils/article';
 import { formatDate } from '@/utils/render';
 

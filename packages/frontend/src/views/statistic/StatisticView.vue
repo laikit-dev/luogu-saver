@@ -26,7 +26,7 @@ import CardTitle from '@/components/CardTitle.vue';
 import UserLink from '@/components/UserLink.vue';
 import QueueStatsSection from './QueueStatsSection.vue';
 import { getSiteStatsOverview, type SiteStatsOverviewResponse } from '@/api/statistic.ts';
-import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/constants.ts';
+import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { getCategoryTagStyle } from '@/utils/article.ts';
 import { formatDate } from '@/utils/render.ts';
 import { requestErrorMessage } from '@/utils/request.ts';

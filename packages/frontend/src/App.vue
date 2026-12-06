@@ -1,10 +1,5 @@
 <template>
-    <n-config-provider
-        :theme="naiveTheme"
-        :locale="zhCN"
-        :date-locale="dateZhCN"
-        :theme-overrides="themeOverrides"
-    >
+    <n-config-provider :theme="naiveTheme" :locale="zhCN" :theme-overrides="themeOverrides">
         <n-message-provider :theme-overrides="themeOverrides.Message">
             <n-dialog-provider :theme-overrides="themeOverrides.Dialog">
                 <n-layout
@@ -42,7 +37,6 @@
                             @open-whats-new="openWhatsNewDrawer"
                             @open-bookmarks="openBookmarksDrawer"
                             @open-notifications="openNotifications"
-                            @open-paintboard-dialog="openPaintboardDialog"
                             @navigate="handleDesktopNavigate"
                         />
                     </aside>
@@ -78,7 +72,6 @@
                             @open-whats-new="openWhatsNewDrawer"
                             @open-bookmarks="openBookmarksDrawer"
                             @open-notifications="openNotifications"
-                            @open-paintboard-dialog="openPaintboardDialog"
                             @navigate="handleMobileNavigate"
                         />
                     </template>
@@ -236,7 +229,6 @@
 import {
     computed,
     defineAsyncComponent,
-    h,
     nextTick,
     onBeforeUnmount,
     provide,
@@ -251,8 +243,6 @@ import { applyGrayscaleToDocument, useGrayscaleMode } from '@/composables/useGra
 import { useWhatsNew } from '@/composables/useWhatsNew';
 import { useLuoguLinkOpenPreference } from '@/composables/useLuoguLinkOpenPreference';
 import {
-    darkTheme,
-    dateZhCN,
     NBackTop,
     NConfigProvider,
     NDialogProvider,
@@ -263,7 +253,6 @@ import {
     NLayoutFooter,
     NMessageProvider,
     zhCN,
-    type createDiscreteApi as CreateDiscreteApiFn,
     type GlobalThemeOverrides,
     type LayoutInst
 } from 'naive-ui';
@@ -299,7 +288,7 @@ import {
     shouldClearLegacyThemeOverrides,
     type UiThemePreset
 } from '@/styles/theme/defaultPreset.ts';
-import { PAINTBOARD_ANNOUNCEMENT_URL } from '@/config/navigation.ts';
+import { appDarkTheme } from '@/styles/theme/darkTheme.ts';
 import AppSidebarContent from '@/components/AppSidebarContent.vue';
 import SiteUptime from '@/components/SiteUptime.vue';
 const MobileTopBar = defineAsyncComponent(() => import('@/components/MobileTopBar.vue'));
@@ -894,7 +883,7 @@ const isDarkTheme = computed(() => effectiveColorScheme.value === 'dark');
 const primaryForeground = computed(() =>
     appliedGrayscale.value && isDarkTheme.value ? '#111111' : '#ffffff'
 );
-const naiveTheme = computed(() => (isDarkTheme.value ? darkTheme : null));
+const naiveTheme = computed(() => (isDarkTheme.value ? appDarkTheme : null));
 provide(uiThemeKey, effectiveThemeVars);
 provide(uiThemeRawKey, uiThemeVars);
 provide(uiThemeModeKey, uiThemeMode);
@@ -1571,52 +1560,6 @@ watch(
     },
     { immediate: true }
 );
-
-let sidebarDiscreteDialog: ReturnType<typeof CreateDiscreteApiFn<'dialog'>> | null = null;
-const getSidebarDialog = async () => {
-    if (!sidebarDiscreteDialog) {
-        const { createDiscreteApi } = await import('naive-ui');
-        sidebarDiscreteDialog = createDiscreteApi(['dialog'], {
-            configProviderProps: computed(() => ({
-                theme: naiveTheme.value,
-                locale: zhCN,
-                dateLocale: dateZhCN,
-                themeOverrides: themeOverrides.value
-            }))
-        });
-    }
-    return sidebarDiscreteDialog.dialog;
-};
-onBeforeUnmount(() => {
-    sidebarDiscreteDialog?.unmount();
-    sidebarDiscreteDialog = null;
-});
-
-const openPaintboardDialog = async () => {
-    (await getSidebarDialog()).info({
-        title: '冬日绘板',
-        content: () =>
-            h('span', [
-                '活动尚未开始，',
-                h(
-                    'a',
-                    {
-                        href: PAINTBOARD_ANNOUNCEMENT_URL,
-                        target: '_blank',
-                        rel: 'noopener noreferrer',
-                        style: { color: 'var(--ui-link-color)' }
-                    },
-                    '有关公告'
-                ),
-                '请点击前往查看，敬请期待。'
-            ]),
-        positiveText: '查看公告',
-        negativeText: '取消',
-        onPositiveClick: () => {
-            window.open(PAINTBOARD_ANNOUNCEMENT_URL, '_blank', 'noopener,noreferrer');
-        }
-    });
-};
 </script>
 
 <style scoped>
