@@ -25,7 +25,7 @@
             ]
         },
         {
-            "source": "/(index\\.html|r2/index\\.html)",
+            "source": "/(app\\.html|r2/index\\.html)",
             "headers": [
                 {
                     "key": "Cache-Control",
@@ -36,7 +36,7 @@
     ],
     "rewrites": [
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|r2/index\\.html).*)",
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|r2/index\\.html|app\\.html).*)",
             "has": [
                 {
                     "type": "cookie",
@@ -47,8 +47,8 @@
             "destination": "/r2/index.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|r2/index\\.html).*)",
-            "destination": "/index.html"
+            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|r2/index\\.html|app\\.html).*)",
+            "destination": "/app.html"
         }
     ]
 }

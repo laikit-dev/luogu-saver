@@ -111,6 +111,7 @@ jobs:
                   npm run build:app -w @luogu-saver-next/frontend
                   rm -rf /tmp/frontend-dist-vercel
                   mv packages/frontend/dist /tmp/frontend-dist-vercel
+                  mv /tmp/frontend-dist-vercel/index.html /tmp/frontend-dist-vercel/app.html
                   cp packages/frontend/vercel.cdn.json /tmp/frontend-dist-vercel/vercel.json
                   if [ -f /tmp/frontend-dist-global/index.html ]; then
                     mkdir -p /tmp/frontend-dist-vercel/r2
