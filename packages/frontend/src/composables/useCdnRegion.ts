@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import { CDN_PROBE_STORAGE_KEY, CDN_REGION_COOKIE_NAME } from '@/utils/constants.ts';
 
-export type CdnNodeId = 'vercel' | 'r2';
+export type CdnNodeId = 'cn' | 'vercel' | 'r2';
 export type CdnRegionPreference = 'auto' | CdnNodeId;
 
 export type CdnRegionOption = {
@@ -10,6 +10,7 @@ export type CdnRegionOption = {
 };
 
 export interface CdnProbeLatencyResult {
+    cnMs: number | null;
     vercelMs: number | null;
     r2Ms: number | null;
     probedAt: number;
@@ -32,19 +33,26 @@ export const CDN_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_PROBE_TIMEOUT_MS = 4000;
 
 export const CDN_PROBE_ENDPOINTS: Record<CdnNodeId, string> = {
+    cn: 'https://lgs-cdn.cn-nb1.rains3.com/luogu-saver/favicon.svg',
     vercel: '/favicon.svg',
     r2: 'https://assets-global.luogu.me/luogu-saver/favicon.svg'
 };
 
 export const CDN_REGION_OPTIONS: readonly CdnRegionOption[] = [
-    { label: '默认（Vercel Edge）', value: 'auto' },
+    { label: '自动（大陆雨云 ROS，海外 Vercel）', value: 'auto' },
+    { label: '国内（雨云 ROS）', value: 'cn' },
+    { label: '海外（Vercel Edge）', value: 'vercel' },
     { label: '备用（Cloudflare R2）', value: 'r2' }
 ];
 
 const CDN_NODE_SHORT_LABELS: Record<CdnNodeId, string> = {
+    cn: '国内',
     vercel: 'Vercel Edge',
     r2: 'Cloudflare R2'
 };
+
+const CDN_CANDIDATE_ORDER: readonly CdnNodeId[] = ['vercel', 'cn', 'r2'];
+const VERCEL_OVER_R2_TOLERANCE_MS = 30;
 
 export function getCdnNodeShortLabel(node: CdnNodeId): string {
     return CDN_NODE_SHORT_LABELS[node];
@@ -57,13 +65,19 @@ function escapeRegExp(value: string): string {
 export function parseCdnRegionCookie(cookieString: string): CdnRegionPreference {
     if (!cookieString) return 'auto';
     const match = cookieString.match(
-        new RegExp(`(?:^|;\\s*)${escapeRegExp(CDN_REGION_COOKIE_NAME)}=(r2|global)(?:;|$)`)
+        new RegExp(
+            `(?:^|;\\s*)${escapeRegExp(CDN_REGION_COOKIE_NAME)}=(cn|vercel|r2|global)(?:;|$)`
+        )
     );
     if (!match?.[1]) return 'auto';
-    return 'r2';
+    if (match[1] === 'global') return 'r2';
+    return match[1] as CdnNodeId;
 }
 
 export function detectActiveCdnNode(urls: readonly string[]): CdnNodeId | null {
+    if (urls.some(url => url.includes('rains3.com'))) {
+        return 'cn';
+    }
     if (urls.some(url => url.includes('assets-global.luogu.me'))) {
         return 'r2';
     }
@@ -75,8 +89,9 @@ export function detectActiveCdnNode(urls: readonly string[]): CdnNodeId | null {
 
 export function detectActiveCdnLabel(urls: readonly string[]): string {
     const node = detectActiveCdnNode(urls);
+    if (node === 'cn') return '国内（雨云 ROS）';
     if (node === 'r2') return '备用（Cloudflare R2）';
-    if (node === 'vercel') return '默认（Vercel Edge）';
+    if (node === 'vercel') return '海外（Vercel Edge）';
     return '当前源站';
 }
 
@@ -174,22 +189,48 @@ export function shouldRunSilentCdnProbe(
 
 export function evaluateCdnSwitchRecommendation(
     current: CdnNodeId,
-    result: { vercelMs: number | null; r2Ms: number | null }
+    result: { cnMs: number | null; vercelMs: number | null; r2Ms: number | null }
 ): CdnSwitchRecommendation | null {
-    const recommended: CdnNodeId = current === 'vercel' ? 'r2' : 'vercel';
-    const currentMs = current === 'vercel' ? result.vercelMs : result.r2Ms;
-    const alternateMs = recommended === 'vercel' ? result.vercelMs : result.r2Ms;
+    const latencies: Record<CdnNodeId, number | null> = {
+        cn: result.cnMs,
+        vercel: result.vercelMs,
+        r2: result.r2Ms
+    };
+    const currentMs = latencies[current];
 
-    if (alternateMs === null) return null;
+    let bestNode: CdnNodeId | null = null;
+    let bestMs: number | null = null;
+    for (const candidate of CDN_CANDIDATE_ORDER) {
+        if (candidate === current) continue;
+        const candidateMs = latencies[candidate];
+        if (candidateMs === null) continue;
+        if (bestMs === null || candidateMs < bestMs) {
+            bestNode = candidate;
+            bestMs = candidateMs;
+        }
+    }
+
+    if (
+        bestNode === 'r2' &&
+        bestMs !== null &&
+        current !== 'vercel' &&
+        latencies.vercel !== null &&
+        latencies.vercel <= bestMs + VERCEL_OVER_R2_TOLERANCE_MS
+    ) {
+        bestNode = 'vercel';
+        bestMs = latencies.vercel;
+    }
+
+    if (bestNode === null || bestMs === null) return null;
 
     if (currentMs === null) {
-        return alternateMs < 1500
-            ? { current, recommended, currentMs: null, recommendedMs: alternateMs }
+        return bestMs < 1500
+            ? { current, recommended: bestNode, currentMs: null, recommendedMs: bestMs }
             : null;
     }
 
-    if (currentMs >= 180 && currentMs - alternateMs >= 120 && alternateMs <= currentMs * 0.65) {
-        return { current, recommended, currentMs, recommendedMs: alternateMs };
+    if (currentMs >= 180 && currentMs - bestMs >= 120 && bestMs <= currentMs * 0.65) {
+        return { current, recommended: bestNode, currentMs, recommendedMs: bestMs };
     }
 
     return null;
@@ -226,16 +267,19 @@ export async function probeCdnLatencies(options?: {
 }): Promise<CdnProbeLatencyResult> {
     const timeoutMs = options?.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
     await Promise.all([
+        measureEndpointRtt(CDN_PROBE_ENDPOINTS.cn, timeoutMs),
         measureEndpointRtt(CDN_PROBE_ENDPOINTS.vercel, timeoutMs),
         measureEndpointRtt(CDN_PROBE_ENDPOINTS.r2, timeoutMs)
     ]);
 
-    const [vercelMs, r2Ms] = await Promise.all([
+    const [cnMs, vercelMs, r2Ms] = await Promise.all([
+        measureEndpointRtt(CDN_PROBE_ENDPOINTS.cn, timeoutMs),
         measureEndpointRtt(CDN_PROBE_ENDPOINTS.vercel, timeoutMs),
         measureEndpointRtt(CDN_PROBE_ENDPOINTS.r2, timeoutMs)
     ]);
 
     return {
+        cnMs,
         vercelMs,
         r2Ms,
         probedAt: Date.now()

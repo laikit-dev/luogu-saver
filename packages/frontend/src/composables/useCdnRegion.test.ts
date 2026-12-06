@@ -12,67 +12,99 @@ import {
 import { CDN_REGION_COOKIE_NAME } from '@/utils/constants.ts';
 
 describe('useCdnRegion helpers', () => {
-    it('parses valid r2/global cookie values and maps legacy or invalid values to auto', () => {
+    it('parses valid cn, vercel, r2, and legacy global cookie values', () => {
         expect(parseCdnRegionCookie('')).toBe('auto');
+        expect(parseCdnRegionCookie(`foo=bar; ${CDN_REGION_COOKIE_NAME}=cn; baz=1`)).toBe('cn');
+        expect(parseCdnRegionCookie(`${CDN_REGION_COOKIE_NAME}=vercel`)).toBe('vercel');
         expect(parseCdnRegionCookie(`${CDN_REGION_COOKIE_NAME}=r2`)).toBe('r2');
-        expect(parseCdnRegionCookie(`foo=bar; ${CDN_REGION_COOKIE_NAME}=global; baz=1`)).toBe('r2');
-        expect(parseCdnRegionCookie(`${CDN_REGION_COOKIE_NAME}=cn`)).toBe('auto');
-        expect(parseCdnRegionCookie(`${CDN_REGION_COOKIE_NAME}=vercel`)).toBe('auto');
+        expect(parseCdnRegionCookie(`${CDN_REGION_COOKIE_NAME}=global`)).toBe('r2');
         expect(parseCdnRegionCookie(`${CDN_REGION_COOKIE_NAME}=other`)).toBe('auto');
-        expect(parseCdnRegionCookie(`other_${CDN_REGION_COOKIE_NAME}=r2`)).toBe('auto');
+        expect(parseCdnRegionCookie(`other_${CDN_REGION_COOKIE_NAME}=cn`)).toBe('auto');
     });
 
     it('detects active CDN node and label from loaded asset URLs', () => {
         expect(
+            detectActiveCdnNode(['https://lgs-cdn.cn-nb1.rains3.com/luogu-saver/assets/index.js'])
+        ).toBe('cn');
+        expect(
             detectActiveCdnNode(['https://assets-global.luogu.me/luogu-saver/assets/index-abc.js'])
         ).toBe('r2');
         expect(detectActiveCdnNode(['https://www.luogu.me/assets/index-abc.js'])).toBe('vercel');
-        expect(detectActiveCdnNode(['https://assets-vercel.luogu.me/assets/index.js'])).toBe(
-            'vercel'
-        );
         expect(detectActiveCdnNode([])).toBeNull();
 
+        expect(
+            detectActiveCdnLabel(['https://lgs-cdn.cn-nb1.rains3.com/luogu-saver/assets/index.js'])
+        ).toBe('国内（雨云 ROS）');
         expect(
             detectActiveCdnLabel(['https://assets-global.luogu.me/luogu-saver/assets/index-abc.js'])
         ).toBe('备用（Cloudflare R2）');
         expect(detectActiveCdnLabel(['https://www.luogu.me/assets/index-abc.js'])).toBe(
-            '默认（Vercel Edge）'
+            '海外（Vercel Edge）'
         );
         expect(detectActiveCdnLabel([])).toBe('当前源站');
 
+        expect(getCdnNodeShortLabel('cn')).toBe('国内');
         expect(getCdnNodeShortLabel('vercel')).toBe('Vercel Edge');
         expect(getCdnNodeShortLabel('r2')).toBe('Cloudflare R2');
     });
 
-    it('evaluates switch recommendations conservatively between Vercel Edge and R2', () => {
-        // Fast current node never suggests switching even if alternate is slightly faster.
-        expect(evaluateCdnSwitchRecommendation('vercel', { vercelMs: 45, r2Ms: 18 })).toBeNull();
+    it('evaluates switch recommendations conservatively across 3 nodes without flapping', () => {
+        // Fast current node never suggests switching even if alternates are slightly faster.
+        expect(
+            evaluateCdnSwitchRecommendation('cn', { cnMs: 45, vercelMs: 18, r2Ms: 22 })
+        ).toBeNull();
 
         // Small improvement below 120ms / 35% threshold does not trigger prompt.
-        expect(evaluateCdnSwitchRecommendation('vercel', { vercelMs: 210, r2Ms: 145 })).toBeNull();
+        expect(
+            evaluateCdnSwitchRecommendation('cn', { cnMs: 210, vercelMs: 145, r2Ms: 160 })
+        ).toBeNull();
 
-        // Significant improvement triggers switch suggestion to R2.
-        expect(evaluateCdnSwitchRecommendation('vercel', { vercelMs: 290, r2Ms: 52 })).toEqual({
-            current: 'vercel',
-            recommended: 'r2',
+        // Picks the fastest alternate node when improvement meets threshold.
+        expect(
+            evaluateCdnSwitchRecommendation('cn', { cnMs: 290, vercelMs: 45, r2Ms: 80 })
+        ).toEqual({
+            current: 'cn',
+            recommended: 'vercel',
             currentMs: 290,
-            recommendedMs: 52
+            recommendedMs: 45
         });
 
-        // Timeout on R2 recommends fast Vercel Edge.
-        expect(evaluateCdnSwitchRecommendation('r2', { vercelMs: 65, r2Ms: null })).toEqual({
-            current: 'r2',
+        // Prefers Vercel over R2 when Vercel is within 30ms of R2.
+        expect(
+            evaluateCdnSwitchRecommendation('cn', { cnMs: 320, vercelMs: 65, r2Ms: 50 })
+        ).toEqual({
+            current: 'cn',
             recommended: 'vercel',
+            currentMs: 320,
+            recommendedMs: 65
+        });
+
+        // Recommends R2 when R2 is significantly faster (>30ms) than Vercel.
+        expect(
+            evaluateCdnSwitchRecommendation('cn', { cnMs: 300, vercelMs: 180, r2Ms: 55 })
+        ).toEqual({
+            current: 'cn',
+            recommended: 'r2',
+            currentMs: 300,
+            recommendedMs: 55
+        });
+
+        // Timeout on current node recommends fast alternate.
+        expect(
+            evaluateCdnSwitchRecommendation('vercel', { cnMs: 65, vercelMs: null, r2Ms: 120 })
+        ).toEqual({
+            current: 'vercel',
+            recommended: 'cn',
             currentMs: null,
             recommendedMs: 65
         });
 
-        // Both failed or alternate too slow does not recommend switching.
+        // All failed or alternates too slow does not recommend switching.
         expect(
-            evaluateCdnSwitchRecommendation('vercel', { vercelMs: null, r2Ms: null })
+            evaluateCdnSwitchRecommendation('cn', { cnMs: null, vercelMs: null, r2Ms: null })
         ).toBeNull();
         expect(
-            evaluateCdnSwitchRecommendation('vercel', { vercelMs: null, r2Ms: 2100 })
+            evaluateCdnSwitchRecommendation('cn', { cnMs: null, vercelMs: 2100, r2Ms: 1800 })
         ).toBeNull();
     });
 

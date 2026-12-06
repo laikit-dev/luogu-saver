@@ -94,7 +94,7 @@ const cdnProbeResult = ref<CdnProbeLatencyResult | null>(null);
 const cdnProbeSummary = computed(() => {
     if (!cdnProbeResult.value) return '';
     const formatMs = (ms: number | null) => (ms === null ? '超时' : `${ms}ms`);
-    return `Vercel ${formatMs(cdnProbeResult.value.vercelMs)} · R2 ${formatMs(cdnProbeResult.value.r2Ms)}`;
+    return `国内 ${formatMs(cdnProbeResult.value.cnMs)} · Vercel ${formatMs(cdnProbeResult.value.vercelMs)} · R2 ${formatMs(cdnProbeResult.value.r2Ms)}`;
 });
 
 function handleCdnRegionChange(next: CdnRegionPreference) {
@@ -640,8 +640,9 @@ onMounted(() => {
                                 静态资源 CDN
                             </div>
                             <div id="cdn-region-setting-desc" class="setting-desc">
-                                默认由 Vercel Edge 全球边缘节点同源加速，也可切换为 Cloudflare R2
-                                备用资源线路，切换后将刷新页面生效。
+                                自动模式下大陆默认使用雨云 ROS 静态资源、海外走 Vercel Edge
+                                同源加速，也可手动切换为国内、Vercel 或 Cloudflare
+                                R2，切换后将刷新页面生效。
                             </div>
                         </div>
                         <n-select
