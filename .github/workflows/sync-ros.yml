@@ -20,7 +20,7 @@ jobs:
     sync-ros:
         runs-on: ubuntu-latest
         environment: production
-        timeout-minutes: 15
+        timeout-minutes: 20
         if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
         steps:
             - name: Checkout
@@ -206,13 +206,14 @@ jobs:
                       exit 1
                     fi
                   fi
-                  timeout 45 rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" \
+                  timeout 600 rclone lsf "ros:$OSS_BUCKET/luogu-saver/assets" \
                     --files-only \
+                    --fast-list \
                     --s3-no-check-bucket \
-                    --timeout 15s \
-                    --contimeout 10s \
-                    --retries 2 \
-                    --low-level-retries 2 \
+                    --timeout 30s \
+                    --contimeout 15s \
+                    --retries 5 \
+                    --low-level-retries 10 \
                     --log-level NOTICE
                   REMOTE_LIST
                     } | ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "${RELAY_USER}@${ROS_RELAY_HOST}" 'bash -s' | LC_ALL=C sort -u > /tmp/ros-existing-assets.txt
