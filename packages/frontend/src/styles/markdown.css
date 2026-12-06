@@ -11,22 +11,46 @@
 .md-epigraph {
     font-family: var(--ui-font-family-reading);
     font-style: italic;
-    max-width: 25%;
-    margin: 12px 0 12px auto;
+    width: fit-content;
+    max-width: min(100%, 420px);
+    margin: 16px 0 16px auto;
+    font-size: 0.95em;
+    line-height: 1.65;
+    overflow-wrap: break-word;
     color: var(--ui-secondary-text-color);
 }
 
 .md-epigraph .epigraph-body {
-    border-bottom: 1px solid var(--ui-secondary-text-color);
+    border-bottom: 1px solid color-mix(in srgb, var(--ui-secondary-text-color) 45%, transparent);
     padding-bottom: 8px;
+}
+
+.md-epigraph .epigraph-body > p {
+    margin: 0 0 6px;
+}
+
+.md-epigraph .epigraph-body > p:last-child {
+    margin-bottom: 0;
 }
 
 .md-epigraph .epigraph-author {
     display: block;
     text-align: right;
     margin-top: 6px;
+    font-size: 0.92em;
     font-weight: inherit;
     font-style: normal;
+}
+
+@media (max-width: 768px) {
+    .md-epigraph {
+        width: 100%;
+        max-width: 100%;
+        margin: 14px 0;
+        padding: 2px 0 2px 12px;
+        border-left: 2px solid color-mix(in srgb, var(--ui-secondary-text-color) 40%, transparent);
+        box-sizing: border-box;
+    }
 }
 
 .md-block.info,
