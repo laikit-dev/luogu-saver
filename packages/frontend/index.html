@@ -5,6 +5,107 @@
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>洛谷保存站</title>
+        <script>
+            (function () {
+                var KEY = 'lgs_cdn_fallback_state';
+                var WINDOW_MS = 120000;
+                var PRIORITY = ['vercel', 'cn', 'r2'];
+                var switched = false;
+
+                function detectNode(url) {
+                    if (!url) return null;
+                    if (url.indexOf('lgs-cdn.cn-nb1.rains3.com/luogu-saver/assets/') !== -1) {
+                        return 'cn';
+                    }
+                    if (url.indexOf('assets-global.luogu.me/luogu-saver/assets/') !== -1) {
+                        return 'r2';
+                    }
+                    if (
+                        url.indexOf('assets-vercel.luogu.me/assets/') !== -1 ||
+                        url.indexOf('/assets/') === 0 ||
+                        url.indexOf(location.origin + '/assets/') === 0
+                    ) {
+                        return 'vercel';
+                    }
+                    return null;
+                }
+
+                function onError(event) {
+                    if (switched || navigator.onLine === false) return;
+                    var el = event && event.target;
+                    if (!el || !el.tagName) return;
+                    var tag = el.tagName;
+                    var url = '';
+                    if (tag === 'SCRIPT') {
+                        url = el.src || '';
+                    } else if (
+                        tag === 'LINK' &&
+                        (el.rel === 'stylesheet' || el.rel === 'modulepreload')
+                    ) {
+                        url = el.href || '';
+                    }
+                    var failed = detectNode(url);
+                    if (!failed) return;
+
+                    var now = Date.now();
+                    var state = { tried: [], ts: now };
+                    try {
+                        var raw = sessionStorage.getItem(KEY);
+                        if (raw) {
+                            var parsed = JSON.parse(raw);
+                            if (
+                                parsed &&
+                                parsed.ts &&
+                                now - parsed.ts <= WINDOW_MS &&
+                                Array.isArray(parsed.tried)
+                            ) {
+                                state = parsed;
+                            }
+                        }
+                    } catch (e) {}
+
+                    var attempted = {};
+                    for (var i = 0; i < state.tried.length; i++) {
+                        attempted[state.tried[i]] = true;
+                    }
+                    attempted[failed] = true;
+
+                    var next = null;
+                    for (var j = 0; j < PRIORITY.length; j++) {
+                        if (!attempted[PRIORITY[j]]) {
+                            next = PRIORITY[j];
+                            break;
+                        }
+                    }
+                    if (!next) return;
+
+                    switched = true;
+                    var tried = state.tried.slice();
+                    if (tried.indexOf(failed) === -1) tried.push(failed);
+                    try {
+                        sessionStorage.setItem(
+                            KEY,
+                            JSON.stringify({
+                                tried: tried,
+                                ts: now,
+                                switchedFrom: failed,
+                                switchedTo: next,
+                                notified: false
+                            })
+                        );
+                    } catch (e) {}
+
+                    var secure = location.protocol === 'https:' ? '; Secure' : '';
+                    document.cookie = 'lgs_cdn_region=' + next + '; Path=/; SameSite=Lax' + secure;
+                    location.reload();
+                }
+
+                window.addEventListener('error', onError, true);
+                window.__lgsRemoveEarlyCdnFallback = function () {
+                    window.removeEventListener('error', onError, true);
+                };
+            })();
+        </script>
         <script
             defer
             src="https://analytics.lailai.one/script.js"

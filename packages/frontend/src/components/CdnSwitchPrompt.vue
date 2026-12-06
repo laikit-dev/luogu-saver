@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { NButton, NIcon } from 'naive-ui';
+import { NButton, NIcon, useMessage } from 'naive-ui';
 import { X, Zap } from 'lucide-vue-next';
 import {
     dismissCdnSuggestion,
@@ -13,6 +13,7 @@ import {
     useCdnRegion,
     type CdnSwitchRecommendation
 } from '@/composables/useCdnRegion.ts';
+import { consumeCdnFallbackNotice } from '@/utils/cdn-fallback.ts';
 
 const props = withDefaults(
     defineProps<{
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 const PROBE_DELAY_MS = 5000;
 
 const { cdnRegion, activeCdnNode, setCdnRegion } = useCdnRegion();
+const message = useMessage();
 const recommendation = ref<CdnSwitchRecommendation | null>(null);
 const probeFinished = ref(false);
 const visible = ref(false);
@@ -158,6 +160,10 @@ watch([() => props.blocked, cdnRegion], scheduleProbe, { immediate: true });
 
 onMounted(() => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    const notice = consumeCdnFallbackNotice();
+    if (notice) {
+        message.info(`原静态资源线路加载失败，已自动切换至 ${getCdnNodeShortLabel(notice.to)}`);
+    }
 });
 
 onUnmounted(() => {

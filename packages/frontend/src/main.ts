@@ -12,6 +12,7 @@ import { initSurfaceStyle } from './composables/useSurfaceStyle.ts';
 import { initGrayscaleMode } from './composables/useGrayscaleMode.ts';
 
 import router from './routers';
+import { installCdnFallbackHandlers } from './utils/cdn-fallback.ts';
 
 initCodeFont();
 initCodeTheme();
@@ -19,6 +20,7 @@ initMotionPreference();
 initReadingFont();
 initSurfaceStyle();
 initGrayscaleMode();
+installCdnFallbackHandlers(router);
 
 const app = createApp(App);
 app.use(router);
