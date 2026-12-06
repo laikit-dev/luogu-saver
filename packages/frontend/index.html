@@ -5,6 +5,61 @@
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>洛谷保存站</title>
+        <style>
+            html[data-boot-theme='light'] {
+                background: #f8fafc;
+                color: #0f172a;
+                color-scheme: light;
+            }
+            html[data-boot-theme='dark'] {
+                background: #14171d;
+                color: #e2e8f0;
+                color-scheme: dark;
+            }
+            body {
+                margin: 0;
+            }
+            .lgs-boot-shell {
+                min-height: 100vh;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            .lgs-boot-spinner {
+                width: 24px;
+                height: 24px;
+                border: 2.5px solid rgba(148, 163, 184, 0.28);
+                border-top-color: #3b82f6;
+                border-radius: 50%;
+                animation: lgs-boot-spin 0.8s linear infinite;
+            }
+            @keyframes lgs-boot-spin {
+                to {
+                    transform: rotate(360deg);
+                }
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .lgs-boot-spinner {
+                    animation: none;
+                }
+            }
+        </style>
+        <script>
+            (function () {
+                try {
+                    var raw = localStorage.getItem('theme_mode');
+                    var mode = raw ? JSON.parse(raw) : 'auto';
+                    var isDark =
+                        mode === 'dark' ||
+                        (mode !== 'light' &&
+                            window.matchMedia &&
+                            window.matchMedia('(prefers-color-scheme: dark)').matches);
+                    document.documentElement.dataset.bootTheme = isDark ? 'dark' : 'light';
+                } catch (e) {
+                    document.documentElement.dataset.bootTheme = 'light';
+                }
+            })();
+        </script>
         <script>
             (function () {
                 var KEY = 'lgs_cdn_fallback_state';
@@ -114,7 +169,11 @@
     </head>
 
     <body>
-        <div id="app"></div>
+        <div id="app">
+            <div class="lgs-boot-shell" role="status" aria-live="polite" aria-label="页面加载中">
+                <span class="lgs-boot-spinner" aria-hidden="true"></span>
+            </div>
+        </div>
         <!-- Cloudflare Web Analytics -->
         <script
             defer

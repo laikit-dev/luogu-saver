@@ -135,6 +135,15 @@ function getMarkdownWorker() {
     return markdownWorker;
 }
 
+export function warmupMarkdownWorker(): void {
+    if (typeof window === 'undefined') return;
+    try {
+        getMarkdownWorker();
+    } catch {
+        // Ignore worker warmup errors until an actual render requests it.
+    }
+}
+
 function attachSubscriber(entry: InFlightRender, signal?: AbortSignal): Promise<string> {
     entry.subscribers += 1;
     let released = false;

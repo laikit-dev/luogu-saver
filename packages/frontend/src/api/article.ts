@@ -3,7 +3,32 @@ import type { ApiResponse } from '@/types/common';
 import type { Article, PlazaArticle, ArticleHistory } from '@/types/article';
 import { createWorkflowFromTemplate } from '@/api/workflow.ts';
 
+const PREFETCH_TTL_MS = 10_000;
+const prefetchedArticles = new Map<
+    string,
+    { promise: Promise<ApiResponse<Article>>; expiresAt: number }
+>();
+
+export function prefetchArticleById(id: string): void {
+    if (!id) return;
+    const existing = prefetchedArticles.get(id);
+    if (existing && existing.expiresAt > Date.now()) return;
+    const promise = (apiFetch(`/article/query/${id}`) as Promise<ApiResponse<Article>>).catch(
+        err => {
+            prefetchedArticles.delete(id);
+            throw err;
+        }
+    );
+    prefetchedArticles.set(id, { promise, expiresAt: Date.now() + PREFETCH_TTL_MS });
+}
+
 export async function getArticleById(id: string) {
+    const cached = prefetchedArticles.get(id);
+    if (cached && cached.expiresAt > Date.now()) {
+        prefetchedArticles.delete(id);
+        return await cached.promise;
+    }
+    prefetchedArticles.delete(id);
     return (await apiFetch(`/article/query/${id}`)) as ApiResponse<Article>;
 }
 

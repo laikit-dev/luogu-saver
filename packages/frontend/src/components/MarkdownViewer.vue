@@ -2,7 +2,6 @@
 import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { NAlert, useMessage } from 'naive-ui';
-import 'katex/dist/katex.min.css';
 import '@/styles/markdown.css';
 import { renderMarkdown } from '@/lib/markdown-renderer';
 import { resolveLinksBatch } from '@/api/links';
@@ -238,6 +237,17 @@ const postProcessDom = async (version: number) => {
     }
 };
 
+let katexCssPromise: Promise<unknown> | null = null;
+function ensureKatexStyles(): Promise<unknown> {
+    if (!katexCssPromise) {
+        katexCssPromise = import('katex/dist/katex.min.css').catch(err => {
+            katexCssPromise = null;
+            throw err;
+        });
+    }
+    return katexCssPromise;
+}
+
 const renderContent = async () => {
     activeAbort?.abort();
     const version = ++renderVersion;
@@ -255,6 +265,9 @@ const renderContent = async () => {
     const controller = new AbortController();
     activeAbort = controller;
     rendering.value = true;
+    if (props.content.includes('$')) {
+        void ensureKatexStyles().catch(() => {});
+    }
     try {
         const html = await renderMarkdown(
             props.content,
@@ -266,6 +279,10 @@ const renderContent = async () => {
             },
             controller.signal
         );
+        if (version !== renderVersion) return;
+        if (html.includes('katex')) {
+            await ensureKatexStyles().catch(() => {});
+        }
         if (version !== renderVersion) return;
         rawRenderedHtml = html;
         renderedContent.value = html;

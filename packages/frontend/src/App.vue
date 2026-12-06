@@ -67,29 +67,20 @@
                             @open-notifications="openNotifications"
                         />
 
-                        <n-drawer
+                        <MobileNavDrawer
+                            v-if="mobileDrawerMounted"
                             v-model:show="mobileDrawerOpen"
-                            placement="left"
-                            width="min(84vw, 280px)"
-                            :auto-focus="true"
-                            class="mobile-nav-drawer"
-                        >
-                            <AppSidebarContent
-                                mode="mobile"
-                                :collapsed="false"
-                                :active-key="activeKey"
-                                :unread-notification-count="unreadNotificationCount"
-                                :can-show-admin="canShowAdminMenu"
-                                :sidebar-logo-nav-enabled="sidebarLogoNavEnabled"
-                                @close-mobile="mobileDrawerOpen = false"
-                                @open-theme="openThemeEditor"
-                                @open-whats-new="openWhatsNewDrawer"
-                                @open-bookmarks="openBookmarksDrawer"
-                                @open-notifications="openNotifications"
-                                @open-paintboard-dialog="openPaintboardDialog"
-                                @navigate="handleMobileNavigate"
-                            />
-                        </n-drawer>
+                            :active-key="activeKey"
+                            :unread-notification-count="unreadNotificationCount"
+                            :can-show-admin="canShowAdminMenu"
+                            :sidebar-logo-nav-enabled="sidebarLogoNavEnabled"
+                            @open-theme="openThemeEditor"
+                            @open-whats-new="openWhatsNewDrawer"
+                            @open-bookmarks="openBookmarksDrawer"
+                            @open-notifications="openNotifications"
+                            @open-paintboard-dialog="openPaintboardDialog"
+                            @navigate="handleMobileNavigate"
+                        />
                     </template>
 
                     <n-layout ref="appMainRef" class="app-main" :native-scrollbar="isMobile">
@@ -260,13 +251,11 @@ import { applyGrayscaleToDocument, useGrayscaleMode } from '@/composables/useGra
 import { useWhatsNew } from '@/composables/useWhatsNew';
 import { useLuoguLinkOpenPreference } from '@/composables/useLuoguLinkOpenPreference';
 import {
-    createDiscreteApi,
     darkTheme,
     dateZhCN,
     NBackTop,
     NConfigProvider,
     NDialogProvider,
-    NDrawer,
     NGi,
     NGrid,
     NLayout,
@@ -274,6 +263,7 @@ import {
     NLayoutFooter,
     NMessageProvider,
     zhCN,
+    type createDiscreteApi as CreateDiscreteApiFn,
     type GlobalThemeOverrides,
     type LayoutInst
 } from 'naive-ui';
@@ -311,8 +301,9 @@ import {
 } from '@/styles/theme/defaultPreset.ts';
 import { PAINTBOARD_ANNOUNCEMENT_URL } from '@/config/navigation.ts';
 import AppSidebarContent from '@/components/AppSidebarContent.vue';
-import MobileTopBar from '@/components/MobileTopBar.vue';
 import SiteUptime from '@/components/SiteUptime.vue';
+const MobileTopBar = defineAsyncComponent(() => import('@/components/MobileTopBar.vue'));
+const MobileNavDrawer = defineAsyncComponent(() => import('@/components/MobileNavDrawer.vue'));
 import { authToken, currentAuth, currentRole, isAuthenticated } from '@/utils/auth.ts';
 import { trackingConsent } from '@/utils/tracking-consent.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
@@ -376,7 +367,15 @@ const sidebarCollapsed = computed({
     }
 });
 const overlayExpanded = ref(false);
+const mobileDrawerMounted = ref(false);
 const mobileDrawerOpen = ref(false);
+watch(
+    mobileDrawerOpen,
+    open => {
+        if (open) mobileDrawerMounted.value = true;
+    },
+    { immediate: true }
+);
 const appMainRef = ref<LayoutInst | null>(null);
 const themeEditorMounted = ref(false);
 const themeEditorOpen = ref(false);
@@ -1573,9 +1572,10 @@ watch(
     { immediate: true }
 );
 
-let sidebarDiscreteDialog: ReturnType<typeof createDiscreteApi<'dialog'>> | null = null;
-const getSidebarDialog = () => {
+let sidebarDiscreteDialog: ReturnType<typeof CreateDiscreteApiFn<'dialog'>> | null = null;
+const getSidebarDialog = async () => {
     if (!sidebarDiscreteDialog) {
+        const { createDiscreteApi } = await import('naive-ui');
         sidebarDiscreteDialog = createDiscreteApi(['dialog'], {
             configProviderProps: computed(() => ({
                 theme: naiveTheme.value,
@@ -1592,8 +1592,8 @@ onBeforeUnmount(() => {
     sidebarDiscreteDialog = null;
 });
 
-const openPaintboardDialog = () => {
-    getSidebarDialog().info({
+const openPaintboardDialog = async () => {
+    (await getSidebarDialog()).info({
         title: '冬日绘板',
         content: () =>
             h('span', [
