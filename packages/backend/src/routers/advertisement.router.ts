@@ -5,8 +5,7 @@ import { AdvertisementService } from '@/services/advertisement.service';
 const router = new Router<DefaultState, Context>({ prefix: '/advertisement' });
 
 router.get('/current', async (ctx: Context) => {
-    const advertisements = await AdvertisementService.getCurrentAdvertisements();
-    ctx.success({ advertisements });
+    ctx.successJson(await AdvertisementService.getCurrentAdvertisementsResponseJson());
 });
 
 export default router;

@@ -65,7 +65,7 @@ export class UserService {
      * @param id User ID
      * @returns User object or null if not found
      */
-    @Cacheable(600, id => `user:${id}`, User)
+    @Cacheable(600, id => `user:${id}`)
     static async getUserById(id: number, manager?: EntityManager): Promise<User | null> {
         return await getServiceRepository<User>(User, manager).findOne({ where: { id } });
     }

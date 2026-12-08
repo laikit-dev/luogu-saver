@@ -337,3 +337,4 @@ Rendering postconditions:
 3. The `rehype-sanitize` schema SHALL NOT allow arbitrary inline `style` attributes on user-controlled elements (`div`, `span`, `pre`, `code`, `iframe`). Trusted post-sanitization plugins (Shiki, KaTeX, and admonition body collapse) MAY attach their own inline styles.
 4. The `rehype-sanitize` schema SHALL restrict `className` and `data-*` attributes per element to known renderer tokens and patterns rather than allowing unrestricted global `className` or `div[data-*]`.
 5. Shiki language alias and special-language lookups SHALL check own properties only and SHALL NOT resolve `Object.prototype` properties.
+6. Shiki syntax highlighting SHALL execute on the Oniguruma WASM regex engine (`@shikijs/engine-oniguruma`) and MAY cache highlighted code-block HAST trees in a bounded in-process LRU keyed by language, theme pair, highlight specification, and source code hash (returning cloned trees so callers cannot mutate cached entries).

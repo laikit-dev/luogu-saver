@@ -587,7 +587,6 @@ function applyPlainCodeHighlight(codeNode: Element, ranges: readonly LineRange[]
     codeNode.children = children;
 }
 
-type ShikiTransform = (tree: Root) => void | Promise<void>;
 type ShikiThemeModule = { default: ThemeRegistration };
 type ShikiThemeLoader = () => Promise<ShikiThemeModule>;
 
@@ -628,35 +627,81 @@ function normalizeShikiTheme(raw: unknown, fallback: ShikiThemeId): ShikiThemeId
         : fallback;
 }
 
-type RehypeShikiFactory = (typeof import('@shikijs/rehype/core'))['default'];
-
 type ShikiRuntime = {
     highlighter: HighlighterCore;
-    rehypeShiki: RehypeShikiFactory;
 };
+
+const CODE_BLOCK_CACHE_MAX = 256;
+const CODE_BLOCK_CACHE_MAX_CHARS = 100_000;
 
 let shikiRuntimePromise: Promise<ShikiRuntime> | null = null;
 const shikiThemePromises = new Map<ShikiThemeId, Promise<void>>();
-const shikiTransforms = new Map<string, ShikiTransform>();
+const codeBlockHastCache = new Map<string, Element>();
 
-async function getShikiRuntime() {
+function cloneHastNode<T extends ElementContent>(node: T): T {
+    if (node.type === 'text') {
+        return { type: 'text', value: node.value } as T;
+    }
+    if (node.type === 'element') {
+        const clonedProps: Record<string, unknown> = {};
+        if (node.properties) {
+            for (const [key, value] of Object.entries(node.properties)) {
+                clonedProps[key] = Array.isArray(value) ? [...value] : value;
+            }
+        }
+        return {
+            type: 'element',
+            tagName: node.tagName,
+            properties: clonedProps,
+            children: node.children.map(cloneHastNode)
+        } as T;
+    }
+    return { ...node };
+}
+
+function getCachedCodeBlock(key: string): Element | undefined {
+    const cached = codeBlockHastCache.get(key);
+    if (!cached) return undefined;
+    codeBlockHastCache.delete(key);
+    codeBlockHastCache.set(key, cached);
+    return cloneHastNode(cached);
+}
+
+function setCachedCodeBlock(key: string, pre: Element): void {
+    if (codeBlockHastCache.has(key)) {
+        codeBlockHastCache.delete(key);
+    } else if (codeBlockHastCache.size >= CODE_BLOCK_CACHE_MAX) {
+        const oldestKey = codeBlockHastCache.keys().next().value;
+        if (oldestKey !== undefined) codeBlockHastCache.delete(oldestKey);
+    }
+    codeBlockHastCache.set(key, cloneHastNode(pre));
+}
+
+function extractCodeText(codeNode: Element): string {
+    let text = '';
+    for (const child of codeNode.children) {
+        if (child.type === 'text') text += child.value;
+    }
+    return text.endsWith('\n') ? text.slice(0, -1) : text;
+}
+
+async function getShikiRuntime(): Promise<ShikiRuntime> {
     if (!shikiRuntimePromise) {
         shikiRuntimePromise = Promise.all([
             import('@shikijs/core'),
-            import('@shikijs/engine-javascript'),
-            import('@shikijs/rehype/core')
+            import('@shikijs/engine-oniguruma'),
+            import('@shikijs/engine-oniguruma/wasm-inlined')
         ])
-            .then(async ([core, engine, rehypeShikiModule]) => {
+            .then(async ([core, oniguruma, wasmModule]) => {
+                // Oniguruma WASM runs native C regex matching, avoiding the heavy JS regex
+                // engine fallback (#execCore) on large code blocks in both Node and Web Workers.
+                const engine = await oniguruma.createOnigurumaEngine(wasmModule);
                 const highlighter = await core.createHighlighterCore({
-                    // Avoid bundling the ~600 KB Oniguruma WASM runtime into the Markdown worker.
-                    engine: engine.createJavaScriptRegexEngine({ forgiving: true }),
+                    engine,
                     langs: [],
                     themes: []
                 });
-                return {
-                    highlighter,
-                    rehypeShiki: rehypeShikiModule.default
-                };
+                return { highlighter };
             })
             .catch(err => {
                 shikiRuntimePromise = null;
@@ -698,39 +743,49 @@ function loadShikiLanguage(runtimePromise: Promise<ShikiRuntime>, language: Shik
     });
 }
 
-function getShikiTransform(
+function highlightCodeBlockToPre(
     runtime: ShikiRuntime,
+    codeText: string,
+    lang: string,
     lightTheme: ShikiThemeId,
-    darkTheme: ShikiThemeId
-): ShikiTransform {
-    const cacheKey = `${lightTheme}::${darkTheme}`;
-    let transform = shikiTransforms.get(cacheKey);
-    if (!transform) {
-        transform = runtime.rehypeShiki(runtime.highlighter as never, {
-            defaultColor: false,
-            themes: { dark: darkTheme, light: lightTheme },
-            parseMetaString(metaString) {
-                return { highlightRanges: parseHighlightLineRanges(metaString) };
-            },
-            transformers: [
-                {
-                    name: 'highlight-lines',
-                    line(node, line) {
-                        const meta = this.options.meta;
-                        const ranges =
-                            meta && 'highlightRanges' in meta
-                                ? (meta.highlightRanges as readonly LineRange[] | undefined)
-                                : undefined;
-                        if (ranges && isLineHighlighted(ranges, line)) {
-                            this.addClassToHast(node, 'highlighted');
-                        }
-                    }
-                }
-            ]
-        }) as ShikiTransform;
-        shikiTransforms.set(cacheKey, transform);
+    darkTheme: ShikiThemeId,
+    highlightSpec: string
+): Element | null {
+    const cacheable = codeText.length <= CODE_BLOCK_CACHE_MAX_CHARS;
+    const cacheKey = cacheable
+        ? `${lang}\0${lightTheme}\0${darkTheme}\0${highlightSpec}\0${codeText}`
+        : '';
+    if (cacheable) {
+        const hit = getCachedCodeBlock(cacheKey);
+        if (hit) return hit;
     }
-    return transform;
+
+    const highlightRanges = highlightSpec ? parseHighlightLineRanges(highlightSpec) : [];
+    const hastRoot = runtime.highlighter.codeToHast(codeText, {
+        lang,
+        defaultColor: false,
+        themes: { dark: darkTheme, light: lightTheme },
+        transformers:
+            highlightRanges.length > 0
+                ? [
+                      {
+                          name: 'highlight-lines',
+                          line(node, line) {
+                              if (isLineHighlighted(highlightRanges, line)) {
+                                  this.addClassToHast(node, 'highlighted');
+                              }
+                          }
+                      }
+                  ]
+                : []
+    });
+    const firstChild = hastRoot.children[0];
+    if (!firstChild || firstChild.type !== 'element') return null;
+
+    if (cacheable) {
+        setCachedCodeBlock(cacheKey, firstChild);
+    }
+    return firstChild;
 }
 
 function isIndentedCodeLine(source: string, node: Element): boolean {
@@ -768,65 +823,90 @@ function rehypeLazyShiki() {
     return async (tree: Root, file: VFile) => {
         const source = String(file.value ?? '');
         const languages = new Set<ShikiLanguage>();
-        let hasSpecialLanguage = false;
-        const highlightTargets: Array<{ preParent: Root | Element; pre: Element; code: Element }> =
-            [];
+        const shikiBlocks: Array<{
+            preParent: Root | Element;
+            pre: Element;
+            code: Element;
+            lang: string;
+            highlightSpec: string;
+        }> = [];
+        const fallbackHighlightTargets: Array<{
+            preParent: Root | Element;
+            pre: Element;
+            code: Element;
+            highlightSpec: string;
+        }> = [];
 
         // Single pass: normalize highlight meta, assign default C++ language for fenced blocks,
-        // collect requested Shiki languages, and track code blocks needing plain highlight fallback.
+        // collect requested Shiki languages, and partition code blocks for Shiki vs plain fallback.
         visit(tree, 'element', (node, _index, parent) => {
-            if (node.tagName === 'pre' && parent) {
-                for (const child of node.children) {
-                    if (child.type !== 'element' || child.tagName !== 'code') continue;
-                    const rawHighlight = child.properties?.dataHighlightLines;
-                    if (child.properties && 'dataHighlightLines' in child.properties) {
-                        delete child.properties.dataHighlightLines;
+            if (node.tagName !== 'pre' || !parent) return;
+
+            for (const child of node.children) {
+                if (child.type !== 'element' || child.tagName !== 'code') continue;
+                const rawHighlight = child.properties?.dataHighlightLines;
+                if (child.properties && 'dataHighlightLines' in child.properties) {
+                    delete child.properties.dataHighlightLines;
+                }
+                const highlightSpec =
+                    typeof rawHighlight === 'string' && HIGHLIGHT_LINES_PATTERN.test(rawHighlight)
+                        ? rawHighlight
+                        : '';
+
+                let classes = Array.isArray(child.properties?.className)
+                    ? child.properties.className
+                    : [];
+                if (
+                    !isIndentedCodeLine(source, child) &&
+                    !classes.some(
+                        value => typeof value === 'string' && value.startsWith('language-')
+                    )
+                ) {
+                    classes = [...classes, 'language-cpp'];
+                    child.properties = {
+                        ...(child.properties || {}),
+                        className: classes
+                    };
+                }
+
+                let resolvedLang: string | null = null;
+                for (const className of classes) {
+                    if (typeof className !== 'string' || !className.startsWith('language-')) {
+                        continue;
                     }
-                    if (
-                        typeof rawHighlight === 'string' &&
-                        HIGHLIGHT_LINES_PATTERN.test(rawHighlight)
-                    ) {
-                        child.data = { ...(child.data || {}), meta: rawHighlight };
-                        highlightTargets.push({
-                            preParent: parent as Root | Element,
-                            pre: node,
-                            code: child
-                        });
+                    const rawLang = className.slice('language-'.length).toLowerCase();
+                    const resolved = resolveShikiLanguage(rawLang);
+                    if (resolved) {
+                        languages.add(resolved);
+                        resolvedLang = resolved;
+                        break;
                     }
-                    if (!isIndentedCodeLine(source, child)) {
-                        const classes = Array.isArray(child.properties?.className)
-                            ? child.properties.className
-                            : [];
-                        if (
-                            !classes.some(
-                                value => typeof value === 'string' && value.startsWith('language-')
-                            )
-                        ) {
-                            child.properties = {
-                                ...(child.properties || {}),
-                                className: [...classes, 'language-cpp']
-                            };
-                        }
+                    if (shikiSpecialLanguages.has(rawLang)) {
+                        resolvedLang = rawLang;
+                        break;
                     }
                 }
-                return;
-            }
 
-            if (node.tagName !== 'code') return;
-
-            const classes = node.properties?.className;
-            if (!Array.isArray(classes)) return;
-            for (const className of classes) {
-                if (typeof className === 'string' && className.startsWith('language-')) {
-                    const lang = className.slice('language-'.length).toLowerCase();
-                    const resolved = resolveShikiLanguage(lang);
-                    if (resolved) languages.add(resolved);
-                    else if (shikiSpecialLanguages.has(lang)) hasSpecialLanguage = true;
+                if (resolvedLang) {
+                    shikiBlocks.push({
+                        preParent: parent as Root | Element,
+                        pre: node,
+                        code: child,
+                        lang: resolvedLang,
+                        highlightSpec
+                    });
+                } else if (highlightSpec) {
+                    fallbackHighlightTargets.push({
+                        preParent: parent as Root | Element,
+                        pre: node,
+                        code: child,
+                        highlightSpec
+                    });
                 }
             }
         });
 
-        if (languages.size > 0 || hasSpecialLanguage) {
+        if (shikiBlocks.length > 0) {
             const requestedThemes = (
                 file.data as { codeThemes?: { light?: unknown; dark?: unknown } }
             ).codeThemes;
@@ -843,19 +923,36 @@ function rehypeLazyShiki() {
                 loadShikiTheme(runtimePromise, lightTheme),
                 ...(darkTheme !== lightTheme ? [loadShikiTheme(runtimePromise, darkTheme)] : [])
             ]);
-            const transform = getShikiTransform(runtime, lightTheme, darkTheme);
-            await transform(tree);
+
+            for (const block of shikiBlocks) {
+                const preIndex = block.preParent.children.indexOf(block.pre);
+                if (preIndex === -1) continue;
+                const codeText = extractCodeText(block.code);
+                const highlightedPre = highlightCodeBlockToPre(
+                    runtime,
+                    codeText,
+                    block.lang,
+                    lightTheme,
+                    darkTheme,
+                    block.highlightSpec
+                );
+                if (highlightedPre) {
+                    block.preParent.children[preIndex] = highlightedPre;
+                } else if (block.highlightSpec) {
+                    fallbackHighlightTargets.push({
+                        preParent: block.preParent,
+                        pre: block.pre,
+                        code: block.code,
+                        highlightSpec: block.highlightSpec
+                    });
+                }
+            }
         }
 
-        // Fallback line highlighting only for tracked blocks that Shiki did not replace in-tree.
-        for (const { preParent, pre, code } of highlightTargets) {
+        // Fallback line highlighting only for tracked blocks that Shiki did not handle.
+        for (const { preParent, pre, code, highlightSpec } of fallbackHighlightTargets) {
             if (!preParent.children.includes(pre) || !pre.children.includes(code)) continue;
-            const data = code.data;
-            if (!data || !('meta' in data)) continue;
-            const meta = data.meta;
-            delete data.meta;
-            if (typeof meta !== 'string' || !meta) continue;
-            const ranges = parseHighlightLineRanges(meta);
+            const ranges = parseHighlightLineRanges(highlightSpec);
             if (ranges.length > 0) applyPlainCodeHighlight(code, ranges);
         }
     };

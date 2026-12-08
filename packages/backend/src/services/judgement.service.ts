@@ -1,9 +1,24 @@
 import { AppDataSource } from '@/data-source';
+import { JUDGEMENT_CACHE_VERSION_KEY } from '@/decorators/cache-evict';
 import { JudgementFetchLog } from '@/entities/judgement-fetch-log';
-import { createJudgementDedupKey, JudgementRecord } from '@/entities/judgement-record';
+import {
+    createJudgementCardGroupHash,
+    createJudgementDedupKey,
+    JudgementRecord
+} from '@/entities/judgement-record';
 import { logger } from '@/lib/logger';
+import { redisClient } from '@/lib/redis';
 import { normalizeErrorReason } from '@/utils/error-reason';
-import { Brackets, In } from 'typeorm';
+import { hotResponseJsonCache, serializeSuccessEnvelope } from '@/utils/lru-cache';
+import { In } from 'typeorm';
+
+const JUDGEMENT_CACHE_TTL_SECONDS = 1200;
+const JUDGEMENT_HOT_CACHE_TTL_MS = 15_000;
+const JUDGEMENT_STATS_CACHE_KEY = 'judgement:stats';
+const JUDGEMENT_MAX_CACHED_PAGE = 20;
+const JUDGEMENT_BACKFILL_BATCH_SIZE = 5000;
+const CARD_GROUP_HASH_SQL_EXPR =
+    "SHA2(CONCAT(revoked_permission, ':', added_permission, ':', IF(reason IS NULL, 'N', CONCAT('S:', HEX(CONVERT(reason USING utf8mb4))))), 256)";
 
 export interface JudgementPaginationQuery {
     page: number;
@@ -88,6 +103,11 @@ function recordValues(record: JudgementFetchedRecord, fetchLogId: number) {
             revokedPermission: record.revokedPermission,
             addedPermission: record.addedPermission
         }),
+        cardGroupHash: createJudgementCardGroupHash({
+            reason: record.reason,
+            revokedPermission: record.revokedPermission,
+            addedPermission: record.addedPermission
+        }),
         uid: record.user.uid,
         name: record.user.name,
         reason: record.reason ?? null,
@@ -100,7 +120,82 @@ function recordValues(record: JudgementFetchedRecord, fetchLogId: number) {
     };
 }
 
+function isCacheableDefaultListQuery(query: JudgementQuery): boolean {
+    return (
+        query.page <= JUDGEMENT_MAX_CACHED_PAGE &&
+        query.uids.length === 0 &&
+        !query.name &&
+        !query.reason &&
+        query.startTime === undefined &&
+        query.endTime === undefined &&
+        query.revokedPermissions.length === 0 &&
+        query.addedPermissions.length === 0 &&
+        !query.noPermission
+    );
+}
+
+function rehydrateListDates<
+    T extends { items: Array<{ log_fetched_at: Date | string | null; created_at: Date | string }> }
+>(payload: T): T {
+    for (const item of payload.items) {
+        if (item.log_fetched_at && !(item.log_fetched_at instanceof Date)) {
+            item.log_fetched_at = new Date(item.log_fetched_at);
+        }
+        if (item.created_at && !(item.created_at instanceof Date)) {
+            item.created_at = new Date(item.created_at);
+        }
+    }
+    return payload;
+}
+
 export class JudgementService {
+    private static async getCacheVersion(): Promise<string> {
+        try {
+            return (await redisClient.get(JUDGEMENT_CACHE_VERSION_KEY)) || '0';
+        } catch (err) {
+            logger.error({ err }, 'Error reading judgement cache version');
+            return '0';
+        }
+    }
+
+    static async invalidateCache(invalidateList: boolean): Promise<void> {
+        hotResponseJsonCache.delete(JUDGEMENT_STATS_CACHE_KEY);
+        if (invalidateList) {
+            hotResponseJsonCache.deleteByPrefix('judgement:list:');
+        }
+        try {
+            await redisClient.del(JUDGEMENT_STATS_CACHE_KEY);
+            if (invalidateList) {
+                await redisClient.incr(JUDGEMENT_CACHE_VERSION_KEY);
+            }
+        } catch (err) {
+            logger.error({ err }, 'Error invalidating judgement cache');
+        }
+    }
+
+    /**
+     * Populates `card_group_hash` for legacy rows created before the column existed.
+     * Runs in bounded batches so startup stays fast and lock times stay short.
+     */
+    static async backfillCardGroupHashes(
+        batchSize: number = JUDGEMENT_BACKFILL_BATCH_SIZE
+    ): Promise<number> {
+        const repo = JudgementRecord.getRepository();
+        let totalUpdated = 0;
+        while (true) {
+            const result = await repo.query(
+                `UPDATE judgement_record SET card_group_hash = ${CARD_GROUP_HASH_SQL_EXPR} WHERE card_group_hash IS NULL LIMIT ?`,
+                [batchSize]
+            );
+            const affected = Number(result?.affectedRows ?? 0);
+            totalUpdated += affected;
+            if (affected < batchSize) break;
+        }
+        if (totalUpdated > 0) {
+            logger.info({ updated: totalUpdated }, 'Backfilled judgement card_group_hash values');
+        }
+        return totalUpdated;
+    }
     static async persistFetchedResult(
         upstream: JudgementFetchedResult
     ): Promise<JudgementSyncResult> {
@@ -155,6 +250,7 @@ export class JudgementService {
             };
         });
 
+        await this.invalidateCache(result.newRecordCount > 0);
         logger.info(result, 'Judgement synchronization completed');
         return result;
     }
@@ -168,6 +264,7 @@ export class JudgementService {
             errorMessage: normalizeErrorReason(reason),
             rawResponse: null
         });
+        await this.invalidateCache(false);
     }
 
     private static async hydrateFetchLogs(records: JudgementRecord[]): Promise<void> {
@@ -184,7 +281,34 @@ export class JudgementService {
         }
     }
 
+    static async listResponseJson(query: JudgementQuery): Promise<string | null> {
+        if (!isCacheableDefaultListQuery(query)) return null;
+        const hotKey = `judgement:list:${query.group ?? 'table'}:${query.page}:${query.limit}`;
+        const cachedJson = hotResponseJsonCache.get(hotKey);
+        if (cachedJson) return cachedJson;
+
+        const data = await this.list(query);
+        const envelopeJson = serializeSuccessEnvelope(data);
+        hotResponseJsonCache.set(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
+        return envelopeJson;
+    }
+
     static async list(query: JudgementQuery) {
+        const cacheable = isCacheableDefaultListQuery(query);
+        let redisCacheKey: string | null = null;
+        if (cacheable) {
+            const version = await this.getCacheVersion();
+            redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
+            try {
+                const raw = await redisClient.get(redisCacheKey);
+                if (raw) {
+                    return rehydrateListDates(JSON.parse(raw));
+                }
+            } catch (err) {
+                logger.error({ err }, 'Error reading judgement list cache');
+            }
+        }
+
         const builder = JudgementRecord.getRepository()
             .createQueryBuilder('record')
             .select([
@@ -238,32 +362,22 @@ export class JudgementService {
         let total: number;
         if (query.group === 'card') {
             const offset = (query.page - 1) * query.limit;
-            // CONVERT(... USING utf8mb4) + BINARY preserves exact case, trailing whitespace, and
-            // NULL vs '' semantics regardless of table charset; time * 2^32 + id is an exact bijection.
-            const binaryReasonExpr = 'CAST(CONVERT(record.reason USING utf8mb4) AS BINARY)';
+            // Grouping on the indexed persisted `card_group_hash` avoids per-row charset conversion
+            // and replaces the N-way OR hydration scan with an index range lookup on (card_group_hash, time, id).
             const groupOrderExpr =
                 'MAX(CAST(record.time AS UNSIGNED) * 4294967296 + CAST(record.id AS UNSIGNED))';
             const pageGroupsQb = builder
                 .clone()
-                .select('record.revoked_permission', 'revokedPermission')
-                .addSelect('record.added_permission', 'addedPermission')
-                .addSelect('(record.reason IS NULL)', 'reasonIsNull')
-                .addSelect('MAX(record.reason)', 'reason')
+                .select('record.card_group_hash', 'cardGroupHash')
                 .addSelect(groupOrderExpr, 'sortKey')
                 .addSelect('COUNT(*) OVER()', 'total')
-                .groupBy('record.revoked_permission')
-                .addGroupBy('record.added_permission')
-                .addGroupBy('(record.reason IS NULL)')
-                .addGroupBy(binaryReasonExpr)
+                .groupBy('record.card_group_hash')
                 .orderBy(groupOrderExpr, 'DESC')
                 .limit(query.limit)
                 .offset(offset);
 
             const pageGroups = await pageGroupsQb.getRawMany<{
-                revokedPermission: string | number;
-                addedPermission: string | number;
-                reasonIsNull: string | number;
-                reason: string | null;
+                cardGroupHash: string;
                 total: string | number;
             }>();
 
@@ -285,36 +399,12 @@ export class JudgementService {
                 total = Number(countRows[0]?.total ?? 0);
                 records = [];
             } else {
-                const groupRecordsQb = builder.clone().andWhere(
-                    new Brackets(qb => {
-                        pageGroups.forEach((group, index) => {
-                            const rpParam = `cardRevoked${index}`;
-                            const apParam = `cardAdded${index}`;
-                            const isNull =
-                                Number(group.reasonIsNull) === 1 || group.reason === null;
-                            if (isNull) {
-                                qb.orWhere(
-                                    `(record.revoked_permission = :${rpParam} AND record.added_permission = :${apParam} AND record.reason IS NULL)`,
-                                    {
-                                        [rpParam]: Number(group.revokedPermission),
-                                        [apParam]: Number(group.addedPermission)
-                                    }
-                                );
-                            } else {
-                                const rsParam = `cardReason${index}`;
-                                qb.orWhere(
-                                    `(record.revoked_permission = :${rpParam} AND record.added_permission = :${apParam} AND ${binaryReasonExpr} = CAST(CONVERT(:${rsParam} USING utf8mb4) AS BINARY))`,
-                                    {
-                                        [rpParam]: Number(group.revokedPermission),
-                                        [apParam]: Number(group.addedPermission),
-                                        [rsParam]: group.reason
-                                    }
-                                );
-                            }
-                        });
+                const hashes = pageGroups.map(group => group.cardGroupHash);
+                records = await builder
+                    .clone()
+                    .andWhere('record.card_group_hash IN (:...cardGroupHashes)', {
+                        cardGroupHashes: hashes
                     })
-                );
-                records = await groupRecordsQb
                     .leftJoin('record.fetchLog', 'fetchLog')
                     .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
                     .orderBy('record.time', 'DESC')
@@ -330,7 +420,7 @@ export class JudgementService {
                 .getManyAndCount();
             await this.hydrateFetchLogs(records);
         }
-        return {
+        const response = {
             items: records.map(toJudgementListItem),
             pagination: {
                 page: query.page,
@@ -339,6 +429,12 @@ export class JudgementService {
                 totalPages: Math.ceil(total / query.limit)
             }
         };
+        if (redisCacheKey) {
+            redisClient
+                .set(redisCacheKey, JSON.stringify(response), 'EX', JUDGEMENT_CACHE_TTL_SECONDS)
+                .catch(err => logger.error({ err }, 'Error writing judgement list cache'));
+        }
+        return response;
     }
 
     static async listLogs(query: JudgementPaginationQuery) {
@@ -367,7 +463,37 @@ export class JudgementService {
         };
     }
 
+    static async statsResponseJson(): Promise<string> {
+        const cachedJson = hotResponseJsonCache.get(JUDGEMENT_STATS_CACHE_KEY);
+        if (cachedJson) return cachedJson;
+        const envelopeJson = serializeSuccessEnvelope(await this.stats());
+        hotResponseJsonCache.set(
+            JUDGEMENT_STATS_CACHE_KEY,
+            envelopeJson,
+            JUDGEMENT_HOT_CACHE_TTL_MS
+        );
+        return envelopeJson;
+    }
+
     static async stats() {
+        try {
+            const raw = await redisClient.get(JUDGEMENT_STATS_CACHE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw) as {
+                    totalJudgements: number;
+                    totalFetchLogs: number;
+                    lastFetchAt: string | Date | null;
+                    lastFetchStatus: string | null;
+                };
+                if (parsed.lastFetchAt && !(parsed.lastFetchAt instanceof Date)) {
+                    parsed.lastFetchAt = new Date(parsed.lastFetchAt);
+                }
+                return parsed;
+            }
+        } catch (err) {
+            logger.error({ err }, 'Error reading judgement stats cache');
+        }
+
         const [totalJudgements, totalFetchLogs, lastFetch] = await Promise.all([
             JudgementRecord.getRepository().count(),
             JudgementFetchLog.getRepository().count(),
@@ -376,11 +502,20 @@ export class JudgementService {
                 order: { id: 'DESC' }
             })
         ]);
-        return {
+        const result = {
             totalJudgements,
             totalFetchLogs,
             lastFetchAt: lastFetch?.fetchedAt ?? null,
             lastFetchStatus: lastFetch?.status ?? null
         };
+        redisClient
+            .set(
+                JUDGEMENT_STATS_CACHE_KEY,
+                JSON.stringify(result),
+                'EX',
+                JUDGEMENT_CACHE_TTL_SECONDS
+            )
+            .catch(err => logger.error({ err }, 'Error writing judgement stats cache'));
+        return result;
     }
 }

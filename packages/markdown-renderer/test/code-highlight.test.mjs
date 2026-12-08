@@ -101,7 +101,7 @@ test('supports selectable light and dark Shiki themes with safe fallback', async
     assert.equal(fallbackHtml, defaultHtml);
 });
 
-test('highlights all supported languages and aliases with JS regex engine', async () => {
+test('highlights all supported languages and aliases with Oniguruma WASM engine', async () => {
     const samples = [
         ['bash', 'echo "hello" && ls -la'],
         ['c', '#include <stdio.h>\nint main(void) { return 0; }'],
@@ -169,4 +169,12 @@ test('loads and renders all 16 selectable Shiki themes cleanly', async () => {
         assert.match(html, /--shiki-light-bg:/);
         assert.match(html, /--shiki-dark-bg:/);
     }
+});
+
+test('caches highlighted code blocks without leaking mutations across renders', async () => {
+    const md = '```cpp lines=2\nint a = 1;\nint b = 2;\n```';
+    const first = await renderMarkdown(md);
+    const second = await renderMarkdown(md);
+    assert.equal(second, first);
+    assert.deepEqual(getLineClasses(second), ['line', 'line highlighted']);
 });

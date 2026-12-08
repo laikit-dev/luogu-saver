@@ -14,6 +14,9 @@ import { TaskType, SaveTarget } from '@/shared/task';
 import { logger } from '@/lib/logger';
 import type { Article } from '@/entities/article';
 import { hasRole, UserRole } from '@/shared/permission';
+import { hotResponseJsonCache, serializeSuccessEnvelope } from '@/utils/lru-cache';
+
+const RECENT_ARTICLES_HOT_CACHE_TTL_MS = 10_000;
 
 async function getViewableArticle(
     ctx: Context,
@@ -122,6 +125,24 @@ router.get('/recent', async (ctx: Context) => {
         const updatedAfterStr = ctx.query.updated_after as string | undefined;
         const updatedAfter = updatedAfterStr ? new Date(updatedAfterStr) : undefined;
         const truncatedCount = Math.min(Number(ctx.query.truncated_count) || 200, 600);
+
+        if (!updatedAfter) {
+            const hotKey = `article:recent:${count}:${truncatedCount}`;
+            const cachedJson = hotResponseJsonCache.get(hotKey);
+            if (cachedJson) {
+                ctx.successJson(cachedJson);
+                return;
+            }
+            const articles = await ArticleService.getRecentArticles(count);
+            const sanitizedArticles = articles.map(article => ({
+                ...article,
+                content: article.content ? truncateUtf8(article.content, truncatedCount) : undefined
+            }));
+            const envelopeJson = serializeSuccessEnvelope(sanitizedArticles);
+            hotResponseJsonCache.set(hotKey, envelopeJson, RECENT_ARTICLES_HOT_CACHE_TTL_MS);
+            ctx.successJson(envelopeJson);
+            return;
+        }
 
         const articles = await ArticleService.getRecentArticles(count, updatedAfter);
         const sanitizedArticles = articles.map(article => ({

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+    BeforeInsert,
     Column,
     CreateDateColumn,
     Entity,
@@ -31,11 +32,27 @@ export function createJudgementDedupKey(record: {
         .digest('hex');
 }
 
+// Byte-for-byte identical to MariaDB:
+// SHA2(CONCAT(revoked_permission, ':', added_permission, ':', IF(reason IS NULL, 'N', CONCAT('S:', HEX(CONVERT(reason USING utf8mb4))))), 256)
+export function createJudgementCardGroupHash(record: {
+    reason?: string | null;
+    revokedPermission: number;
+    addedPermission: number;
+}): string {
+    const normalizedReason = record.reason ?? null;
+    const payload =
+        normalizedReason === null
+            ? `${record.revokedPermission}:${record.addedPermission}:N`
+            : `${record.revokedPermission}:${record.addedPermission}:S:${Buffer.from(normalizedReason, 'utf8').toString('hex').toUpperCase()}`;
+    return createHash('sha256').update(payload).digest('hex');
+}
+
 @Entity({ name: 'judgement_record' })
 @Index('idx_judgement_record_time_id', ['time', 'id'])
 @Index('idx_judgement_record_uid_time_id', ['uid', 'time', 'id'])
 @Index('idx_judgement_record_fetch_log_id', ['fetchLogId'])
 @Index('idx_judgement_record_created_at_id', ['createdAt', 'id'])
+@Index('idx_judgement_record_card_group_time_id', ['cardGroupHash', 'time', 'id'])
 export class JudgementRecord extends BaseEntity {
     @PrimaryGeneratedColumn({ type: 'int', unsigned: true })
     id: number;
@@ -43,6 +60,20 @@ export class JudgementRecord extends BaseEntity {
     @Index('uq_judgement_record_dedup_key', { unique: true })
     @Column({ name: 'dedup_key', type: 'char', length: 64 })
     dedupKey: string;
+
+    @Column({ name: 'card_group_hash', type: 'char', length: 64, nullable: true })
+    cardGroupHash: string | null;
+
+    @BeforeInsert()
+    populateCardGroupHash() {
+        if (!this.cardGroupHash) {
+            this.cardGroupHash = createJudgementCardGroupHash({
+                reason: this.reason,
+                revokedPermission: this.revokedPermission ?? 0,
+                addedPermission: this.addedPermission ?? 0
+            });
+        }
+    }
 
     @Column({ type: 'int', unsigned: true })
     uid: number;

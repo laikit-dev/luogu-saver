@@ -100,6 +100,7 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
         expect(recent.map((row: any) => row.id)).toEqual(['art00002', 'art00001']);
         expect(recent[0].content).toBe(Array.from(older.content).slice(0, 600).join(''));
         expect(recent[0].author.name).toBe('Author');
+        expect(recent[0].author.introduction).toBeUndefined();
         expect(await runtime.redis.ttl('article:recent:10:all')).toBeGreaterThan(590);
         await runtime.redis.set('article:recent:10:all', '[]');
         expect(await ArticleService.getRecentArticles(10)).toEqual([]);
@@ -414,11 +415,17 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
 
     async function seedJudgements() {
         const { JudgementFetchLog } = runtime.load('entities/judgement-fetch-log');
+        const { createJudgementCardGroupHash } = runtime.load('entities/judgement-record');
         const log = await JudgementFetchLog.getRepository().save({ recordCount: 8 });
         const reasons = [null, '', 'Case', 'case', 'case ', '中文😀', 'Case', 'case'];
         for (const [index, reason] of reasons.entries()) {
             await JudgementRecord.getRepository().save({
                 dedupKey: String(index).padStart(64, '0'),
+                cardGroupHash: createJudgementCardGroupHash({
+                    reason,
+                    revokedPermission: 1,
+                    addedPermission: 2
+                }),
                 uid: index + 1,
                 name: `User ${index + 1}`,
                 reason,
@@ -511,8 +518,26 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
                 fetchLogId: log.id
             });
         }
+        // Verify SQL backfill produces identical card_group_hash values for legacy/raw-inserted rows.
+        expect(await JudgementService.backfillCardGroupHashes()).toBe(4);
+        expect(await JudgementService.backfillCardGroupHashes()).toBe(0);
         const response = await JudgementService.list({ ...judgementQuery, limit: 10 });
         expect(response.pagination.total).toBe(4);
         expect(response.items.map((item: any) => item.reason)).toEqual([...reasons].reverse());
+
+        // Second identical unfiltered page read should hit Redis cache with zero SQL queries.
+        runtime.queries.length = 0;
+        const cached = await JudgementService.list({ ...judgementQuery, limit: 10 });
+        expect(cached.pagination.total).toBe(4);
+        expect(runtime.queries).toHaveLength(0);
+
+        const cardIndex = await runtime.database.query(
+            "SHOW INDEX FROM judgement_record WHERE Key_name = 'idx_judgement_record_card_group_time_id'"
+        );
+        expect(cardIndex.map((column: any) => column.Column_name)).toEqual([
+            'card_group_hash',
+            'time',
+            'id'
+        ]);
     });
 });

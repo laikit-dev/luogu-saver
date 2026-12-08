@@ -4,17 +4,58 @@ import { CacheEvict } from '@/decorators/cache-evict';
 import { EntityManager } from 'typeorm';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { markContentChecked, saveHashedContent } from '@/services/helpers/hashed-content.helper';
+import {
+    mapPublicAuthorFromRawRow,
+    PUBLIC_AUTHOR_RAW_SELECT,
+    toDateOrNull,
+    toRequiredDate,
+    type PublicAuthorRawRow
+} from '@/services/helpers/public-author.helper';
 import { backfillPublishTime, normalizePublishTime } from '@/services/helpers/publish-time.helper';
 import type { Paste as LuoguPaste } from '@/types/luogu-api';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
 
+interface RawPasteRow extends PublicAuthorRawRow {
+    id: string;
+    content: string;
+    author_id: number | string;
+    deleted: number | boolean;
+    publish_time: number | string | null;
+    created_at: Date | string;
+    updated_at: Date | string;
+    delete_reason: string;
+    content_hash: string | null;
+    checked_at: Date | string | null;
+}
+
 export class PasteService {
-    @Cacheable(600, id => `paste:${id}`, Paste)
+    @Cacheable(600, id => `paste:${id}`)
     static async getPasteById(id: string, manager?: EntityManager): Promise<Paste | null> {
-        return await getServiceRepository<Paste>(Paste, manager).findOne({
-            where: { id },
-            relations: ['author']
-        });
+        const rows: RawPasteRow[] = await getServiceRepository<Paste>(Paste, manager).query(
+            `SELECT p.id, p.content, p.author_id, p.deleted, p.publish_time,
+                    p.created_at, p.updated_at, p.delete_reason, p.content_hash, p.checked_at,
+                    ${PUBLIC_AUTHOR_RAW_SELECT}
+             FROM paste p
+             LEFT JOIN \`user\` u ON u.id = p.author_id
+             WHERE p.id = ?
+             LIMIT 1`,
+            [id]
+        );
+        if (rows.length === 0) return null;
+        const row = rows[0];
+        return {
+            id: row.id,
+            content: row.content,
+            authorId: Number(row.author_id),
+            deleted: Boolean(row.deleted),
+            publishTime: row.publish_time == null ? null : Number(row.publish_time),
+            createdAt: toRequiredDate(row.created_at),
+            updatedAt: toRequiredDate(row.updated_at),
+            deleteReason: row.delete_reason,
+            contentHash: row.content_hash ?? undefined,
+            checkedAt: toDateOrNull(row.checked_at),
+            author: mapPublicAuthorFromRawRow(row)
+        } as Paste;
     }
 
     @Cacheable(600, () => 'paste:count')

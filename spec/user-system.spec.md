@@ -137,8 +137,9 @@ Repository read and inline-write methods accept an optional `EntityManager`. The
 
 ### 4.1 `getUserById(id: number, manager?): Promise<User | null>`
 
-1. Cached under `user:{id}` for 600 seconds.
+1. Cached under `user:{id}` for 600 seconds without `class-transformer` reflection hydration.
 2. Returns the full `User` row including `prizes` and `profileFetchedAt`.
+3. Evicting `user:{id}` SHALL also evict the public-author summary cache key `user:public:{id}` (both Redis and in-process LRU).
 
 ### 4.2 `getUserByIdWithoutCache(id: number): Promise<User | null>`
 

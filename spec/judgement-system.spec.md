@@ -16,6 +16,7 @@ Table name: `judgement_record`.
 | -------------------- | ------------ | ---------------- | ------------------------------------------- |
 | `id`                 | INT UNSIGNED | PRIMARY KEY      | Record identifier                           |
 | `dedup_key`          | CHAR(64)     | UNIQUE, NOT NULL | Stable SHA-256 duplicate key                |
+| `card_group_hash`    | CHAR(64)     | NULLABLE         | Deterministic SHA-256 card grouping key     |
 | `uid`                | INT UNSIGNED | NOT NULL         | Luogu user ID                               |
 | `name`               | VARCHAR(255) | NOT NULL         | User name captured with the event           |
 | `reason`             | TEXT         | NULLABLE         | Judgement reason                            |
@@ -29,7 +30,14 @@ Table name: `judgement_record`.
 
 The duplicate key SHALL be the lowercase hexadecimal SHA-256 digest of the JSON array `[uid, time, reason ?? "", revokedPermission, addedPermission]`.
 
-The table SHALL index `(time, id)`, `(uid, time, id)`, `(created_at, id)`, and `fetch_log_id`. When the duplicate key already exists, synchronization SHALL preserve the first persisted snapshots and fetch-log association.
+The card group hash (`card_group_hash`) SHALL be the lowercase hexadecimal SHA-256 digest of:
+
+- `${revokedPermission}:${addedPermission}:N` when `reason === null`, or
+- `${revokedPermission}:${addedPermission}:S:${Buffer.from(reason, 'utf8').toString('hex').toUpperCase()}` when `reason !== null`.
+
+This digest is byte-for-byte identical to MariaDB `SHA2(CONCAT(revoked_permission, ':', added_permission, ':', IF(reason IS NULL, 'N', CONCAT('S:', HEX(CONVERT(reason USING utf8mb4))))), 256)`, preserving exact case, trailing whitespace, `NULL` vs `""`, long-prefix, and Unicode normalization distinctions.
+
+The table SHALL index `(time, id)`, `(uid, time, id)`, `(created_at, id)`, `fetch_log_id`, and `(card_group_hash, time, id)`. Both `JudgementService.persistFetchedResult` and peer import SHALL populate `card_group_hash` on insert. `JudgementService.backfillCardGroupHashes()` SHALL idempotently populate any legacy rows with `card_group_hash IS NULL` in bounded batches during backend startup. When the duplicate key already exists, synchronization SHALL preserve the first persisted snapshots and fetch-log association.
 
 Peer import (`peering-system.spec.md` Section 12.6) inserts records received from the other peer with the same duplicate key. For such a record, `user_snapshot` is the peer's `user` object and `full_record` is `{ user, time, reason, revokedPermission, addedPermission }` rebuilt from the peer item.
 
@@ -141,9 +149,13 @@ The optional query `group` SHALL accept only `card`. Any other supplied value SH
 
 For `group=card`, the endpoint SHALL apply all filters before grouping. Two records SHALL belong to the same group if and only if their revoked permission values, added permission values, and reasons are exactly equal. Reason equality SHALL be case-sensitive and whitespace-sensitive; `null` and the empty string SHALL be distinct. Event time and UID SHALL NOT partition groups.
 
-The endpoint SHALL order records by `time DESC, id DESC`, then order groups by their first record in that sequence. It SHALL apply `page` and `limit` to groups. `pagination.total` SHALL equal the number of groups, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain every matching record in each selected group, ordered by `time DESC, id DESC`; its length MAY exceed `limit`. Grouping SHALL execute in SQL (`GROUP BY revoked_permission, added_permission, (reason IS NULL), CAST(CONVERT(reason USING utf8mb4) AS BINARY)` ordered by `MAX(CAST(time AS UNSIGNED) * 4294967296 + CAST(id AS UNSIGNED)) DESC`) so rows and user snapshots outside the requested page are never loaded into Node memory.
+The endpoint SHALL order records by `time DESC, id DESC`, then order groups by their first record in that sequence. It SHALL apply `page` and `limit` to groups. `pagination.total` SHALL equal the number of groups, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain every matching record in each selected group, ordered by `time DESC, id DESC`; its length MAY exceed `limit`. Grouping SHALL execute in SQL over the indexed persisted column `card_group_hash` (`GROUP BY record.card_group_hash` ordered by `MAX(CAST(time AS UNSIGNED) * 4294967296 + CAST(id AS UNSIGNED)) DESC`) so rows and user snapshots outside the requested page are never loaded into Node memory.
 
-The grouped page query SHALL return the group total using `COUNT(*) OVER()` before applying `LIMIT` and `OFFSET`. When the requested group page is non-empty, the service SHALL execute exactly two SQL statements: grouped page selection with its total, then selected-record hydration with log timestamps. When the requested page is empty, the service SHALL execute a grouped count fallback so out-of-range pages retain the correct total, and SHALL NOT query records or logs.
+The grouped page query SHALL return the group total using `COUNT(*) OVER()` before applying `LIMIT` and `OFFSET`. On cache miss, when the requested group page is non-empty, the service SHALL execute exactly two SQL statements: grouped page selection with its total, then selected-record hydration via `record.card_group_hash IN (...)` with log timestamps. When the requested page is empty, the service SHALL execute a grouped count fallback so out-of-range pages retain the correct total, and SHALL NOT query records or logs.
+
+#### Default pagination and statistics caching
+
+Unfiltered `GET /judgement` requests (`uids`, `name`, `reason`, `start_time`, `end_time`, `rev_perm`, `add_perm`, `no_perm` all absent/empty) with `page <= 20`, and `GET /judgement/stats`, MAY be cached in Redis under versioned keys (`judgement:cache_version`, TTL 1200 seconds) and in a short-TTL in-process pre-serialized response cache (15 seconds). Persisting new judgement records (via `JudgementService.persistFetchedResult` or peer import) SHALL invalidate cached list and stats entries by advancing the cache version and clearing the in-process cache; recording a fetch log (including `recordFetchFailure`) SHALL invalidate cached stats. On Redis failure, reads and writes SHALL fall back cleanly to MariaDB without failing the request.
 
 The frontend SHALL request `group=card` in card mode and omit `group` in table mode. It SHALL reset the page to `1` and reload when the mode changes. In card mode, the total and page-size controls SHALL count cards. Each card SHALL display each UID once and the minimum and maximum event times of its group (one time when equal). Table mode SHALL retain record pagination.
 

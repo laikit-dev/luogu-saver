@@ -69,6 +69,41 @@ function articleRepository(snapshot: Snapshot) {
         async findOne() {
             return snapshot.article ? Object.assign(new Article(), snapshot.article) : null;
         },
+        async query() {
+            if (!snapshot.article) return [];
+            return [
+                {
+                    id: snapshot.article.id,
+                    title: snapshot.article.title,
+                    content: snapshot.article.content,
+                    author_id: 42,
+                    category: 3,
+                    upvote: 0,
+                    favor_count: 0,
+                    solution_for_pid: null,
+                    priority: 0,
+                    deleted: snapshot.article.deleted ? 1 : 0,
+                    tags: [],
+                    publish_time: snapshot.article.publishTime,
+                    created_at: snapshot.article.updatedAt,
+                    updated_at: snapshot.article.updatedAt,
+                    delete_reason: null,
+                    content_hash: snapshot.article.contentHash,
+                    view_count: 0,
+                    summary: null,
+                    comments_fetched_at: null,
+                    checked_at: null,
+                    u_id: null,
+                    u_name: null,
+                    u_color: null,
+                    u_ccf_level: null,
+                    u_xcpc_level: null,
+                    u_badge: null,
+                    u_created_at: null,
+                    u_updated_at: null
+                }
+            ];
+        },
         async count() {
             return snapshot.article && !snapshot.article.deleted ? 1 : 0;
         },

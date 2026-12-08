@@ -3,6 +3,10 @@ import { Cacheable } from '@/decorators/cacheable';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { replaceManagedList } from '@/services/helpers/managed-list.helper';
 import { httpError } from '@/utils/http-error';
+import { hotResponseJsonCache, serializeSuccessEnvelope } from '@/utils/lru-cache';
+
+const ADVERTISEMENT_CACHE_KEY = 'advertisement:current';
+const ADVERTISEMENT_HOT_CACHE_TTL_MS = 15_000;
 
 type AdvertisementInput = {
     id?: unknown;
@@ -91,7 +95,20 @@ export class AdvertisementService {
         return await this.getAdminAdvertisements();
     }
 
-    @Cacheable(300, () => 'advertisement:current')
+    static async getCurrentAdvertisementsResponseJson(): Promise<string> {
+        const cachedJson = hotResponseJsonCache.get(ADVERTISEMENT_CACHE_KEY);
+        if (cachedJson) return cachedJson;
+        const advertisements = await this.getCurrentAdvertisements();
+        const envelopeJson = serializeSuccessEnvelope({ advertisements });
+        hotResponseJsonCache.set(
+            ADVERTISEMENT_CACHE_KEY,
+            envelopeJson,
+            ADVERTISEMENT_HOT_CACHE_TTL_MS
+        );
+        return envelopeJson;
+    }
+
+    @Cacheable(300, () => ADVERTISEMENT_CACHE_KEY)
     static async getCurrentAdvertisements(): Promise<CurrentAdvertisementItem[]> {
         const rows = await getServiceRepository<Advertisement>(Advertisement).find({
             where: { enabled: true },

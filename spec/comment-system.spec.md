@@ -95,7 +95,7 @@ If the article does not exist, return 404. If the article has `deleted = true`, 
 **Pagination behavior:**
 
 1. Filter rows by `article_id = :id` and, when `cursor` is provided, `(comment_time > :t OR (comment_time = :t AND id > :id))`.
-2. Order by `comment_time ASC, id ASC` and fetch `limit + 1` rows.
+2. Order by `comment_time ASC, id ASC` and fetch `limit + 1` rows via parameterized raw SQL joined to public `user` identity columns (`id`, `name`, `color`, `ccf_level`, `xcpc_level`, `badge`), bypassing TypeORM entity hydration.
 3. If `limit + 1` rows are returned, slice to `limit` and set `nextCursor` to the encoded `{ t, id }` cursor of the last returned comment; otherwise set `nextCursor` to `null`.
 
 Response:

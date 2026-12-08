@@ -11,7 +11,13 @@ const router = new Router<DefaultState, Context>({ prefix: '/judgement' });
 
 router.get('/', async (ctx: Context) => {
     try {
-        ctx.success(await JudgementService.list(parseJudgementQuery(ctx.query)));
+        const query = parseJudgementQuery(ctx.query);
+        const cachedJson = await JudgementService.listResponseJson(query);
+        if (cachedJson) {
+            ctx.successJson(cachedJson);
+            return;
+        }
+        ctx.success(await JudgementService.list(query));
     } catch (error) {
         if (!(error instanceof JudgementQueryError)) throw error;
         ctx.fail(error.status, error.message);
@@ -28,7 +34,7 @@ router.get('/logs', async (ctx: Context) => {
 });
 
 router.get('/stats', async (ctx: Context) => {
-    ctx.success(await JudgementService.stats());
+    ctx.successJson(await JudgementService.statsResponseJson());
 });
 
 export default router;

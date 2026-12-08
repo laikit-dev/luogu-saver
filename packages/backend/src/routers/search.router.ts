@@ -9,6 +9,26 @@ import {
 } from '@/services/search.service';
 import { logger } from '@/lib/logger';
 import { clampInt } from '@/utils/number';
+import { publicAuthorCache, type PublicAuthorSummary } from '@/utils/lru-cache';
+
+const PUBLIC_AUTHOR_L1_TTL_MS = 30_000;
+const PUBLIC_AUTHOR_REDIS_TTL_SECONDS = 300;
+const PUBLIC_AUTHOR_NEGATIVE_REDIS_TTL_SECONDS = 30;
+
+async function getRedisClientIfAvailable() {
+    try {
+        const { config } = await import('@/config');
+        if (!config?.redis?.host) return null;
+        const { redisClient } = await import('@/lib/redis');
+        return redisClient;
+    } catch {
+        return null;
+    }
+}
+
+export function clearSearchAuthorCache(): void {
+    publicAuthorCache.clear();
+}
 
 const router = new Router<DefaultState, Context>({ prefix: '/search' });
 const ALLOWED_SORTS = new Set<ArticleSearchSort>([
@@ -75,10 +95,52 @@ function parseModeParam(value: unknown): ArticleSearchMode | undefined {
 }
 
 async function getSearchAuthors(authorIds: number[]) {
-    if (!authorIds.length) return new Map<number, User>();
+    const resolved = new Map<number, PublicAuthorSummary>();
+    if (!authorIds.length) return resolved;
+
+    const l1Missing: number[] = [];
+    for (const id of authorIds) {
+        const cached = publicAuthorCache.get(String(id));
+        if (cached !== undefined) {
+            if (cached !== null) resolved.set(id, cached);
+        } else {
+            l1Missing.push(id);
+        }
+    }
+    if (l1Missing.length === 0) return resolved;
+
+    const dbMissing: number[] = [];
+    const redis = await getRedisClientIfAvailable();
+    if (redis) {
+        try {
+            const rawEntries = await redis.mget(...l1Missing.map(id => `user:public:${id}`));
+            l1Missing.forEach((id, index) => {
+                const raw = rawEntries[index];
+                if (raw === null || raw === undefined) {
+                    dbMissing.push(id);
+                    return;
+                }
+                if (raw === 'null') {
+                    publicAuthorCache.set(String(id), null, PUBLIC_AUTHOR_L1_TTL_MS);
+                    return;
+                }
+                const parsed = JSON.parse(raw) as PublicAuthorSummary;
+                publicAuthorCache.set(String(id), parsed, PUBLIC_AUTHOR_L1_TTL_MS);
+                resolved.set(id, parsed);
+            });
+        } catch (error) {
+            logger.warn({ error }, 'Failed to read search authors from Redis');
+            dbMissing.push(...l1Missing);
+        }
+    } else {
+        dbMissing.push(...l1Missing);
+    }
+
+    if (dbMissing.length === 0) return resolved;
+
     try {
         const authors = await User.find({
-            where: { id: In(authorIds) },
+            where: { id: In(dbMissing) },
             select: {
                 id: true,
                 name: true,
@@ -88,11 +150,56 @@ async function getSearchAuthors(authorIds: number[]) {
                 badge: true
             }
         });
-        return new Map(authors.map(author => [author.id, author]));
+        const foundById = new Map<number, PublicAuthorSummary>();
+        for (const author of authors) {
+            const summary: PublicAuthorSummary = {
+                id: author.id,
+                name: author.name,
+                color: author.color,
+                ccfLevel: author.ccfLevel,
+                xcpcLevel: author.xcpcLevel,
+                badge: author.badge ?? null
+            };
+            foundById.set(author.id, summary);
+            resolved.set(author.id, summary);
+            publicAuthorCache.set(String(author.id), summary, PUBLIC_AUTHOR_L1_TTL_MS);
+        }
+
+        const missingInDb: number[] = [];
+        for (const id of dbMissing) {
+            if (!foundById.has(id)) {
+                publicAuthorCache.set(String(id), null, PUBLIC_AUTHOR_L1_TTL_MS);
+                missingInDb.push(id);
+            }
+        }
+
+        if (redis) {
+            const pipe = redis.pipeline();
+            for (const [id, summary] of foundById) {
+                pipe.set(
+                    `user:public:${id}`,
+                    JSON.stringify(summary),
+                    'EX',
+                    PUBLIC_AUTHOR_REDIS_TTL_SECONDS
+                );
+            }
+            for (const id of missingInDb) {
+                pipe.set(
+                    `user:public:${id}`,
+                    'null',
+                    'EX',
+                    PUBLIC_AUTHOR_NEGATIVE_REDIS_TTL_SECONDS
+                );
+            }
+            pipe.exec().catch(error =>
+                logger.warn({ error }, 'Failed to write search authors to Redis')
+            );
+        }
     } catch (error) {
         logger.warn({ error }, 'Failed to load article search authors');
-        return new Map<number, User>();
     }
+
+    return resolved;
 }
 
 router.get('/articles', async (ctx: Context) => {

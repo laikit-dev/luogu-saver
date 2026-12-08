@@ -148,8 +148,8 @@ PasteService SHALL perform repository operations directly through
 #### getPasteById(id: string): Promise<Paste | null>
 
 1. Check Redis cache for key `paste:${id}`.
-2. If cache hit, deserialize and return the paste.
-3. If cache miss, query database with `author` relation.
+2. If cache hit, parse and return the plain object directly without `class-transformer` reflection hydration.
+3. If cache miss, query database via parameterized raw SQL with public `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`) and lightweight row mapping.
 4. Cache the result for 600 seconds.
 5. Return the paste or null.
 

@@ -17,6 +17,7 @@ import { initSocket } from './lib/socket';
 import http from 'http';
 import { socketJoinHandler } from '@/socket';
 import { DatabasePoolMonitor } from '@/services/database-pool-monitor.service';
+import { JudgementService } from '@/services/judgement.service';
 import { JudgementSyncScheduler } from '@/services/judgement-sync-scheduler.service';
 import { PeerSyncScheduler } from '@/services/peer-sync-scheduler.service';
 
@@ -34,6 +35,7 @@ app.use(router.routes()).use(router.allowedMethods());
 
 AppDataSource.initialize().then(async () => {
     DatabasePoolMonitor.start(AppDataSource);
+    await JudgementService.backfillCardGroupHashes();
     await worker.bootstrap();
     JudgementSyncScheduler.start();
     PeerSyncScheduler.start();

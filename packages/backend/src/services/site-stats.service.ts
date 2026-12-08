@@ -2,10 +2,12 @@ import { AppDataSource } from '@/data-source';
 import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { runWithConcurrency } from '@/utils/concurrency';
+import { serializeSuccessEnvelope } from '@/utils/lru-cache';
 
 export const SITE_STATS_CACHE_KEY = 'stats:overview';
 export const SITE_STATS_REFRESH_LOCK_KEY = 'stats:overview:refresh_lock';
 export const SITE_STATS_CACHE_TTL_SECONDS = 3600;
+export const SITE_STATS_HOT_CACHE_TTL_MS = 15_000;
 export const SITE_STATS_RETENTION_TTL_SECONDS = 86400;
 export const SITE_STATS_REFRESH_LOCK_TTL_SECONDS = 300;
 export const SITE_STATS_QUERY_CONCURRENCY = 3;
@@ -200,13 +202,55 @@ function isFreshSnapshot(snapshot: SiteStatsOverviewResponse, now: Date): boolea
 export class SiteStatsService {
     private static inFlightOverview: Promise<SiteStatsOverviewResponse> | null = null;
     private static lastOverview: SiteStatsOverviewResponse | null = null;
+    private static lastOverviewLoadedAtMs: number = 0;
+    private static lastOverviewEnvelopeJson: string | null = null;
 
     static resetMemoryCache(): void {
         this.lastOverview = null;
+        this.lastOverviewLoadedAtMs = 0;
+        this.lastOverviewEnvelopeJson = null;
         this.inFlightOverview = null;
     }
 
+    private static setMemoryOverview(
+        overview: SiteStatsOverviewResponse,
+        nowMs: number,
+        rawJson?: string
+    ): void {
+        this.lastOverview = overview;
+        this.lastOverviewLoadedAtMs = nowMs;
+        this.lastOverviewEnvelopeJson = rawJson
+            ? `{"code":200,"message":"Success","data":${rawJson}}`
+            : serializeSuccessEnvelope(overview);
+    }
+
+    static async getOverviewResponseJson(now: Date = new Date()): Promise<string> {
+        const nowMs = now.getTime();
+        if (
+            this.lastOverview &&
+            this.lastOverviewEnvelopeJson &&
+            nowMs - this.lastOverviewLoadedAtMs < SITE_STATS_HOT_CACHE_TTL_MS &&
+            isFreshSnapshot(this.lastOverview, now)
+        ) {
+            return this.lastOverviewEnvelopeJson;
+        }
+        const overview = await this.getOverview(now);
+        if (this.lastOverview === overview && this.lastOverviewEnvelopeJson) {
+            return this.lastOverviewEnvelopeJson;
+        }
+        return serializeSuccessEnvelope(overview);
+    }
+
     static async getOverview(now: Date = new Date()): Promise<SiteStatsOverviewResponse> {
+        const nowMs = now.getTime();
+        if (
+            this.lastOverview &&
+            nowMs - this.lastOverviewLoadedAtMs < SITE_STATS_HOT_CACHE_TTL_MS &&
+            isFreshSnapshot(this.lastOverview, now)
+        ) {
+            return this.lastOverview;
+        }
+
         let cached: SiteStatsOverviewResponse | null = null;
 
         try {
@@ -215,7 +259,7 @@ export class SiteStatsService {
                 const parsed = JSON.parse(raw) as SiteStatsOverviewResponse;
                 if (parsed && typeof parsed.generatedAt === 'string') {
                     cached = parsed;
-                    this.lastOverview = parsed;
+                    this.setMemoryOverview(parsed, nowMs, raw);
                 }
             }
         } catch (error) {
@@ -629,12 +673,13 @@ export class SiteStatsService {
             topArticlesByView: mapTopArticleRows(topViewRows)
         };
 
-        this.lastOverview = payload;
+        const serialized = JSON.stringify(payload);
+        this.setMemoryOverview(payload, now.getTime(), serialized);
 
         try {
             await redisClient.set(
                 SITE_STATS_CACHE_KEY,
-                JSON.stringify(payload),
+                serialized,
                 'EX',
                 SITE_STATS_RETENTION_TTL_SECONDS
             );

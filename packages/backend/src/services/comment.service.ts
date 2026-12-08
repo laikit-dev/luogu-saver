@@ -3,7 +3,9 @@ import { EntityManager } from 'typeorm';
 import { evictCache } from '@/decorators/cache-evict';
 import { Article } from '@/entities/article';
 import { ArticleComment } from '@/entities/article-comment';
+import type { User } from '@/entities/user';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
+import type { UserColor } from '@/shared/user';
 import { httpError } from '@/utils/http-error';
 
 const COMMENTS_TTL_MS = 6 * 60 * 60 * 1000;
@@ -91,6 +93,20 @@ export interface LuoguComment {
     content: string;
 }
 
+interface RawCommentRow {
+    id: string | number;
+    article_id: string;
+    author_id: string | number;
+    content: string;
+    comment_time: string | number;
+    u_id: string | number | null;
+    u_name: string | null;
+    u_color: string | null;
+    u_ccf_level: string | number | null;
+    u_xcpc_level: string | number | null;
+    u_badge: string | null;
+}
+
 export class CommentService {
     /**
      * Returns all stored comments for an article, oldest first, with authors joined.
@@ -115,37 +131,52 @@ export class CommentService {
         manager?: EntityManager
     ): Promise<CommentsPageResult> {
         const limit = options.limit ?? DEFAULT_COMMENTS_PAGE_LIMIT;
-        const qb = getServiceRepository<ArticleComment>(ArticleComment, manager)
-            .createQueryBuilder('comment')
-            .leftJoin('comment.author', 'author')
-            .addSelect([
-                'author.id',
-                'author.name',
-                'author.color',
-                'author.ccfLevel',
-                'author.xcpcLevel',
-                'author.badge'
-            ])
-            .where('comment.articleId = :articleId', { articleId });
-
+        const params: unknown[] = [articleId];
+        let cursorClause = '';
         if (options.cursor) {
-            qb.andWhere(
-                '(comment.time > :cursorTime OR (comment.time = :cursorTime AND comment.id > :cursorId))',
-                {
-                    cursorTime: options.cursor.t,
-                    cursorId: options.cursor.id
-                }
-            );
+            cursorClause = 'AND (c.comment_time > ? OR (c.comment_time = ? AND c.id > ?))';
+            params.push(options.cursor.t, options.cursor.t, options.cursor.id);
         }
+        params.push(limit + 1);
 
-        const rows = await qb
-            .orderBy('comment.time', 'ASC')
-            .addOrderBy('comment.id', 'ASC')
-            .take(limit + 1)
-            .getMany();
+        const rawRows: RawCommentRow[] = await getServiceRepository<ArticleComment>(
+            ArticleComment,
+            manager
+        ).query(
+            `SELECT c.id, c.article_id, c.author_id, c.content, c.comment_time,
+                    u.id AS u_id, u.name AS u_name, u.color AS u_color,
+                    u.ccf_level AS u_ccf_level, u.xcpc_level AS u_xcpc_level, u.badge AS u_badge
+             FROM article_comment c
+             LEFT JOIN \`user\` u ON u.id = c.author_id
+             WHERE c.article_id = ?
+               ${cursorClause}
+             ORDER BY c.comment_time ASC, c.id ASC
+             LIMIT ?`,
+            params
+        );
 
-        const hasMore = rows.length > limit;
-        const comments = hasMore ? rows.slice(0, limit) : rows;
+        const hasMore = rawRows.length > limit;
+        const slice = hasMore ? rawRows.slice(0, limit) : rawRows;
+        const comments = slice.map(row => {
+            const comment = {
+                id: String(row.id),
+                articleId: row.article_id,
+                authorId: Number(row.author_id),
+                content: row.content,
+                time: Number(row.comment_time)
+            } as unknown as ArticleComment;
+            if (row.u_id != null && row.u_name != null) {
+                comment.author = {
+                    id: Number(row.u_id),
+                    name: row.u_name,
+                    color: row.u_color as UserColor,
+                    ccfLevel: Number(row.u_ccf_level ?? 0),
+                    xcpcLevel: Number(row.u_xcpc_level ?? 0),
+                    badge: row.u_badge ?? null
+                } as User;
+            }
+            return comment;
+        });
         const last = comments[comments.length - 1];
         const nextCursor = hasMore && last ? encodeCommentCursor(last.time, last.id) : null;
 

@@ -1,7 +1,8 @@
 import type { EntityManager } from 'typeorm';
 import { AppDataSource } from '@/data-source';
 import { logger } from '@/lib/logger';
-import { createJudgementDedupKey } from '@/entities/judgement-record';
+import { createJudgementCardGroupHash, createJudgementDedupKey } from '@/entities/judgement-record';
+import { JUDGEMENT_CACHE_VERSION_KEY } from '@/decorators/cache-evict';
 import type { UserPrize } from '@/entities/user';
 import type { UserColor } from '@/shared/user';
 import { isDuplicateKeyError, retryOnTransactionConflict } from '@/utils/db-errors';
@@ -1304,6 +1305,11 @@ class PageApplier {
         );
         const rows = pending.map(([key, item]) => [
             key,
+            createJudgementCardGroupHash({
+                reason: item.reason,
+                revokedPermission: item.revokedPermission,
+                addedPermission: item.addedPermission
+            }),
             item.uid,
             item.name,
             item.reason,
@@ -1322,12 +1328,12 @@ class PageApplier {
         ]);
         for (const batch of batchByBytes(
             rows,
-            row => Buffer.byteLength(String(row[7]), 'utf8') * 2,
+            row => Buffer.byteLength(String(row[8]), 'utf8') * 2,
             this.context.limits.statementBudget
         )) {
             await execute(
                 this.manager,
-                `INSERT INTO judgement_record (dedup_key, uid, name, reason, revoked_permission,
+                `INSERT INTO judgement_record (dedup_key, card_group_hash, uid, name, reason, revoked_permission,
                      added_permission, time, user_snapshot, full_record, fetch_log_id)
                  VALUES ? ON DUPLICATE KEY UPDATE id = id`,
                 [batch]
@@ -1344,5 +1350,9 @@ class PageApplier {
             'UPDATE judgement_fetch_log SET new_record_count = ?, skipped_count = ? WHERE id = ?',
             [inserted, items.length - inserted, log.insertId]
         );
+        this.effects.cacheKeys.add('judgement:stats');
+        if (inserted > 0) {
+            this.effects.cacheKeys.add(JUDGEMENT_CACHE_VERSION_KEY);
+        }
     }
 }

@@ -9,6 +9,11 @@ export const responseHelper = async (ctx: Context, next: Next) => {
             data
         };
     };
+    ctx.successJson = (rawJson: string) => {
+        ctx.status = 200;
+        ctx.type = 'application/json; charset=utf-8';
+        ctx.body = rawJson;
+    };
     ctx.fail = (code: number, msg: string, data: unknown = null) => {
         ctx.status = 200;
         const normalized = String(msg ?? '')

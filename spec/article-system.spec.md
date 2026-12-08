@@ -224,7 +224,9 @@ These read endpoints SHALL NOT create archive tasks, contact Luogu, mutate view 
 | `saveLuoguArticle(data, forceUpdate)` | evicts    | `article:${data.lid}`, `article:count`, `article:author_titles:${data.author.uid}`              |
 | `updateArticleSummary(id, summary)`   | evicts    | `article:${id}`                                                                                 |
 
-`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality.
+`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), SHALL project only public `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality. `GET /article/recent` without `updated_after` MAY serve pre-serialized JSON responses from a bounded 10-second in-process LRU cache keyed by `(count, truncated_count)`.
+
+`getArticleById` and `getRecentArticlesCached` SHALL omit the `@Cacheable` `EntityClass` argument so Redis cache hits skip `class-transformer` reflection hydration. High-frequency read-only queries (`getArticleAccessMeta`, `queryRecentArticles`, `getRecommendationArticlesByIds`, `getArticleByIdWithoutCache`) MAY execute parameterized raw SQL via `manager.query()` with direct lightweight row mapping instead of TypeORM entity hydration while preserving exact field shapes.
 
 `getArticleAccessMeta(id, manager?)` SHALL return `{ id, deleted, deleteReason, title, authorId, commentsFetchedAt } | null` without loading `content` or joining `author`. `articleExists(id, manager?)` SHALL check existence selecting only `id`. `getArticleEmbeddingMeta(id, manager?)` SHALL select only `id`, `title`, `authorId`, `category`, `tags`, and `deleted` without `content` or `author`. `updateArticleSummary(id, summary, manager?)` SHALL return `false` when the article does not exist; otherwise it SHALL update only the `summary` column without loading `content`, evict `article:${id}` (without evicting `article:count`) when `manager` is omitted, and return `true`.
 
@@ -234,8 +236,10 @@ Each ArticleService read/write method that accepts an optional `manager` argumen
 When a cached read method receives a manager argument, it SHALL bypass Redis cache reads and writes.
 
 `getArticleById(id, manager?)` SHALL delegate its database lookup to
-`getArticleByIdWithoutCache(id, manager?)`. The uncached method SHALL query by ID with the `author`
-relation using the supplied manager when present and SHALL NOT read or write Redis. It SHALL be
+`getArticleByIdWithoutCache(id, manager?)`. The uncached method SHALL query by ID with public
+`author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`,
+`createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`) using the supplied
+manager when present and SHALL NOT read or write Redis. It SHALL be
 the only uncached full single-article lookup method (alongside the lightweight metadata/existence
 projections `getArticleAccessMeta`, `articleExists`, and `getArticleEmbeddingMeta`).
 

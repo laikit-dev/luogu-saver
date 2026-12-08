@@ -171,7 +171,9 @@ interface SiteStatsOverviewResponse {
       `idx_user_color_ccf_level (color, ccf_level)`.
 3. `SiteStatsService.getOverview()` SHALL cache the serialized JSON response in Redis at key
    `stats:overview` with a retention TTL of `86400` seconds (24 hours) and a freshness window of
-   `3600` seconds (1 hour, reported in `cachedTtlSeconds`).
+   `3600` seconds (1 hour, reported in `cachedTtlSeconds`). It MAY serve a fresh in-process
+   snapshot (and its pre-serialized HTTP response JSON via `getOverviewResponseJson()`) for up to
+   `15` seconds without repeating a Redis read or JSON serialization.
 4. Stale-while-revalidate behavior:
     - When a cached entry exists and `nowMs - Date.parse(cached.generatedAt) < 3600_000`, return
       the cached entry immediately without querying MariaDB.

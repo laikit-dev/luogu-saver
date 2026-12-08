@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { config } from '@/config';
 import type { Article } from '@/entities/article';
 import { ArticleService } from '@/services/article.service';
 import { logger } from '@/lib/logger';
+import { TtlLruCache } from '@/utils/lru-cache';
 import { clampInt } from '@/utils/number';
 import { withTimeout } from '@/utils/timeout';
 
@@ -102,8 +104,26 @@ const HYBRID_RRF_K = 60;
 const HYBRID_MAX_OFFSET = 200;
 const QUERY_EMBEDDING_CACHE_MAX = 200;
 const QUERY_EMBEDDING_CACHE_TTL_MS = 5 * 60 * 1000;
+const FIRST_PAGE_CACHE_MAX = 256;
+const FIRST_PAGE_L1_TTL_MS = 10_000;
+const FIRST_PAGE_REDIS_TTL_SECONDS = 45;
 
 const queryEmbeddingCache = new Map<string, { embedding: number[]; expiresAt: number }>();
+const firstPageSearchCache = new TtlLruCache<SearchArticlesResult>(
+    FIRST_PAGE_CACHE_MAX,
+    FIRST_PAGE_L1_TTL_MS
+);
+const inFlightFirstPageSearches = new Map<string, Promise<SearchArticlesResult>>();
+
+async function getRedisClientIfAvailable() {
+    if (!config?.redis?.host) return null;
+    try {
+        const { redisClient } = await import('@/lib/redis');
+        return redisClient;
+    } catch {
+        return null;
+    }
+}
 
 export class SearchService {
     private static client: any = null;
@@ -200,8 +220,10 @@ export class SearchService {
     }
 
     private static truncateText(text: string, maxCodePoints: number): string {
-        const codePoints = Array.from(text || '');
-        if (codePoints.length <= maxCodePoints) return text || '';
+        if (!text) return '';
+        if (text.length <= maxCodePoints) return text;
+        const codePoints = Array.from(text);
+        if (codePoints.length <= maxCodePoints) return text;
         return `${codePoints.slice(0, maxCodePoints).join('')}...`;
     }
 
@@ -402,6 +424,24 @@ export class SearchService {
 
     static clearQueryEmbeddingCache(): void {
         queryEmbeddingCache.clear();
+        firstPageSearchCache.clear();
+    }
+
+    static clearSearchCache(): void {
+        firstPageSearchCache.clear();
+    }
+
+    private static buildFirstPageCacheKey(
+        q: string,
+        limit: number,
+        filter: string[],
+        resolvedSort: string[] | undefined,
+        useHybrid: boolean
+    ): string {
+        const digest = createHash('sha256')
+            .update(JSON.stringify([q, limit, filter, resolvedSort ?? null, useHybrid]))
+            .digest('hex');
+        return `search:articles:p1:${digest}`;
     }
 
     private static shouldUseHybridSearch(
@@ -630,6 +670,85 @@ export class SearchService {
         const filter = this.buildArticleSearchFilters(params);
         const q = (params.q || '').trim();
         const resolvedSort = this.resolveArticleSearchSort(q, params.sort);
+        const offset = (page - 1) * limit;
+        const useHybrid = this.shouldUseHybridSearch(q, params, offset);
+        const canCacheFirstPage =
+            page === 1 && params.updatedAfter === undefined && params.updatedBefore === undefined;
+
+        if (canCacheFirstPage) {
+            const cacheKey = this.buildFirstPageCacheKey(q, limit, filter, resolvedSort, useHybrid);
+            const l1Hit = firstPageSearchCache.get(cacheKey);
+            if (l1Hit) return l1Hit;
+
+            const existing = inFlightFirstPageSearches.get(cacheKey);
+            if (existing) return existing;
+
+            const loadPromise = (async () => {
+                const redis = await getRedisClientIfAvailable();
+                if (redis) {
+                    try {
+                        const raw = await redis.get(cacheKey);
+                        if (raw) {
+                            const parsed = JSON.parse(raw) as SearchArticlesResult;
+                            firstPageSearchCache.set(cacheKey, parsed, FIRST_PAGE_L1_TTL_MS);
+                            return parsed;
+                        }
+                    } catch (error) {
+                        logger.warn({ error }, 'Failed to read search result cache');
+                    }
+                }
+
+                const fresh = await this.executeArticleSearch(
+                    params,
+                    q,
+                    page,
+                    limit,
+                    offset,
+                    filter,
+                    resolvedSort,
+                    useHybrid
+                );
+                firstPageSearchCache.set(cacheKey, fresh, FIRST_PAGE_L1_TTL_MS);
+                if (redis) {
+                    redis
+                        .set(cacheKey, JSON.stringify(fresh), 'EX', FIRST_PAGE_REDIS_TTL_SECONDS)
+                        .catch(error =>
+                            logger.warn({ error }, 'Failed to write search result cache')
+                        );
+                }
+                return fresh;
+            })();
+
+            inFlightFirstPageSearches.set(cacheKey, loadPromise);
+            try {
+                return await loadPromise;
+            } finally {
+                inFlightFirstPageSearches.delete(cacheKey);
+            }
+        }
+
+        return this.executeArticleSearch(
+            params,
+            q,
+            page,
+            limit,
+            offset,
+            filter,
+            resolvedSort,
+            useHybrid
+        );
+    }
+
+    private static async executeArticleSearch(
+        params: SearchArticlesParams,
+        q: string,
+        page: number,
+        limit: number,
+        offset: number,
+        filter: string[],
+        resolvedSort: string[] | undefined,
+        useHybrid: boolean
+    ): Promise<SearchArticlesResult> {
         const baseSearchParams: SearchParams = {
             page,
             hitsPerPage: limit,
@@ -646,16 +765,19 @@ export class SearchService {
                 'viewCount',
                 'priority'
             ],
-            attributesToHighlight: ['title', 'summary', 'authorName'],
-            highlightPreTag: '<mark>',
-            highlightPostTag: '</mark>',
+            ...(q
+                ? {
+                      attributesToHighlight: ['title', 'summary', 'authorName'],
+                      highlightPreTag: '<mark>',
+                      highlightPostTag: '</mark>'
+                  }
+                : {}),
             ...(resolvedSort ? { sort: resolvedSort } : {})
         };
 
         const index = await this.getArticleIndex();
-        const offset = (page - 1) * limit;
 
-        if (!this.shouldUseHybridSearch(q, params, offset)) {
+        if (!useHybrid) {
             const result = await index.search(q, baseSearchParams);
             return {
                 hits: result.hits.map((hit: any) => this.mapLexicalHit(hit)),

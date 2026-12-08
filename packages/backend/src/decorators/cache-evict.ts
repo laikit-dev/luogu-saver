@@ -1,13 +1,44 @@
 import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
+import { hotResponseJsonCache, publicAuthorCache } from '@/utils/lru-cache';
+
+const USER_CACHE_KEY_PATTERN = /^user:(\d+)$/;
+export const JUDGEMENT_CACHE_VERSION_KEY = 'judgement:cache_version';
 
 export async function evictCache(keys: string | string[]): Promise<void> {
-    const keysToDelete = Array.isArray(keys) ? keys : [keys];
-    if (keysToDelete.length === 0) return;
+    const inputKeys = Array.isArray(keys) ? keys : [keys];
+    if (inputKeys.length === 0) return;
 
+    const keysToDelete = new Set<string>();
+    let bumpJudgementVersion = false;
+    for (const key of inputKeys) {
+        if (key === JUDGEMENT_CACHE_VERSION_KEY) {
+            bumpJudgementVersion = true;
+            hotResponseJsonCache.deleteByPrefix('judgement:');
+            continue;
+        }
+        keysToDelete.add(key);
+        hotResponseJsonCache.delete(key);
+        if (key.startsWith('article:recent:')) {
+            hotResponseJsonCache.deleteByPrefix('article:recent:');
+        }
+        const userMatch = USER_CACHE_KEY_PATTERN.exec(key);
+        if (userMatch) {
+            const uid = userMatch[1];
+            publicAuthorCache.delete(uid);
+            keysToDelete.add(`user:public:${uid}`);
+        }
+    }
+
+    const redisKeys = [...keysToDelete];
     try {
-        await redisClient.del(...keysToDelete);
-        logger.debug({ keys: keysToDelete }, 'Cache evicted successfully');
+        if (redisKeys.length > 0) {
+            await redisClient.del(...redisKeys);
+        }
+        if (bumpJudgementVersion) {
+            await redisClient.incr(JUDGEMENT_CACHE_VERSION_KEY);
+        }
+        logger.debug({ keys: redisKeys, bumpJudgementVersion }, 'Cache evicted successfully');
     } catch (err) {
         logger.error({ err }, 'Error evicting Redis cache');
     }

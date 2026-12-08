@@ -6,7 +6,7 @@ import { SiteStatsService } from '@/services/site-stats.service';
 const router = new Router<DefaultState, Context>({ prefix: '/stats' });
 
 router.get('/overview', async (ctx: Context) => {
-    ctx.success(await SiteStatsService.getOverview());
+    ctx.successJson(await SiteStatsService.getOverviewResponseJson());
 });
 
 router.get('/queues', async (ctx: Context) => {

@@ -60,7 +60,7 @@ export class User extends BaseEntity {
     @UpdateDateColumn({ name: 'updated_at' })
     updatedAt: number;
 
-    @Cacheable(3600 * 24 * 3, id => `user:${id}`, User)
+    @Cacheable(3600 * 24 * 3, id => `user:${id}`)
     static async findById(id: number) {
         return await User.findOne({ where: { id } });
     }

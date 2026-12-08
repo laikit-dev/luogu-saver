@@ -8,7 +8,7 @@ vi.mock('@/entities/user', () => ({ User: { find: mocks.find } }));
 vi.mock('@/services/search.service', () => ({ SearchService: { searchArticles: mocks.search } }));
 vi.mock('@/lib/logger', () => ({ logger: { warn: mocks.warn, error: vi.fn() } }));
 
-import searchRouter from '../src/routers/search.router';
+import searchRouter, { clearSearchAuthorCache } from '../src/routers/search.router';
 
 const author = {
     id: 42,
@@ -61,6 +61,7 @@ async function request() {
 
 beforeEach(() => {
     vi.resetAllMocks();
+    clearSearchAuthorCache();
     mocks.search.mockResolvedValue(result);
     mocks.find.mockResolvedValue([author]);
 });

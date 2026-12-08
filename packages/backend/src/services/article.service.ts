@@ -7,7 +7,14 @@ import { ArticleCategory } from '@/shared/article';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { markContentChecked, saveHashedContent } from '@/services/helpers/hashed-content.helper';
 import { backfillPublishTime, normalizePublishTime } from '@/services/helpers/publish-time.helper';
-import { PUBLIC_AUTHOR_COLUMNS } from '@/services/helpers/public-author.helper';
+import {
+    mapPublicAuthorFromRawRow,
+    parseJsonStringArray,
+    PUBLIC_AUTHOR_RAW_SELECT,
+    toDateOrNull,
+    toRequiredDate,
+    type PublicAuthorRawRow
+} from '@/services/helpers/public-author.helper';
 import type { Article as LuoguArticle } from '@/types/luogu-api';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
 import { logger } from '@/lib/logger';
@@ -44,28 +51,93 @@ end
 return entries
 `;
 
-const RECENT_ARTICLE_COLUMNS = [
-    'article.id',
-    'article.title',
-    'article.authorId',
-    'article.category',
-    'article.upvote',
-    'article.favorCount',
-    'article.solutionForPid',
-    'article.priority',
-    'article.deleted',
-    'article.tags',
-    'article.publishTime',
-    'article.createdAt',
-    'article.updatedAt',
-    'article.deleteReason',
-    'article.contentHash',
-    'article.viewCount',
-    'article.summary',
-    'article.commentsFetchedAt',
-    'article.checkedAt',
-    'author'
-];
+interface RawArticleRow extends PublicAuthorRawRow {
+    id: string;
+    title: string;
+    content: string;
+    author_id: number | string;
+    category: number | string;
+    upvote: number | string;
+    favor_count: number | string;
+    solution_for_pid: string | null;
+    priority: number | string;
+    deleted: number | boolean;
+    tags: unknown;
+    publish_time: number | string | null;
+    created_at: Date | string;
+    updated_at: Date | string;
+    delete_reason: string | null;
+    content_hash: string | null;
+    view_count: number | string;
+    summary: string | null;
+    comments_fetched_at: Date | string | null;
+    checked_at: Date | string | null;
+}
+
+interface RawArticleAccessMetaRow {
+    id: string;
+    deleted: number | boolean;
+    delete_reason: string | null;
+    title: string;
+    author_id: number | string;
+    comments_fetched_at: Date | string | null;
+}
+
+interface RawRecommendationArticleRow extends PublicAuthorRawRow {
+    id: string;
+    title: string;
+    category: number | string;
+    updated_at: Date | string;
+    tags: unknown;
+    summary: string | null;
+    view_count: number | string | null;
+}
+
+const ARTICLE_BASE_RAW_COLUMNS = `a.id,
+    a.title,
+    a.author_id,
+    a.category,
+    a.upvote,
+    a.favor_count,
+    a.solution_for_pid,
+    a.priority,
+    a.deleted,
+    a.tags,
+    a.publish_time,
+    a.created_at,
+    a.updated_at,
+    a.delete_reason,
+    a.content_hash,
+    a.view_count,
+    a.summary,
+    a.comments_fetched_at,
+    a.checked_at`;
+
+function mapRawArticleRow(row: RawArticleRow): Article {
+    return {
+        id: row.id,
+        title: row.title,
+        content: row.content ?? '',
+        authorId: Number(row.author_id),
+        category: Number(row.category),
+        upvote: Number(row.upvote ?? 0),
+        favorCount: Number(row.favor_count ?? 0),
+        solutionForPid: row.solution_for_pid ?? undefined,
+        priority: Number(row.priority ?? 0),
+        deleted: Boolean(row.deleted),
+        tags: parseJsonStringArray(row.tags),
+        publishTime: row.publish_time == null ? null : Number(row.publish_time),
+        createdAt: toRequiredDate(row.created_at),
+        updatedAt: toRequiredDate(row.updated_at),
+        deleteReason: row.delete_reason ?? null,
+        contentHash: row.content_hash ?? undefined,
+        viewCount: Number(row.view_count ?? 0),
+        summary: row.summary ?? undefined,
+        commentsFetchedAt: toDateOrNull(row.comments_fetched_at),
+        checkedAt: toDateOrNull(row.checked_at),
+        author: mapPublicAuthorFromRawRow(row)
+    } as Article;
+}
 
 export class ArticleService {
     private static viewCountFlushTimer: NodeJS.Timeout | null = null;
@@ -78,7 +150,7 @@ export class ArticleService {
      * @param id Article ID
      * @return Article or null if not found
      */
-    @Cacheable(600, id => `article:${id}`, Article)
+    @Cacheable(600, id => `article:${id}`)
     static async getArticleById(id: string, manager?: EntityManager): Promise<Article | null> {
         return await this.getArticleByIdWithoutCache(id, manager);
     }
@@ -87,10 +159,15 @@ export class ArticleService {
         id: string,
         manager?: EntityManager
     ): Promise<Article | null> {
-        return await getServiceRepository<Article>(Article, manager).findOne({
-            where: { id },
-            relations: ['author']
-        });
+        const rows: RawArticleRow[] = await getServiceRepository<Article>(Article, manager).query(
+            `SELECT ${ARTICLE_BASE_RAW_COLUMNS}, a.content, ${PUBLIC_AUTHOR_RAW_SELECT}
+             FROM article a
+             LEFT JOIN \`user\` u ON u.id = a.author_id
+             WHERE a.id = ?
+             LIMIT 1`,
+            [id]
+        );
+        return rows.length > 0 ? mapRawArticleRow(rows[0]) : null;
     }
 
     /**
@@ -101,10 +178,26 @@ export class ArticleService {
         id: string,
         manager?: EntityManager
     ): Promise<ArticleAccessMeta | null> {
-        return await getServiceRepository<Article>(Article, manager).findOne({
-            where: { id },
-            select: ['id', 'deleted', 'deleteReason', 'title', 'authorId', 'commentsFetchedAt']
-        });
+        const rows: RawArticleAccessMetaRow[] = await getServiceRepository<Article>(
+            Article,
+            manager
+        ).query(
+            `SELECT id, deleted, delete_reason, title, author_id, comments_fetched_at
+             FROM article
+             WHERE id = ?
+             LIMIT 1`,
+            [id]
+        );
+        if (rows.length === 0) return null;
+        const row = rows[0];
+        return {
+            id: row.id,
+            deleted: Boolean(row.deleted),
+            deleteReason: row.delete_reason ?? null,
+            title: row.title,
+            authorId: Number(row.author_id),
+            commentsFetchedAt: toDateOrNull(row.comments_fetched_at)
+        };
     }
 
     static async articleExists(id: string, manager?: EntityManager): Promise<boolean> {
@@ -167,7 +260,7 @@ export class ArticleService {
         return await this.queryRecentArticles(count, updatedAfter, manager);
     }
 
-    @Cacheable(600, (count: number) => `article:recent:${count}:all`, Article)
+    @Cacheable(600, (count: number) => `article:recent:${count}:all`)
     private static async getRecentArticlesCached(count: number): Promise<Article[]> {
         return await this.queryRecentArticles(count);
     }
@@ -177,31 +270,25 @@ export class ArticleService {
         updatedAfter?: Date,
         manager?: EntityManager
     ): Promise<Article[]> {
-        const qb = getServiceRepository<Article>(Article, manager)
-            .createQueryBuilder('article')
-            .leftJoinAndSelect('article.author', 'author')
-            .select(RECENT_ARTICLE_COLUMNS)
-            .addSelect(`LEFT(article.content, ${RECENT_CONTENT_PREVIEW_CHARS})`, 'contentPreview')
-            .where('article.deleted = :deleted', { deleted: false })
-            .orderBy('article.priority', 'DESC')
-            .addOrderBy('article.updatedAt', 'DESC')
-            .limit(count);
-
+        const params: unknown[] = [];
+        let whereClause = 'WHERE a.deleted = 0';
         if (updatedAfter) {
-            qb.andWhere('article.updatedAt > :updatedAfter', { updatedAfter });
+            whereClause += ' AND a.updated_at > ?';
+            params.push(updatedAfter);
         }
-
-        const { entities, raw } = await qb.getRawAndEntities();
-        const previewById = new Map<string, string>();
-        for (const row of raw as Array<{ article_id?: string; contentPreview?: string | null }>) {
-            if (typeof row.article_id === 'string') {
-                previewById.set(row.article_id, row.contentPreview ?? '');
-            }
-        }
-        for (const entity of entities) {
-            entity.content = previewById.get(entity.id) ?? '';
-        }
-        return entities;
+        params.push(count);
+        const rows: RawArticleRow[] = await getServiceRepository<Article>(Article, manager).query(
+            `SELECT ${ARTICLE_BASE_RAW_COLUMNS},
+                    LEFT(a.content, ${RECENT_CONTENT_PREVIEW_CHARS}) AS content,
+                    ${PUBLIC_AUTHOR_RAW_SELECT}
+             FROM article a
+             LEFT JOIN \`user\` u ON u.id = a.author_id
+             ${whereClause}
+             ORDER BY a.priority DESC, a.updated_at DESC
+             LIMIT ?`,
+            params
+        );
+        return rows.map(mapRawArticleRow);
     }
 
     /*
@@ -601,35 +688,30 @@ export class ArticleService {
     ): Promise<RecommendationArticleRow[]> {
         if (!ids || ids.length === 0) return [];
 
-        const entities = await getServiceRepository<Article>(Article, manager)
-            .createQueryBuilder('article')
-            .leftJoin('article.author', 'author')
-            .select([
-                'article.id',
-                'article.title',
-                'article.category',
-                'article.updatedAt',
-                'article.tags',
-                'article.summary',
-                'article.viewCount',
-                'article.authorId',
-                ...PUBLIC_AUTHOR_COLUMNS
-            ])
-            .where('article.id IN (:...ids)', { ids })
-            .andWhere('article.deleted = :deleted', { deleted: false })
-            .getMany();
+        const placeholders = ids.map(() => '?').join(', ');
+        const rows: RawRecommendationArticleRow[] = await getServiceRepository<Article>(
+            Article,
+            manager
+        ).query(
+            `SELECT a.id, a.title, a.category, a.updated_at, a.tags, a.summary, a.view_count,
+                    ${PUBLIC_AUTHOR_RAW_SELECT}
+             FROM article a
+             LEFT JOIN \`user\` u ON u.id = a.author_id
+             WHERE a.id IN (${placeholders}) AND a.deleted = 0`,
+            ids
+        );
 
         const articleMap = new Map<string, RecommendationArticleRow>();
-        for (const article of entities) {
-            articleMap.set(article.id, {
-                id: article.id,
-                title: article.title,
-                category: article.category,
-                updatedAt: article.updatedAt,
-                tags: article.tags,
-                summary: article.summary,
-                viewCount: article.viewCount ?? 0,
-                author: article.author
+        for (const row of rows) {
+            articleMap.set(row.id, {
+                id: row.id,
+                title: row.title,
+                category: Number(row.category),
+                updatedAt: toRequiredDate(row.updated_at),
+                tags: parseJsonStringArray(row.tags),
+                summary: row.summary ?? undefined,
+                viewCount: Number(row.view_count ?? 0),
+                author: mapPublicAuthorFromRawRow(row)
             });
         }
 

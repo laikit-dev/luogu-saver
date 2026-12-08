@@ -50,7 +50,7 @@ export class ArticleHistoryService {
      * @param articleId - The ID of the article
      * @returns An array of ArticleHistory entries
      */
-    @Cacheable(600, (articleId: string) => `article_history:${articleId}`, ArticleHistory)
+    @Cacheable(600, (articleId: string) => `article_history:${articleId}`)
     public static async getHistoryByArticleId(
         articleId: string,
         manager?: EntityManager

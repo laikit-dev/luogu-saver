@@ -108,7 +108,7 @@ Behavior:
 3. Attempt `redisClient.get(cacheKey)`.
 4. If a cached string exists, parse it as JSON.
 5. If `EntityClass` exists, return `plainToInstance(EntityClass, parsedResult)`.
-6. If `EntityClass` is absent, return the parsed result.
+6. If `EntityClass` is absent, return the parsed plain object directly without reflection hydration. Read-only cached methods whose callers do not require TypeORM entity prototype methods SHALL omit `EntityClass`.
 7. If Redis read or JSON parse throws, log the error and continue to the original method.
 8. If an in-process computation for the same `cacheKey` is already in flight, await and return that in-flight promise (applying `EntityClass` hydration only on Redis cache hits, not altering the in-flight return value) instead of executing the original method concurrently.
 9. Otherwise call the original method, register its promise in the in-flight map for `cacheKey`, and remove the entry in `finally` regardless of fulfillment or rejection so failures are never cached.
@@ -131,8 +131,13 @@ Behavior:
 6. If key deletion throws, log the error and still return the original method result.
 
 `evictCache(keys)` SHALL accept one logical Redis key or an array of logical Redis keys. It SHALL
-skip empty arrays, delete non-empty keys in one Redis `del` call, log successful deletion at debug
-level, and log deletion failures without throwing. `CacheEvict` SHALL use this operation.
+skip empty arrays, delete any matching entries from the in-process hot-response and public-author
+LRU caches synchronously, delete non-empty keys in one Redis `del` call, log successful deletion at
+debug level, and log deletion failures without throwing. `CacheEvict` SHALL use this operation.
+
+### 7.1 In-Process Pre-Serialized Hot JSON Cache
+
+High-frequency read-only HTTP endpoints (`GET /article/recent` without `updated_after`, `GET /stats/overview`, `GET /advertisement/current`, and unfiltered `GET /judgement` / `GET /judgement/stats`) MAY cache immutable pre-serialized HTTP response JSON strings (`{"code":200,"message":"Success","data":...}`) in a bounded in-process TTL LRU cache (5–15 seconds TTL) and transmit them directly via `ctx.successJson(rawJson)` with `Content-Type: application/json; charset=utf-8`, bypassing repeated Redis reads, `JSON.parse`, and `JSON.stringify`. Cache invalidation via `evictCache` SHALL clear affected in-process keys immediately.
 
 `CacheEvict` waits for the decorated method, not for a transaction owned by its caller.
 Article-history writes performed with an externally supplied transaction manager SHALL leave

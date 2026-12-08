@@ -464,7 +464,14 @@ describe('UserService.upsertLuoguUsers bulk inline upsert', () => {
         expect(withBadgeRows[1].badge).toBeNull();
         expect(withoutBadgeRows.map((r: { id: number }) => r.id)).toEqual([2]);
         expect('badge' in withoutBadgeRows[0]).toBe(false);
-        expect(mocks.redisDel).toHaveBeenCalledWith('user:1', 'user:2', 'user:3');
+        expect(mocks.redisDel).toHaveBeenCalledWith(
+            'user:1',
+            'user:public:1',
+            'user:2',
+            'user:public:2',
+            'user:3',
+            'user:public:3'
+        );
     });
 
     it('chunks large inputs, preserves explicit clears, and validates before writing', async () => {

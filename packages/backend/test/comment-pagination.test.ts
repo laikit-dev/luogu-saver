@@ -72,32 +72,35 @@ describe('comment cursor & query parsing', () => {
 });
 
 describe('CommentService.getCommentsPageByArticle', () => {
-    function createMockManager(rows: Array<{ id: string; time: number; content: string }>) {
-        const qb = {
-            leftJoin: vi.fn().mockReturnThis(),
-            addSelect: vi.fn().mockReturnThis(),
-            where: vi.fn().mockReturnThis(),
-            andWhere: vi.fn().mockReturnThis(),
-            orderBy: vi.fn().mockReturnThis(),
-            addOrderBy: vi.fn().mockReturnThis(),
-            take: vi.fn().mockReturnThis(),
-            getMany: vi.fn().mockResolvedValue(rows)
-        };
+    function createMockManager(
+        rows: Array<{
+            id: string;
+            article_id: string;
+            author_id: number;
+            comment_time: number;
+            content: string;
+            u_id?: number | null;
+            u_name?: string | null;
+            u_color?: string | null;
+            u_ccf_level?: number | null;
+            u_xcpc_level?: number | null;
+            u_badge?: string | null;
+        }>
+    ) {
+        const query = vi.fn().mockResolvedValue(rows);
         const manager = {
-            getRepository: vi.fn().mockReturnValue({
-                createQueryBuilder: vi.fn().mockReturnValue(qb)
-            })
+            getRepository: vi.fn().mockReturnValue({ query })
         } as unknown as EntityManager;
-        return { manager, qb };
+        return { manager, query };
     }
 
     it('returns up to limit comments and sets nextCursor when more rows exist', async () => {
         const rows = [
-            { id: '10', time: 1000, content: 'c1' },
-            { id: '11', time: 1000, content: 'c2' },
-            { id: '12', time: 1001, content: 'c3' }
+            { id: '10', article_id: 'abc12345', author_id: 1, comment_time: 1000, content: 'c1' },
+            { id: '11', article_id: 'abc12345', author_id: 2, comment_time: 1000, content: 'c2' },
+            { id: '12', article_id: 'abc12345', author_id: 3, comment_time: 1001, content: 'c3' }
         ];
-        const { manager, qb } = createMockManager(rows);
+        const { manager, query } = createMockManager(rows);
 
         const page = await CommentService.getCommentsPageByArticle(
             'abc12345',
@@ -105,21 +108,34 @@ describe('CommentService.getCommentsPageByArticle', () => {
             manager
         );
 
-        expect(qb.where).toHaveBeenCalledWith('comment.articleId = :articleId', {
-            articleId: 'abc12345'
-        });
-        expect(qb.andWhere).not.toHaveBeenCalled();
-        expect(qb.orderBy).toHaveBeenCalledWith('comment.time', 'ASC');
-        expect(qb.addOrderBy).toHaveBeenCalledWith('comment.id', 'ASC');
-        expect(qb.take).toHaveBeenCalledWith(3);
+        expect(query).toHaveBeenCalledTimes(1);
+        const [sql, params] = query.mock.calls[0];
+        expect(sql).toContain('WHERE c.article_id = ?');
+        expect(sql).not.toContain('c.comment_time > ?');
+        expect(sql).toContain('ORDER BY c.comment_time ASC, c.id ASC');
+        expect(params).toEqual(['abc12345', 3]);
 
         expect(page.comments.map(c => c.id)).toEqual(['10', '11']);
         expect(decodeCommentCursor(page.nextCursor)).toEqual({ t: 1000, id: '11' });
     });
 
     it('applies the keyset predicate when cursor is provided and returns nextCursor=null on last page', async () => {
-        const rows = [{ id: '12', time: 1001, content: 'c3' }];
-        const { manager, qb } = createMockManager(rows);
+        const rows = [
+            {
+                id: '12',
+                article_id: 'abc12345',
+                author_id: 42,
+                comment_time: 1001,
+                content: 'c3',
+                u_id: 42,
+                u_name: 'Alice',
+                u_color: 'Red',
+                u_ccf_level: 7,
+                u_xcpc_level: 0,
+                u_badge: 'NOI'
+            }
+        ];
+        const { manager, query } = createMockManager(rows);
         const cursor = { t: 1000, id: '11' };
 
         const page = await CommentService.getCommentsPageByArticle(
@@ -128,11 +144,26 @@ describe('CommentService.getCommentsPageByArticle', () => {
             manager
         );
 
-        expect(qb.andWhere).toHaveBeenCalledWith(
-            '(comment.time > :cursorTime OR (comment.time = :cursorTime AND comment.id > :cursorId))',
-            { cursorTime: 1000, cursorId: '11' }
-        );
-        expect(page.comments).toEqual(rows);
+        const [sql, params] = query.mock.calls[0];
+        expect(sql).toContain('AND (c.comment_time > ? OR (c.comment_time = ? AND c.id > ?))');
+        expect(params).toEqual(['abc12345', 1000, 1000, '11', 3]);
+        expect(page.comments).toEqual([
+            {
+                id: '12',
+                articleId: 'abc12345',
+                authorId: 42,
+                content: 'c3',
+                time: 1001,
+                author: {
+                    id: 42,
+                    name: 'Alice',
+                    color: 'Red',
+                    ccfLevel: 7,
+                    xcpcLevel: 0,
+                    badge: 'NOI'
+                }
+            }
+        ]);
         expect(page.nextCursor).toBeNull();
     });
 });
