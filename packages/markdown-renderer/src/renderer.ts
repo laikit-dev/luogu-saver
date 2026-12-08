@@ -632,11 +632,31 @@ type ShikiRuntime = {
 };
 
 const CODE_BLOCK_CACHE_MAX = 256;
-const CODE_BLOCK_CACHE_MAX_CHARS = 100_000;
+const CODE_BLOCK_CACHE_MAX_CHARS = 16_384;
+const CODE_BLOCK_CACHE_MAX_TOTAL_CHARS = 262_144;
+
+type CachedCodeBlockEntry = {
+    source: string;
+    pre: Element;
+};
 
 let shikiRuntimePromise: Promise<ShikiRuntime> | null = null;
 const shikiThemePromises = new Map<ShikiThemeId, Promise<void>>();
-const codeBlockHastCache = new Map<string, Element>();
+const codeBlockHastCache = new Map<string, CachedCodeBlockEntry>();
+let codeBlockCacheTotalChars = 0;
+
+function fnv1aHashPair(text: string): string {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x050c5d1f;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= ch ^ (i & 0xff);
+        h2 = Math.imul(h2, 0x01000193);
+    }
+    return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
 
 function cloneHastNode<T extends ElementContent>(node: T): T {
     if (node.type === 'text') {
@@ -659,30 +679,61 @@ function cloneHastNode<T extends ElementContent>(node: T): T {
     return { ...node };
 }
 
-function getCachedCodeBlock(key: string): Element | undefined {
+function getCachedCodeBlock(key: string, source: string): Element | undefined {
     const cached = codeBlockHastCache.get(key);
-    if (!cached) return undefined;
+    if (!cached || cached.source !== source) return undefined;
     codeBlockHastCache.delete(key);
     codeBlockHastCache.set(key, cached);
-    return cloneHastNode(cached);
+    return cloneHastNode(cached.pre);
 }
 
-function setCachedCodeBlock(key: string, pre: Element): void {
-    if (codeBlockHastCache.has(key)) {
+function setCachedCodeBlock(key: string, source: string, pre: Element): void {
+    const existing = codeBlockHastCache.get(key);
+    if (existing) {
+        codeBlockCacheTotalChars -= existing.source.length;
         codeBlockHastCache.delete(key);
-    } else if (codeBlockHastCache.size >= CODE_BLOCK_CACHE_MAX) {
-        const oldestKey = codeBlockHastCache.keys().next().value;
-        if (oldestKey !== undefined) codeBlockHastCache.delete(oldestKey);
     }
-    codeBlockHastCache.set(key, cloneHastNode(pre));
+    while (
+        codeBlockHastCache.size >= CODE_BLOCK_CACHE_MAX ||
+        codeBlockCacheTotalChars + source.length > CODE_BLOCK_CACHE_MAX_TOTAL_CHARS
+    ) {
+        const oldest = codeBlockHastCache.entries().next().value as
+            | [string, CachedCodeBlockEntry]
+            | undefined;
+        if (!oldest) break;
+        codeBlockHastCache.delete(oldest[0]);
+        codeBlockCacheTotalChars -= oldest[1].source.length;
+    }
+    codeBlockHastCache.set(key, { source, pre: cloneHastNode(pre) });
+    codeBlockCacheTotalChars += source.length;
+}
+
+function collectNodeText(node: ElementContent): string {
+    if (node.type === 'text') return node.value;
+    if (node.type === 'element') {
+        let text = '';
+        for (const child of node.children) text += collectNodeText(child);
+        return text;
+    }
+    return '';
 }
 
 function extractCodeText(codeNode: Element): string {
-    let text = '';
-    for (const child of codeNode.children) {
-        if (child.type === 'text') text += child.value;
-    }
+    const text = collectNodeText(codeNode);
     return text.endsWith('\n') ? text.slice(0, -1) : text;
+}
+
+function getSoleCodeChild(preNode: Element): Element | null {
+    let codeChild: Element | null = null;
+    for (const child of preNode.children) {
+        if (child.type === 'text' && child.value.trim() === '') continue;
+        if (child.type === 'element' && child.tagName === 'code' && !codeChild) {
+            codeChild = child;
+            continue;
+        }
+        return null;
+    }
+    return codeChild;
 }
 
 async function getShikiRuntime(): Promise<ShikiRuntime> {
@@ -753,10 +804,10 @@ function highlightCodeBlockToPre(
 ): Element | null {
     const cacheable = codeText.length <= CODE_BLOCK_CACHE_MAX_CHARS;
     const cacheKey = cacheable
-        ? `${lang}\0${lightTheme}\0${darkTheme}\0${highlightSpec}\0${codeText}`
+        ? `${lang}\0${lightTheme}\0${darkTheme}\0${highlightSpec}\0${codeText.length}\0${fnv1aHashPair(codeText)}`
         : '';
     if (cacheable) {
-        const hit = getCachedCodeBlock(cacheKey);
+        const hit = getCachedCodeBlock(cacheKey, codeText);
         if (hit) return hit;
     }
 
@@ -783,7 +834,7 @@ function highlightCodeBlockToPre(
     if (!firstChild || firstChild.type !== 'element') return null;
 
     if (cacheable) {
-        setCachedCodeBlock(cacheKey, firstChild);
+        setCachedCodeBlock(cacheKey, codeText, firstChild);
     }
     return firstChild;
 }
@@ -842,6 +893,7 @@ function rehypeLazyShiki() {
         visit(tree, 'element', (node, _index, parent) => {
             if (node.tagName !== 'pre' || !parent) return;
 
+            const soleCodeChild = getSoleCodeChild(node);
             for (const child of node.children) {
                 if (child.type !== 'element' || child.tagName !== 'code') continue;
                 const rawHighlight = child.properties?.dataHighlightLines;
@@ -869,30 +921,34 @@ function rehypeLazyShiki() {
                     };
                 }
 
-                let resolvedLang: string | null = null;
-                for (const className of classes) {
-                    if (typeof className !== 'string' || !className.startsWith('language-')) {
-                        continue;
-                    }
-                    const rawLang = className.slice('language-'.length).toLowerCase();
-                    const resolved = resolveShikiLanguage(rawLang);
-                    if (resolved) {
-                        languages.add(resolved);
-                        resolvedLang = resolved;
-                        break;
-                    }
-                    if (shikiSpecialLanguages.has(rawLang)) {
-                        resolvedLang = rawLang;
-                        break;
+                let targetLang: string | null = null;
+                if (child === soleCodeChild) {
+                    for (const className of classes) {
+                        if (typeof className !== 'string' || !className.startsWith('language-')) {
+                            continue;
+                        }
+                        const rawLang = className.slice('language-'.length).toLowerCase();
+                        const resolved = resolveShikiLanguage(rawLang);
+                        if (resolved) {
+                            languages.add(resolved);
+                            // Preserve rawLang so embedded sub-grammars (e.g. sql, glsl, regex,
+                            // vue-directives) highlight with their own grammar instead of the host bundle.
+                            targetLang = rawLang;
+                            break;
+                        }
+                        if (shikiSpecialLanguages.has(rawLang)) {
+                            targetLang = rawLang;
+                            break;
+                        }
                     }
                 }
 
-                if (resolvedLang) {
+                if (targetLang) {
                     shikiBlocks.push({
                         preParent: parent as Root | Element,
                         pre: node,
                         code: child,
-                        lang: resolvedLang,
+                        lang: targetLang,
                         highlightSpec
                     });
                 } else if (highlightSpec) {

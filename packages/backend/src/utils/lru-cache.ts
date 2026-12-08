@@ -61,8 +61,14 @@ export interface PublicAuthorSummary {
     badge: string | null;
 }
 
+export const MAX_HOT_JSON_BYTES = 256 * 1024;
 export const hotResponseJsonCache = new TtlLruCache<string>(128, 10_000);
 export const publicAuthorCache = new TtlLruCache<PublicAuthorSummary | null>(2048, 30_000);
+
+export function setHotResponseJson(key: string, rawJson: string, ttlMs?: number): void {
+    if (Buffer.byteLength(rawJson, 'utf8') > MAX_HOT_JSON_BYTES) return;
+    hotResponseJsonCache.set(key, rawJson, ttlMs);
+}
 
 export function serializeSuccessEnvelope(data: unknown, message: string = 'Success'): string {
     return JSON.stringify({ code: 200, message, data });

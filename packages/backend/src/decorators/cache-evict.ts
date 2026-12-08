@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger';
 import { hotResponseJsonCache, publicAuthorCache } from '@/utils/lru-cache';
 
 const USER_CACHE_KEY_PATTERN = /^user:(\d+)$/;
+const ARTICLE_ITEM_CACHE_KEY_PATTERN = /^article:[A-Za-z0-9]{1,8}$/;
 export const JUDGEMENT_CACHE_VERSION_KEY = 'judgement:cache_version';
 
 export async function evictCache(keys: string | string[]): Promise<void> {
@@ -19,7 +20,11 @@ export async function evictCache(keys: string | string[]): Promise<void> {
         }
         keysToDelete.add(key);
         hotResponseJsonCache.delete(key);
-        if (key.startsWith('article:recent:')) {
+        if (
+            key === 'article:count' ||
+            key.startsWith('article:recent:') ||
+            ARTICLE_ITEM_CACHE_KEY_PATTERN.test(key)
+        ) {
             hotResponseJsonCache.deleteByPrefix('article:recent:');
         }
         const userMatch = USER_CACHE_KEY_PATTERN.exec(key);

@@ -94,6 +94,20 @@ function parseModeParam(value: unknown): ArticleSearchMode | undefined {
     return ALLOWED_MODES.has(raw as ArticleSearchMode) ? (raw as ArticleSearchMode) : undefined;
 }
 
+function isValidPublicAuthorSummary(value: unknown): value is PublicAuthorSummary {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const candidate = value as Record<string, unknown>;
+    return (
+        typeof candidate.id === 'number' &&
+        Number.isInteger(candidate.id) &&
+        typeof candidate.name === 'string' &&
+        typeof candidate.color === 'string' &&
+        typeof candidate.ccfLevel === 'number' &&
+        typeof candidate.xcpcLevel === 'number' &&
+        (candidate.badge === null || typeof candidate.badge === 'string')
+    );
+}
+
 async function getSearchAuthors(authorIds: number[]) {
     const resolved = new Map<number, PublicAuthorSummary>();
     if (!authorIds.length) return resolved;
@@ -124,12 +138,21 @@ async function getSearchAuthors(authorIds: number[]) {
                     publicAuthorCache.set(String(id), null, PUBLIC_AUTHOR_L1_TTL_MS);
                     return;
                 }
-                const parsed = JSON.parse(raw) as PublicAuthorSummary;
-                publicAuthorCache.set(String(id), parsed, PUBLIC_AUTHOR_L1_TTL_MS);
-                resolved.set(id, parsed);
+                try {
+                    const parsed: unknown = JSON.parse(raw);
+                    if (!isValidPublicAuthorSummary(parsed)) {
+                        dbMissing.push(id);
+                        return;
+                    }
+                    publicAuthorCache.set(String(id), parsed, PUBLIC_AUTHOR_L1_TTL_MS);
+                    resolved.set(id, parsed);
+                } catch {
+                    dbMissing.push(id);
+                }
             });
         } catch (error) {
             logger.warn({ error }, 'Failed to read search authors from Redis');
+            dbMissing.length = 0;
             dbMissing.push(...l1Missing);
         }
     } else {

@@ -137,7 +137,7 @@ debug level, and log deletion failures without throwing. `CacheEvict` SHALL use 
 
 ### 7.1 In-Process Pre-Serialized Hot JSON Cache
 
-High-frequency read-only HTTP endpoints (`GET /article/recent` without `updated_after`, `GET /stats/overview`, `GET /advertisement/current`, and unfiltered `GET /judgement` / `GET /judgement/stats`) MAY cache immutable pre-serialized HTTP response JSON strings (`{"code":200,"message":"Success","data":...}`) in a bounded in-process TTL LRU cache (5–15 seconds TTL) and transmit them directly via `ctx.successJson(rawJson)` with `Content-Type: application/json; charset=utf-8`, bypassing repeated Redis reads, `JSON.parse`, and `JSON.stringify`. Cache invalidation via `evictCache` SHALL clear affected in-process keys immediately.
+High-frequency read-only HTTP endpoints (`GET /article/recent` without `updated_after`, `GET /stats/overview`, `GET /advertisement/current`, and unfiltered `GET /judgement` / `GET /judgement/stats`) MAY cache immutable pre-serialized HTTP response JSON strings (`{"code":200,"message":"Success","data":...}`, up to 256 KiB per entry) in a bounded in-process TTL LRU cache (5–15 seconds TTL) and transmit them directly via `ctx.successJson(rawJson)` with `Content-Type: application/json; charset=utf-8`, bypassing repeated Redis reads, `JSON.parse`, and `JSON.stringify`. Cache invalidation via `evictCache` SHALL clear affected in-process keys immediately (including `article:recent:*` whenever `article:count` or an `article:{id}` key is evicted).
 
 `CacheEvict` waits for the decorated method, not for a transaction owned by its caller.
 Article-history writes performed with an externally supplied transaction manager SHALL leave

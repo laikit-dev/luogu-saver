@@ -178,3 +178,23 @@ test('caches highlighted code blocks without leaking mutations across renders', 
     assert.equal(second, first);
     assert.deepEqual(getLineClasses(second), ['line', 'line highlighted']);
 });
+
+test('preserves embedded sub-grammars like sql and glsl instead of forcing host cpp grammar', async () => {
+    const sqlHtml = await renderMarkdown('```sql\nSELECT id FROM article WHERE deleted = 0;\n```');
+    const cppHtml = await renderMarkdown('```cpp\nSELECT id FROM article WHERE deleted = 0;\n```');
+    assert.match(sqlHtml, /class="shiki\b/);
+    assert.notEqual(sqlHtml, cppHtml);
+});
+
+test('extracts nested text inside raw HTML code blocks and preserves sibling nodes in pre', async () => {
+    const nestedHtml = await renderMarkdown(
+        '<pre><code class="language-cpp">int <b>x</b> = 1;</code></pre>'
+    );
+    assert.match(nestedHtml, /class="shiki\b/);
+    assert.match(nestedHtml, /x/);
+
+    const siblingHtml = await renderMarkdown(
+        '<pre>prefix<code class="language-cpp">int a = 1;</code></pre>'
+    );
+    assert.match(siblingHtml, /prefix/);
+});

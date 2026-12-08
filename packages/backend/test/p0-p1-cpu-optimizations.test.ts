@@ -117,7 +117,13 @@ import { evictCache, JUDGEMENT_CACHE_VERSION_KEY } from '../src/decorators/cache
 import { JudgementService } from '../src/services/judgement.service';
 import { SearchService } from '../src/services/search.service';
 import searchRouter, { clearSearchAuthorCache } from '../src/routers/search.router';
-import { hotResponseJsonCache, publicAuthorCache, TtlLruCache } from '../src/utils/lru-cache';
+import {
+    hotResponseJsonCache,
+    MAX_HOT_JSON_BYTES,
+    publicAuthorCache,
+    setHotResponseJson,
+    TtlLruCache
+} from '../src/utils/lru-cache';
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -190,8 +196,9 @@ describe('TtlLruCache and hot cache eviction', () => {
         expect(cache.get('a', 1101)).toBeUndefined();
     });
 
-    it('synchronously evicts L1 hot JSON, public author cache, and bumps judgement version', async () => {
+    it('synchronously evicts L1 hot JSON, article:recent prefix, public author cache, and bumps judgement version', async () => {
         hotResponseJsonCache.set('advertisement:current', '{"code":200}');
+        hotResponseJsonCache.set('article:recent:20:200', '{"code":200}');
         hotResponseJsonCache.set('judgement:list:card:1:50', '{"code":200}');
         publicAuthorCache.set('42', {
             id: 42,
@@ -202,17 +209,29 @@ describe('TtlLruCache and hot cache eviction', () => {
             badge: 'NOI'
         });
 
-        await evictCache(['advertisement:current', 'user:42', JUDGEMENT_CACHE_VERSION_KEY]);
+        await evictCache([
+            'advertisement:current',
+            'article:abc12345',
+            'user:42',
+            JUDGEMENT_CACHE_VERSION_KEY
+        ]);
 
         expect(hotResponseJsonCache.get('advertisement:current')).toBeUndefined();
+        expect(hotResponseJsonCache.get('article:recent:20:200')).toBeUndefined();
         expect(hotResponseJsonCache.get('judgement:list:card:1:50')).toBeUndefined();
         expect(publicAuthorCache.get('42')).toBeUndefined();
         expect(mocks.redisDel).toHaveBeenCalledWith(
             'advertisement:current',
+            'article:abc12345',
             'user:42',
             'user:public:42'
         );
         expect(mocks.redisIncr).toHaveBeenCalledWith(JUDGEMENT_CACHE_VERSION_KEY);
+    });
+
+    it('refuses to cache oversized payloads in hotResponseJsonCache', () => {
+        setHotResponseJson('huge:key', 'x'.repeat(MAX_HOT_JSON_BYTES + 1));
+        expect(hotResponseJsonCache.get('huge:key')).toBeUndefined();
     });
 });
 
@@ -292,6 +311,49 @@ describe('Judgement card_group_hash and caching', () => {
         await JudgementService.list(baseQuery);
         expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(2);
     });
+
+    it('skips caching non-standard judgement limits and self-heals NULL card_group_hash rows', async () => {
+        const hash = createJudgementCardGroupHash({
+            revokedPermission: 1,
+            addedPermission: 0,
+            reason: 'Recovered'
+        });
+        const now = new Date('2026-11-01T00:00:00.000Z');
+        mocks.judgementQuery.mockResolvedValue({ affectedRows: 1 });
+        mocks.judgementGetRawMany
+            .mockResolvedValueOnce([{ cardGroupHash: null, total: '1' }])
+            .mockResolvedValueOnce([{ cardGroupHash: hash, total: '1' }]);
+        mocks.judgementGetMany.mockResolvedValue([
+            {
+                id: 9,
+                uid: 7,
+                name: 'Bob',
+                reason: 'Recovered',
+                revokedPermission: 1,
+                addedPermission: 0,
+                time: 1700000000,
+                userSnapshot: { uid: 7, name: 'Bob' },
+                fetchLogId: 1,
+                fetchLog: { fetchedAt: now },
+                createdAt: now
+            }
+        ]);
+
+        const nonStandardQuery = {
+            page: 1,
+            limit: 37,
+            uids: [],
+            revokedPermissions: [],
+            addedPermissions: [],
+            noPermission: false,
+            group: 'card' as const
+        };
+        expect(await JudgementService.listResponseJson(nonStandardQuery)).toBeNull();
+        const result = await JudgementService.list(nonStandardQuery);
+        expect(mocks.judgementQuery).toHaveBeenCalledTimes(1);
+        expect(result.items).toHaveLength(1);
+        expect(result.items[0].reason).toBe('Recovered');
+    });
 });
 
 describe('Search first-page cache, empty-query trim, and author caching', () => {
@@ -328,6 +390,78 @@ describe('Search first-page cache, empty-query trim, and author caching', () => 
         const fromRedis = await SearchService.searchArticles({ q: '', page: 1, limit: 10 });
         expect(fromRedis).toEqual(first);
         expect(mocks.indexSearch).toHaveBeenCalledTimes(1);
+
+        // Invalidating first-page cache bumps Redis version and forces fresh Meilisearch lookup.
+        await SearchService.invalidateFirstPageCache();
+        await SearchService.searchArticles({ q: '', page: 1, limit: 10 });
+        expect(mocks.indexSearch).toHaveBeenCalledTimes(2);
+    });
+
+    it('falls back only for corrupted Redis author entries without re-querying valid cached ones', async () => {
+        mocks.redisStore.set(
+            'user:public:42',
+            JSON.stringify({
+                id: 42,
+                name: 'CachedAlice',
+                color: 'Red',
+                ccfLevel: 8,
+                xcpcLevel: 0,
+                badge: null
+            })
+        );
+        mocks.redisStore.set('user:public:99', '{broken-json');
+        mocks.indexSearch.mockResolvedValue({
+            hits: [
+                {
+                    id: 'a1',
+                    title: 'A',
+                    summary: '',
+                    authorId: 42,
+                    authorName: 'A',
+                    category: 2,
+                    tags: [],
+                    updatedAt: 1700000000000,
+                    viewCount: 1,
+                    priority: 0
+                },
+                {
+                    id: 'a2',
+                    title: 'B',
+                    summary: '',
+                    authorId: 99,
+                    authorName: 'B',
+                    category: 2,
+                    tags: [],
+                    updatedAt: 1700000000000,
+                    viewCount: 1,
+                    priority: 0
+                }
+            ],
+            totalHits: 2,
+            processingTimeMs: 1
+        });
+        mocks.userFind.mockResolvedValue([
+            { id: 99, name: 'DbBob', color: 'Blue', ccfLevel: 4, xcpcLevel: 0, badge: null }
+        ]);
+
+        const success = vi.fn();
+        const fail = vi.fn();
+        await searchRouter.routes()(
+            {
+                method: 'GET',
+                path: '/search/articles',
+                query: { q: 'corrupt-test', page: '1' },
+                request: {},
+                success,
+                fail
+            } as unknown as Context,
+            async () => {}
+        );
+
+        expect(fail).not.toHaveBeenCalled();
+        expect(mocks.userFind).toHaveBeenCalledTimes(1);
+        expect(success.mock.calls[0][0].hits[0].author.name).toBe('CachedAlice');
+        expect(success.mock.calls[0][0].hits[1].author.name).toBe('DbBob');
     });
 
     it('caches search authors across requests and invalidates on user cache eviction', async () => {

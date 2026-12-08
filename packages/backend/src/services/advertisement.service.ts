@@ -3,7 +3,11 @@ import { Cacheable } from '@/decorators/cacheable';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 import { replaceManagedList } from '@/services/helpers/managed-list.helper';
 import { httpError } from '@/utils/http-error';
-import { hotResponseJsonCache, serializeSuccessEnvelope } from '@/utils/lru-cache';
+import {
+    hotResponseJsonCache,
+    serializeSuccessEnvelope,
+    setHotResponseJson
+} from '@/utils/lru-cache';
 
 const ADVERTISEMENT_CACHE_KEY = 'advertisement:current';
 const ADVERTISEMENT_HOT_CACHE_TTL_MS = 15_000;
@@ -100,11 +104,7 @@ export class AdvertisementService {
         if (cachedJson) return cachedJson;
         const advertisements = await this.getCurrentAdvertisements();
         const envelopeJson = serializeSuccessEnvelope({ advertisements });
-        hotResponseJsonCache.set(
-            ADVERTISEMENT_CACHE_KEY,
-            envelopeJson,
-            ADVERTISEMENT_HOT_CACHE_TTL_MS
-        );
+        setHotResponseJson(ADVERTISEMENT_CACHE_KEY, envelopeJson, ADVERTISEMENT_HOT_CACHE_TTL_MS);
         return envelopeJson;
     }
 

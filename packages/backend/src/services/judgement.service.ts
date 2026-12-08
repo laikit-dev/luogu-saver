@@ -8,14 +8,20 @@ import {
 } from '@/entities/judgement-record';
 import { logger } from '@/lib/logger';
 import { redisClient } from '@/lib/redis';
+import { retryOnTransactionConflict } from '@/utils/db-errors';
 import { normalizeErrorReason } from '@/utils/error-reason';
-import { hotResponseJsonCache, serializeSuccessEnvelope } from '@/utils/lru-cache';
+import {
+    hotResponseJsonCache,
+    serializeSuccessEnvelope,
+    setHotResponseJson
+} from '@/utils/lru-cache';
 import { In } from 'typeorm';
 
 const JUDGEMENT_CACHE_TTL_SECONDS = 1200;
 const JUDGEMENT_HOT_CACHE_TTL_MS = 15_000;
 const JUDGEMENT_STATS_CACHE_KEY = 'judgement:stats';
 const JUDGEMENT_MAX_CACHED_PAGE = 20;
+const ALLOWED_CACHED_LIMITS = new Set([10, 20, 50, 100]);
 const JUDGEMENT_BACKFILL_BATCH_SIZE = 5000;
 const CARD_GROUP_HASH_SQL_EXPR =
     "SHA2(CONCAT(revoked_permission, ':', added_permission, ':', IF(reason IS NULL, 'N', CONCAT('S:', HEX(CONVERT(reason USING utf8mb4))))), 256)";
@@ -94,6 +100,18 @@ function toJudgementListItem(record: JudgementListRecord) {
     };
 }
 
+type JudgementListItem = ReturnType<typeof toJudgementListItem>;
+
+interface JudgementListResult {
+    items: JudgementListItem[];
+    pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+    };
+}
+
 function recordValues(record: JudgementFetchedRecord, fetchLogId: number) {
     return {
         dedupKey: createJudgementDedupKey({
@@ -123,6 +141,7 @@ function recordValues(record: JudgementFetchedRecord, fetchLogId: number) {
 function isCacheableDefaultListQuery(query: JudgementQuery): boolean {
     return (
         query.page <= JUDGEMENT_MAX_CACHED_PAGE &&
+        ALLOWED_CACHED_LIMITS.has(query.limit) &&
         query.uids.length === 0 &&
         !query.name &&
         !query.reason &&
@@ -149,6 +168,9 @@ function rehydrateListDates<
 }
 
 export class JudgementService {
+    private static invalidationEpoch = 0;
+    private static readonly inFlightLists = new Map<string, Promise<JudgementListResult>>();
+
     private static async getCacheVersion(): Promise<string> {
         try {
             return (await redisClient.get(JUDGEMENT_CACHE_VERSION_KEY)) || '0';
@@ -159,6 +181,7 @@ export class JudgementService {
     }
 
     static async invalidateCache(invalidateList: boolean): Promise<void> {
+        this.invalidationEpoch += 1;
         hotResponseJsonCache.delete(JUDGEMENT_STATS_CACHE_KEY);
         if (invalidateList) {
             hotResponseJsonCache.deleteByPrefix('judgement:list:');
@@ -175,7 +198,7 @@ export class JudgementService {
 
     /**
      * Populates `card_group_hash` for legacy rows created before the column existed.
-     * Runs in bounded batches so startup stays fast and lock times stay short.
+     * Runs in ordered bounded batches with deadlock retry so concurrent startups stay safe.
      */
     static async backfillCardGroupHashes(
         batchSize: number = JUDGEMENT_BACKFILL_BATCH_SIZE
@@ -183,9 +206,15 @@ export class JudgementService {
         const repo = JudgementRecord.getRepository();
         let totalUpdated = 0;
         while (true) {
-            const result = await repo.query(
-                `UPDATE judgement_record SET card_group_hash = ${CARD_GROUP_HASH_SQL_EXPR} WHERE card_group_hash IS NULL LIMIT ?`,
-                [batchSize]
+            const result = await retryOnTransactionConflict(() =>
+                repo.query(
+                    `UPDATE judgement_record
+                     SET card_group_hash = ${CARD_GROUP_HASH_SQL_EXPR}
+                     WHERE card_group_hash IS NULL
+                     ORDER BY id ASC
+                     LIMIT ?`,
+                    [batchSize]
+                )
             );
             const affected = Number(result?.affectedRows ?? 0);
             totalUpdated += affected;
@@ -287,28 +316,72 @@ export class JudgementService {
         const cachedJson = hotResponseJsonCache.get(hotKey);
         if (cachedJson) return cachedJson;
 
+        const epochBefore = this.invalidationEpoch;
+        const version = await this.getCacheVersion();
+        const redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
+        try {
+            const raw = await redisClient.get(redisCacheKey);
+            if (raw) {
+                // Validate cached JSON before wrapping into the HTTP response envelope directly.
+                JSON.parse(raw);
+                const envelopeJson = `{"code":200,"message":"Success","data":${raw}}`;
+                if (this.invalidationEpoch === epochBefore) {
+                    setHotResponseJson(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
+                }
+                return envelopeJson;
+            }
+        } catch (err) {
+            logger.error({ err }, 'Error reading judgement list cache');
+        }
+
         const data = await this.list(query);
         const envelopeJson = serializeSuccessEnvelope(data);
-        hotResponseJsonCache.set(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
+        if (this.invalidationEpoch === epochBefore) {
+            setHotResponseJson(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
+        }
         return envelopeJson;
     }
 
-    static async list(query: JudgementQuery) {
+    static async list(query: JudgementQuery): Promise<JudgementListResult> {
         const cacheable = isCacheableDefaultListQuery(query);
-        let redisCacheKey: string | null = null;
-        if (cacheable) {
-            const version = await this.getCacheVersion();
-            redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
-            try {
-                const raw = await redisClient.get(redisCacheKey);
-                if (raw) {
-                    return rehydrateListDates(JSON.parse(raw));
-                }
-            } catch (err) {
-                logger.error({ err }, 'Error reading judgement list cache');
-            }
+        if (!cacheable) {
+            return this.executeListQuery(query);
         }
 
+        const version = await this.getCacheVersion();
+        const redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
+        try {
+            const raw = await redisClient.get(redisCacheKey);
+            if (raw) {
+                return rehydrateListDates(JSON.parse(raw));
+            }
+        } catch (err) {
+            logger.error({ err }, 'Error reading judgement list cache');
+        }
+
+        const existing = this.inFlightLists.get(redisCacheKey);
+        if (existing) return existing;
+
+        const loadPromise = (async () => {
+            const response = await this.executeListQuery(query);
+            redisClient
+                .set(redisCacheKey, JSON.stringify(response), 'EX', JUDGEMENT_CACHE_TTL_SECONDS)
+                .catch(err => logger.error({ err }, 'Error writing judgement list cache'));
+            return response;
+        })();
+
+        this.inFlightLists.set(redisCacheKey, loadPromise);
+        try {
+            return await loadPromise;
+        } finally {
+            this.inFlightLists.delete(redisCacheKey);
+        }
+    }
+
+    private static async executeListQuery(
+        query: JudgementQuery,
+        retriedAfterBackfill: boolean = false
+    ): Promise<JudgementListResult> {
         const builder = JudgementRecord.getRepository()
             .createQueryBuilder('record')
             .select([
@@ -377,9 +450,16 @@ export class JudgementService {
                 .offset(offset);
 
             const pageGroups = await pageGroupsQb.getRawMany<{
-                cardGroupHash: string;
+                cardGroupHash: string | null;
                 total: string | number;
             }>();
+
+            // Self-heal if unbackfilled rows (e.g. from a rolling upgrade or raw insert) surface as NULL,
+            // since GROUP BY NULL merges distinct reasons and `IN (NULL)` silently drops them.
+            if (!retriedAfterBackfill && pageGroups.some(group => !group.cardGroupHash)) {
+                await this.backfillCardGroupHashes();
+                return this.executeListQuery(query, true);
+            }
 
             total = Number(pageGroups[0]?.total ?? 0);
             if (pageGroups.length === 0) {
@@ -399,17 +479,21 @@ export class JudgementService {
                 total = Number(countRows[0]?.total ?? 0);
                 records = [];
             } else {
-                const hashes = pageGroups.map(group => group.cardGroupHash);
-                records = await builder
-                    .clone()
-                    .andWhere('record.card_group_hash IN (:...cardGroupHashes)', {
-                        cardGroupHashes: hashes
-                    })
-                    .leftJoin('record.fetchLog', 'fetchLog')
-                    .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
-                    .orderBy('record.time', 'DESC')
-                    .addOrderBy('record.id', 'DESC')
-                    .getMany();
+                const hashes = pageGroups
+                    .map(group => group.cardGroupHash)
+                    .filter((hash): hash is string => Boolean(hash));
+                records = hashes.length
+                    ? await builder
+                          .clone()
+                          .andWhere('record.card_group_hash IN (:...cardGroupHashes)', {
+                              cardGroupHashes: hashes
+                          })
+                          .leftJoin('record.fetchLog', 'fetchLog')
+                          .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
+                          .orderBy('record.time', 'DESC')
+                          .addOrderBy('record.id', 'DESC')
+                          .getMany()
+                    : [];
             }
         } else {
             [records, total] = await builder
@@ -420,7 +504,7 @@ export class JudgementService {
                 .getManyAndCount();
             await this.hydrateFetchLogs(records);
         }
-        const response = {
+        return {
             items: records.map(toJudgementListItem),
             pagination: {
                 page: query.page,
@@ -429,12 +513,6 @@ export class JudgementService {
                 totalPages: Math.ceil(total / query.limit)
             }
         };
-        if (redisCacheKey) {
-            redisClient
-                .set(redisCacheKey, JSON.stringify(response), 'EX', JUDGEMENT_CACHE_TTL_SECONDS)
-                .catch(err => logger.error({ err }, 'Error writing judgement list cache'));
-        }
-        return response;
     }
 
     static async listLogs(query: JudgementPaginationQuery) {
@@ -466,12 +544,11 @@ export class JudgementService {
     static async statsResponseJson(): Promise<string> {
         const cachedJson = hotResponseJsonCache.get(JUDGEMENT_STATS_CACHE_KEY);
         if (cachedJson) return cachedJson;
+        const epochBefore = this.invalidationEpoch;
         const envelopeJson = serializeSuccessEnvelope(await this.stats());
-        hotResponseJsonCache.set(
-            JUDGEMENT_STATS_CACHE_KEY,
-            envelopeJson,
-            JUDGEMENT_HOT_CACHE_TTL_MS
-        );
+        if (this.invalidationEpoch === epochBefore) {
+            setHotResponseJson(JUDGEMENT_STATS_CACHE_KEY, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
+        }
         return envelopeJson;
     }
 

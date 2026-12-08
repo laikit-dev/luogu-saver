@@ -122,21 +122,21 @@ function mapRawArticleRow(row: RawArticleRow): Article {
         category: Number(row.category),
         upvote: Number(row.upvote ?? 0),
         favorCount: Number(row.favor_count ?? 0),
-        solutionForPid: row.solution_for_pid ?? undefined,
+        solutionForPid: row.solution_for_pid ?? null,
         priority: Number(row.priority ?? 0),
-        deleted: Boolean(row.deleted),
+        deleted: Boolean(Number(row.deleted)),
         tags: parseJsonStringArray(row.tags),
         publishTime: row.publish_time == null ? null : Number(row.publish_time),
         createdAt: toRequiredDate(row.created_at),
         updatedAt: toRequiredDate(row.updated_at),
         deleteReason: row.delete_reason ?? null,
-        contentHash: row.content_hash ?? undefined,
+        contentHash: row.content_hash ?? null,
         viewCount: Number(row.view_count ?? 0),
-        summary: row.summary ?? undefined,
+        summary: row.summary ?? null,
         commentsFetchedAt: toDateOrNull(row.comments_fetched_at),
         checkedAt: toDateOrNull(row.checked_at),
-        author: mapPublicAuthorFromRawRow(row)
-    } as Article;
+        author: mapPublicAuthorFromRawRow(row) ?? null
+    } as unknown as Article;
 }
 
 export class ArticleService {
@@ -192,7 +192,7 @@ export class ArticleService {
         const row = rows[0];
         return {
             id: row.id,
-            deleted: Boolean(row.deleted),
+            deleted: Boolean(Number(row.deleted)),
             deleteReason: row.delete_reason ?? null,
             title: row.title,
             authorId: Number(row.author_id),
@@ -709,9 +709,9 @@ export class ArticleService {
                 category: Number(row.category),
                 updatedAt: toRequiredDate(row.updated_at),
                 tags: parseJsonStringArray(row.tags),
-                summary: row.summary ?? undefined,
+                summary: (row.summary ?? null) as unknown as string | undefined,
                 viewCount: Number(row.view_count ?? 0),
-                author: mapPublicAuthorFromRawRow(row)
+                author: (mapPublicAuthorFromRawRow(row) ?? null) as unknown as User | undefined
             });
         }
 

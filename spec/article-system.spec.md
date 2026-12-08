@@ -183,9 +183,9 @@ Get recently updated articles.
 **Request:**
 
 - Query parameters:
-    - `count` (number, optional): Maximum articles to return (default: 20, max: 100)
+    - `count` (integer, optional): Maximum articles to return (clamped to `[1, 100]`, default: 20)
     - `updated_after` (string, optional): ISO date string to filter articles updated after
-    - `truncated_count` (number, optional): Max content length (default: 200, max: 600)
+    - `truncated_count` (integer, optional): Max content length (clamped to `[1, 600]`, default: 200)
 
 **Response:**
 
@@ -224,7 +224,7 @@ These read endpoints SHALL NOT create archive tasks, contact Luogu, mutate view 
 | `saveLuoguArticle(data, forceUpdate)` | evicts    | `article:${data.lid}`, `article:count`, `article:author_titles:${data.author.uid}`              |
 | `updateArticleSummary(id, summary)`   | evicts    | `article:${id}`                                                                                 |
 
-`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), SHALL project only public `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality. `GET /article/recent` without `updated_after` MAY serve pre-serialized JSON responses from a bounded 10-second in-process LRU cache keyed by `(count, truncated_count)`.
+`getRecentArticles(count, updatedAfter?, manager?)` SHALL project `LEFT(article.content, 600)` in SQL instead of transferring full `mediumtext` bodies (preserving byte-identical results for `truncated_count <= 600`), SHALL project only public `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`, `createdAt`, `updatedAt`, omitting profile-only fields such as `introduction`, `prizes`, `slogan`, `profileFetchedAt`, `profileHistoryEnabled`, and `profileHistoryVersion`), and SHALL bypass Redis caching when `updatedAfter` is provided to prevent unbounded cache-key cardinality. `GET /article/recent` without `updated_after` MAY serve pre-serialized JSON responses from a bounded 10-second in-process LRU cache keyed by clamped integer `(count, truncated_count)`.
 
 `getArticleById` and `getRecentArticlesCached` SHALL omit the `@Cacheable` `EntityClass` argument so Redis cache hits skip `class-transformer` reflection hydration. High-frequency read-only queries (`getArticleAccessMeta`, `queryRecentArticles`, `getRecommendationArticlesByIds`, `getArticleByIdWithoutCache`) MAY execute parameterized raw SQL via `manager.query()` with direct lightweight row mapping instead of TypeORM entity hydration while preserving exact field shapes.
 
@@ -238,7 +238,7 @@ When a cached read method receives a manager argument, it SHALL bypass Redis cac
 `getArticleById(id, manager?)` SHALL delegate its database lookup to
 `getArticleByIdWithoutCache(id, manager?)`. The uncached method SHALL query by ID with public
 `author` identity/timestamp fields (`id`, `name`, `color`, `ccfLevel`, `xcpcLevel`, `badge`,
-`createdAt`, `updatedAt`, omitting `introduction`, `prizes`, and `slogan`) using the supplied
+`createdAt`, `updatedAt`, omitting profile-only fields) using the supplied
 manager when present and SHALL NOT read or write Redis. It SHALL be
 the only uncached full single-article lookup method (alongside the lightweight metadata/existence
 projections `getArticleAccessMeta`, `articleExists`, and `getArticleEmbeddingMeta`).

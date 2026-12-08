@@ -107,6 +107,7 @@ const QUERY_EMBEDDING_CACHE_TTL_MS = 5 * 60 * 1000;
 const FIRST_PAGE_CACHE_MAX = 256;
 const FIRST_PAGE_L1_TTL_MS = 10_000;
 const FIRST_PAGE_REDIS_TTL_SECONDS = 45;
+export const SEARCH_FIRST_PAGE_VERSION_KEY = 'search:articles:p1:version';
 
 const queryEmbeddingCache = new Map<string, { embedding: number[]; expiresAt: number }>();
 const firstPageSearchCache = new TtlLruCache<SearchArticlesResult>(
@@ -114,6 +115,7 @@ const firstPageSearchCache = new TtlLruCache<SearchArticlesResult>(
     FIRST_PAGE_L1_TTL_MS
 );
 const inFlightFirstPageSearches = new Map<string, Promise<SearchArticlesResult>>();
+let searchCacheInvalidationEpoch = 0;
 
 async function getRedisClientIfAvailable() {
     if (!config?.redis?.host) return null;
@@ -289,6 +291,7 @@ export class SearchService {
                     .waitTask({ timeout: config.network.timeout, interval: 100 });
             }
         }
+        await this.invalidateFirstPageCache();
         return { exists: true, indexed: true };
     }
 
@@ -332,16 +335,18 @@ export class SearchService {
         const changedIds = [...writtenDeleted].filter(
             ([id, deleted]) => latest.has(id) && latest.get(id) !== deleted
         );
-        if (changedIds.length === 0) return;
-        const repaired = await ArticleService.getArticlesForSearchIndex(
-            changedIds.map(([id]) => id)
-        );
-        await index
-            .addDocuments(
-                repaired.map(article => this.toDocument(article)),
-                { primaryKey: 'id' }
-            )
-            .waitTask(waitOptions);
+        if (changedIds.length > 0) {
+            const repaired = await ArticleService.getArticlesForSearchIndex(
+                changedIds.map(([id]) => id)
+            );
+            await index
+                .addDocuments(
+                    repaired.map(article => this.toDocument(article)),
+                    { primaryKey: 'id' }
+                )
+                .waitTask(waitOptions);
+        }
+        await this.invalidateFirstPageCache();
     }
 
     static async reindexArticles(batchSize: number = 100): Promise<number> {
@@ -375,6 +380,7 @@ export class SearchService {
             afterId = lastArticle.id;
         }
 
+        await this.invalidateFirstPageCache();
         logger.info({ indexed }, 'Reindexed articles into Meilisearch');
         return indexed;
     }
@@ -418,6 +424,9 @@ export class SearchService {
             if (offset >= Number(result.total || 0)) break;
         }
 
+        if (updated > 0) {
+            await this.invalidateFirstPageCache();
+        }
         logger.info({ processed, updated }, 'Backfilled Meilisearch article deletion markers');
         return { skipped: false, processed, updated };
     }
@@ -431,7 +440,30 @@ export class SearchService {
         firstPageSearchCache.clear();
     }
 
+    static async invalidateFirstPageCache(): Promise<void> {
+        searchCacheInvalidationEpoch += 1;
+        firstPageSearchCache.clear();
+        const redis = await getRedisClientIfAvailable();
+        if (!redis) return;
+        try {
+            await redis.incr(SEARCH_FIRST_PAGE_VERSION_KEY);
+        } catch (error) {
+            logger.warn({ error }, 'Failed to invalidate first-page search cache version');
+        }
+    }
+
+    private static async getFirstPageCacheVersion(redis: any): Promise<string> {
+        if (!redis) return '0';
+        try {
+            return (await redis.get(SEARCH_FIRST_PAGE_VERSION_KEY)) || '0';
+        } catch (error) {
+            logger.warn({ error }, 'Failed to read first-page search cache version');
+            return '0';
+        }
+    }
+
     private static buildFirstPageCacheKey(
+        version: string,
         q: string,
         limit: number,
         filter: string[],
@@ -441,7 +473,7 @@ export class SearchService {
         const digest = createHash('sha256')
             .update(JSON.stringify([q, limit, filter, resolvedSort ?? null, useHybrid]))
             .digest('hex');
-        return `search:articles:p1:${digest}`;
+        return `search:articles:p1:v${version}:${digest}`;
     }
 
     private static shouldUseHybridSearch(
@@ -676,21 +708,40 @@ export class SearchService {
             page === 1 && params.updatedAfter === undefined && params.updatedBefore === undefined;
 
         if (canCacheFirstPage) {
-            const cacheKey = this.buildFirstPageCacheKey(q, limit, filter, resolvedSort, useHybrid);
-            const l1Hit = firstPageSearchCache.get(cacheKey);
+            const localKey = this.buildFirstPageCacheKey(
+                'local',
+                q,
+                limit,
+                filter,
+                resolvedSort,
+                useHybrid
+            );
+            const l1Hit = firstPageSearchCache.get(localKey);
             if (l1Hit) return l1Hit;
 
-            const existing = inFlightFirstPageSearches.get(cacheKey);
+            const existing = inFlightFirstPageSearches.get(localKey);
             if (existing) return existing;
 
+            const epochBefore = searchCacheInvalidationEpoch;
             const loadPromise = (async () => {
                 const redis = await getRedisClientIfAvailable();
+                const version = await this.getFirstPageCacheVersion(redis);
+                const redisKey = this.buildFirstPageCacheKey(
+                    version,
+                    q,
+                    limit,
+                    filter,
+                    resolvedSort,
+                    useHybrid
+                );
                 if (redis) {
                     try {
-                        const raw = await redis.get(cacheKey);
+                        const raw = await redis.get(redisKey);
                         if (raw) {
                             const parsed = JSON.parse(raw) as SearchArticlesResult;
-                            firstPageSearchCache.set(cacheKey, parsed, FIRST_PAGE_L1_TTL_MS);
+                            if (searchCacheInvalidationEpoch === epochBefore) {
+                                firstPageSearchCache.set(localKey, parsed, FIRST_PAGE_L1_TTL_MS);
+                            }
                             return parsed;
                         }
                     } catch (error) {
@@ -708,22 +759,29 @@ export class SearchService {
                     resolvedSort,
                     useHybrid
                 );
-                firstPageSearchCache.set(cacheKey, fresh, FIRST_PAGE_L1_TTL_MS);
-                if (redis) {
-                    redis
-                        .set(cacheKey, JSON.stringify(fresh), 'EX', FIRST_PAGE_REDIS_TTL_SECONDS)
-                        .catch(error =>
-                            logger.warn({ error }, 'Failed to write search result cache')
-                        );
+                if (searchCacheInvalidationEpoch === epochBefore) {
+                    firstPageSearchCache.set(localKey, fresh, FIRST_PAGE_L1_TTL_MS);
+                    if (redis) {
+                        redis
+                            .set(
+                                redisKey,
+                                JSON.stringify(fresh),
+                                'EX',
+                                FIRST_PAGE_REDIS_TTL_SECONDS
+                            )
+                            .catch(error =>
+                                logger.warn({ error }, 'Failed to write search result cache')
+                            );
+                    }
                 }
                 return fresh;
             })();
 
-            inFlightFirstPageSearches.set(cacheKey, loadPromise);
+            inFlightFirstPageSearches.set(localKey, loadPromise);
             try {
                 return await loadPromise;
             } finally {
-                inFlightFirstPageSearches.delete(cacheKey);
+                inFlightFirstPageSearches.delete(localKey);
             }
         }
 

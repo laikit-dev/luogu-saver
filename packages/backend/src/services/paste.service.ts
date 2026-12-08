@@ -47,15 +47,15 @@ export class PasteService {
             id: row.id,
             content: row.content,
             authorId: Number(row.author_id),
-            deleted: Boolean(row.deleted),
+            deleted: Boolean(Number(row.deleted)),
             publishTime: row.publish_time == null ? null : Number(row.publish_time),
             createdAt: toRequiredDate(row.created_at),
             updatedAt: toRequiredDate(row.updated_at),
             deleteReason: row.delete_reason,
-            contentHash: row.content_hash ?? undefined,
+            contentHash: row.content_hash ?? null,
             checkedAt: toDateOrNull(row.checked_at),
-            author: mapPublicAuthorFromRawRow(row)
-        } as Paste;
+            author: mapPublicAuthorFromRawRow(row) ?? null
+        } as unknown as Paste;
     }
 
     @Cacheable(600, () => 'paste:count')

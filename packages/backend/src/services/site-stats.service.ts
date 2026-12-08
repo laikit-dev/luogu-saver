@@ -229,6 +229,7 @@ export class SiteStatsService {
         if (
             this.lastOverview &&
             this.lastOverviewEnvelopeJson &&
+            nowMs >= this.lastOverviewLoadedAtMs &&
             nowMs - this.lastOverviewLoadedAtMs < SITE_STATS_HOT_CACHE_TTL_MS &&
             isFreshSnapshot(this.lastOverview, now)
         ) {
@@ -245,6 +246,7 @@ export class SiteStatsService {
         const nowMs = now.getTime();
         if (
             this.lastOverview &&
+            nowMs >= this.lastOverviewLoadedAtMs &&
             nowMs - this.lastOverviewLoadedAtMs < SITE_STATS_HOT_CACHE_TTL_MS &&
             isFreshSnapshot(this.lastOverview, now)
         ) {
