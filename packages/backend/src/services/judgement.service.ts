@@ -112,6 +112,11 @@ interface JudgementListResult {
     };
 }
 
+interface CachedJudgementListEntry {
+    data?: JudgementListResult;
+    rawJson: string;
+}
+
 function recordValues(record: JudgementFetchedRecord, fetchLogId: number) {
     return {
         dedupKey: createJudgementDedupKey({
@@ -169,7 +174,7 @@ function rehydrateListDates<
 
 export class JudgementService {
     private static invalidationEpoch = 0;
-    private static readonly inFlightLists = new Map<string, Promise<JudgementListResult>>();
+    private static readonly inFlightLists = new Map<string, Promise<CachedJudgementListEntry>>();
 
     private static async getCacheVersion(): Promise<string> {
         try {
@@ -310,50 +315,15 @@ export class JudgementService {
         }
     }
 
-    static async listResponseJson(query: JudgementQuery): Promise<string | null> {
-        if (!isCacheableDefaultListQuery(query)) return null;
-        const hotKey = `judgement:list:${query.group ?? 'table'}:${query.page}:${query.limit}`;
-        const cachedJson = hotResponseJsonCache.get(hotKey);
-        if (cachedJson) return cachedJson;
-
-        const epochBefore = this.invalidationEpoch;
+    private static async loadCacheableList(
+        query: JudgementQuery
+    ): Promise<CachedJudgementListEntry> {
         const version = await this.getCacheVersion();
         const redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
         try {
             const raw = await redisClient.get(redisCacheKey);
-            if (raw) {
-                // Validate cached JSON before wrapping into the HTTP response envelope directly.
-                JSON.parse(raw);
-                const envelopeJson = `{"code":200,"message":"Success","data":${raw}}`;
-                if (this.invalidationEpoch === epochBefore) {
-                    setHotResponseJson(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
-                }
-                return envelopeJson;
-            }
-        } catch (err) {
-            logger.error({ err }, 'Error reading judgement list cache');
-        }
-
-        const data = await this.list(query);
-        const envelopeJson = serializeSuccessEnvelope(data);
-        if (this.invalidationEpoch === epochBefore) {
-            setHotResponseJson(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
-        }
-        return envelopeJson;
-    }
-
-    static async list(query: JudgementQuery): Promise<JudgementListResult> {
-        const cacheable = isCacheableDefaultListQuery(query);
-        if (!cacheable) {
-            return this.executeListQuery(query);
-        }
-
-        const version = await this.getCacheVersion();
-        const redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
-        try {
-            const raw = await redisClient.get(redisCacheKey);
-            if (raw) {
-                return rehydrateListDates(JSON.parse(raw));
+            if (raw && raw.startsWith('{') && raw.endsWith('}')) {
+                return { rawJson: raw };
             }
         } catch (err) {
             logger.error({ err }, 'Error reading judgement list cache');
@@ -362,12 +332,13 @@ export class JudgementService {
         const existing = this.inFlightLists.get(redisCacheKey);
         if (existing) return existing;
 
-        const loadPromise = (async () => {
-            const response = await this.executeListQuery(query);
+        const loadPromise = (async (): Promise<CachedJudgementListEntry> => {
+            const data = await this.executeListQuery(query);
+            const rawJson = JSON.stringify(data);
             redisClient
-                .set(redisCacheKey, JSON.stringify(response), 'EX', JUDGEMENT_CACHE_TTL_SECONDS)
+                .set(redisCacheKey, rawJson, 'EX', JUDGEMENT_CACHE_TTL_SECONDS)
                 .catch(err => logger.error({ err }, 'Error writing judgement list cache'));
-            return response;
+            return { data, rawJson };
         })();
 
         this.inFlightLists.set(redisCacheKey, loadPromise);
@@ -375,6 +346,38 @@ export class JudgementService {
             return await loadPromise;
         } finally {
             this.inFlightLists.delete(redisCacheKey);
+        }
+    }
+
+    static async listResponseJson(query: JudgementQuery): Promise<string | null> {
+        if (!isCacheableDefaultListQuery(query)) return null;
+        const hotKey = `judgement:list:${query.group ?? 'table'}:${query.page}:${query.limit}`;
+        const cachedJson = hotResponseJsonCache.get(hotKey);
+        if (cachedJson) return cachedJson;
+
+        const epochBefore = this.invalidationEpoch;
+        const { rawJson } = await this.loadCacheableList(query);
+        const envelopeJson = `{"code":200,"message":"Success","data":${rawJson}}`;
+        if (this.invalidationEpoch === epochBefore) {
+            setHotResponseJson(hotKey, envelopeJson, JUDGEMENT_HOT_CACHE_TTL_MS);
+        }
+        return envelopeJson;
+    }
+
+    static async list(query: JudgementQuery): Promise<JudgementListResult> {
+        if (!isCacheableDefaultListQuery(query)) {
+            return this.executeListQuery(query);
+        }
+
+        const entry = await this.loadCacheableList(query);
+        if (entry.data) {
+            return entry.data;
+        }
+        try {
+            return rehydrateListDates(JSON.parse(entry.rawJson));
+        } catch (err) {
+            logger.error({ err }, 'Error parsing cached judgement list');
+            return this.executeListQuery(query);
         }
     }
 

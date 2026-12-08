@@ -42,10 +42,9 @@ export class ArticleHistoryService {
         await repository.save(newHistory);
     }
 
-    /*
-     * Get the history of an article by its ID
-     *
-     * Result will be cached for 10 minutes
+    /**
+     * Get the history of an article by its ID (cached for 10 minutes without class-transformer hydration).
+     * Note: Redis cache hits return plain JSON objects, so Date fields are serialized ISO strings.
      *
      * @param articleId - The ID of the article
      * @returns An array of ArticleHistory entries

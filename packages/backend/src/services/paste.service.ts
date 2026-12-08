@@ -29,6 +29,10 @@ interface RawPasteRow extends PublicAuthorRawRow {
 }
 
 export class PasteService {
+    /**
+     * Get paste by ID (cached for 10 minutes without class-transformer hydration).
+     * Note: Redis cache hits return plain JSON objects, so Date fields are serialized ISO strings.
+     */
     @Cacheable(600, id => `paste:${id}`)
     static async getPasteById(id: string, manager?: EntityManager): Promise<Paste | null> {
         const rows: RawPasteRow[] = await getServiceRepository<Paste>(Paste, manager).query(

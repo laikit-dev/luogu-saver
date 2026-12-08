@@ -57,10 +57,9 @@ function profilesEqual(left: ProfileSnapshotData, right: ProfileSnapshotData): b
 }
 
 export class UserService {
-    /*
-     * Get user by ID with caching
-     *
-     * Result will be cached for 10 minutes
+    /**
+     * Get user by ID with caching (without class-transformer hydration).
+     * Note: Redis cache hits return plain JSON objects, so Date fields are serialized ISO strings.
      *
      * @param id User ID
      * @returns User object or null if not found

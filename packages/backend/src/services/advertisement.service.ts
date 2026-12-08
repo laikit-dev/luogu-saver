@@ -102,9 +102,15 @@ export class AdvertisementService {
     static async getCurrentAdvertisementsResponseJson(): Promise<string> {
         const cachedJson = hotResponseJsonCache.get(ADVERTISEMENT_CACHE_KEY);
         if (cachedJson) return cachedJson;
+        const epochBefore = hotResponseJsonCache.epoch;
         const advertisements = await this.getCurrentAdvertisements();
         const envelopeJson = serializeSuccessEnvelope({ advertisements });
-        setHotResponseJson(ADVERTISEMENT_CACHE_KEY, envelopeJson, ADVERTISEMENT_HOT_CACHE_TTL_MS);
+        setHotResponseJson(
+            ADVERTISEMENT_CACHE_KEY,
+            envelopeJson,
+            ADVERTISEMENT_HOT_CACHE_TTL_MS,
+            epochBefore
+        );
         return envelopeJson;
     }
 

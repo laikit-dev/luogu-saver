@@ -1,10 +1,15 @@
 export class TtlLruCache<V> {
     private readonly entries = new Map<string, { value: V; expiresAt: number }>();
+    private invalidationEpoch = 0;
 
     constructor(
         private readonly maxEntries: number,
         private readonly defaultTtlMs: number
     ) {}
+
+    get epoch(): number {
+        return this.invalidationEpoch;
+    }
 
     get(key: string, now: number = Date.now()): V | undefined {
         const entry = this.entries.get(key);
@@ -32,10 +37,12 @@ export class TtlLruCache<V> {
     }
 
     delete(key: string): void {
+        this.invalidationEpoch += 1;
         this.entries.delete(key);
     }
 
     deleteByPrefix(prefix: string): void {
+        this.invalidationEpoch += 1;
         for (const key of this.entries.keys()) {
             if (key.startsWith(prefix)) {
                 this.entries.delete(key);
@@ -44,6 +51,7 @@ export class TtlLruCache<V> {
     }
 
     clear(): void {
+        this.invalidationEpoch += 1;
         this.entries.clear();
     }
 
@@ -65,7 +73,13 @@ export const MAX_HOT_JSON_BYTES = 256 * 1024;
 export const hotResponseJsonCache = new TtlLruCache<string>(128, 10_000);
 export const publicAuthorCache = new TtlLruCache<PublicAuthorSummary | null>(2048, 30_000);
 
-export function setHotResponseJson(key: string, rawJson: string, ttlMs?: number): void {
+export function setHotResponseJson(
+    key: string,
+    rawJson: string,
+    ttlMs?: number,
+    expectedEpoch?: number
+): void {
+    if (expectedEpoch !== undefined && hotResponseJsonCache.epoch !== expectedEpoch) return;
     if (Buffer.byteLength(rawJson, 'utf8') > MAX_HOT_JSON_BYTES) return;
     hotResponseJsonCache.set(key, rawJson, ttlMs);
 }

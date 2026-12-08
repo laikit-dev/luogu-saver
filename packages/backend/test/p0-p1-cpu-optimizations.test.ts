@@ -233,6 +233,13 @@ describe('TtlLruCache and hot cache eviction', () => {
         setHotResponseJson('huge:key', 'x'.repeat(MAX_HOT_JSON_BYTES + 1));
         expect(hotResponseJsonCache.get('huge:key')).toBeUndefined();
     });
+
+    it('skips hotResponseJsonCache write when invalidation epoch advances mid-flight', () => {
+        const epochBefore = hotResponseJsonCache.epoch;
+        hotResponseJsonCache.delete('advertisement:current');
+        setHotResponseJson('advertisement:current', '{"code":200}', 10_000, epochBefore);
+        expect(hotResponseJsonCache.get('advertisement:current')).toBeUndefined();
+    });
 });
 
 describe('Judgement card_group_hash and caching', () => {
@@ -293,11 +300,14 @@ describe('Judgement card_group_hash and caching', () => {
         const firstJson = await JudgementService.listResponseJson(baseQuery);
         expect(firstJson).toContain('"Spam"');
         expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        // Should read version once and list key once (no duplicate Redis get across listResponseJson -> list).
+        expect(mocks.redisGet).toHaveBeenCalledTimes(2);
 
         // Second call hits in-process hot JSON cache with zero Redis/DB work.
         const secondJson = await JudgementService.listResponseJson(baseQuery);
         expect(secondJson).toBe(firstJson);
         expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(mocks.redisGet).toHaveBeenCalledTimes(2);
 
         // Clearing L1 still hits Redis versioned cache and rehydrates Dates.
         hotResponseJsonCache.clear();
@@ -305,6 +315,14 @@ describe('Judgement card_group_hash and caching', () => {
         expect(fromRedis.items[0].log_fetched_at).toBeInstanceOf(Date);
         expect(fromRedis.items[0].created_at).toBeInstanceOf(Date);
         expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(mocks.redisGet).toHaveBeenCalledTimes(4);
+
+        // Clearing L1 and calling listResponseJson hits Redis once without parsing or querying DB.
+        hotResponseJsonCache.clear();
+        const redisHotJson = await JudgementService.listResponseJson(baseQuery);
+        expect(redisHotJson).toBe(firstJson);
+        expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(mocks.redisGet).toHaveBeenCalledTimes(6);
 
         // Invalidating advances cache version and forces fresh SQL read.
         await JudgementService.invalidateCache(true);

@@ -138,13 +138,14 @@ router.get('/recent', async (ctx: Context) => {
                 ctx.successJson(cachedJson);
                 return;
             }
+            const epochBefore = hotResponseJsonCache.epoch;
             const articles = await ArticleService.getRecentArticles(count);
             const sanitizedArticles = articles.map(article => ({
                 ...article,
                 content: article.content ? truncateUtf8(article.content, truncatedCount) : undefined
             }));
             const envelopeJson = serializeSuccessEnvelope(sanitizedArticles);
-            setHotResponseJson(hotKey, envelopeJson, RECENT_ARTICLES_HOT_CACHE_TTL_MS);
+            setHotResponseJson(hotKey, envelopeJson, RECENT_ARTICLES_HOT_CACHE_TTL_MS, epochBefore);
             ctx.successJson(envelopeJson);
             return;
         }

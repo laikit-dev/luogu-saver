@@ -32,7 +32,7 @@
     },
     "dependencies": {
         "@shikijs/core": "^3.23.0",
-        "@shikijs/engine-oniguruma": "^3.23.0",
+        "@shikijs/engine-javascript": "^3.23.0",
         "@shikijs/langs": "^3.23.0",
         "@shikijs/themes": "^3.23.0",
         "rehype-autolink-headings": "^7.1.0",

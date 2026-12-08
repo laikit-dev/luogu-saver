@@ -35,11 +35,13 @@ app.use(router.routes()).use(router.allowedMethods());
 
 AppDataSource.initialize().then(async () => {
     DatabasePoolMonitor.start(AppDataSource);
-    await JudgementService.backfillCardGroupHashes();
     await worker.bootstrap();
     JudgementSyncScheduler.start();
     PeerSyncScheduler.start();
     server.listen(config.port, config.host, () => {
         logger.info({ host: config.host, port: config.port }, `Server started.`);
+        void JudgementService.backfillCardGroupHashes().catch(err => {
+            logger.error({ err }, 'Failed to backfill judgement card_group_hash values');
+        });
     });
 });

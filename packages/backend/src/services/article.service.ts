@@ -142,10 +142,10 @@ function mapRawArticleRow(row: RawArticleRow): Article {
 export class ArticleService {
     private static viewCountFlushTimer: NodeJS.Timeout | null = null;
     private static viewCountFlushPromise: Promise<number> | null = null;
-    /*
-     * Get article by ID.
-     *
-     * Result will be cached for 10 minutes.
+    /**
+     * Get article by ID (cached for 10 minutes without class-transformer hydration).
+     * Note: Redis cache hits return plain JSON objects, so Date fields are serialized ISO strings.
+     * Callers needing typed Date methods must pass a manager or call getArticleByIdWithoutCache.
      *
      * @param id Article ID
      * @return Article or null if not found

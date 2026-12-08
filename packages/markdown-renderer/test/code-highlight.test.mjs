@@ -101,7 +101,7 @@ test('supports selectable light and dark Shiki themes with safe fallback', async
     assert.equal(fallbackHtml, defaultHtml);
 });
 
-test('highlights all supported languages and aliases with Oniguruma WASM engine', async () => {
+test('highlights all supported languages and aliases cleanly', async () => {
     const samples = [
         ['bash', 'echo "hello" && ls -la'],
         ['c', '#include <stdio.h>\nint main(void) { return 0; }'],

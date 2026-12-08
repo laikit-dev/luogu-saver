@@ -740,15 +740,12 @@ async function getShikiRuntime(): Promise<ShikiRuntime> {
     if (!shikiRuntimePromise) {
         shikiRuntimePromise = Promise.all([
             import('@shikijs/core'),
-            import('@shikijs/engine-oniguruma'),
-            import('@shikijs/engine-oniguruma/wasm-inlined')
+            import('@shikijs/engine-javascript')
         ])
-            .then(async ([core, oniguruma, wasmModule]) => {
-                // Oniguruma WASM runs native C regex matching, avoiding the heavy JS regex
-                // engine fallback (#execCore) on large code blocks in both Node and Web Workers.
-                const engine = await oniguruma.createOnigurumaEngine(wasmModule);
+            .then(async ([core, engineModule]) => {
+                // Avoid bundling the ~600 KB Oniguruma WASM runtime into the frontend Markdown worker.
                 const highlighter = await core.createHighlighterCore({
-                    engine,
+                    engine: engineModule.createJavaScriptRegexEngine({ forgiving: true }),
                     langs: [],
                     themes: []
                 });
