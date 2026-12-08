@@ -8,7 +8,8 @@ import {
     Image,
     Key,
     MessagesSquare,
-    Search
+    Search,
+    Sparkles
 } from 'lucide-vue-next';
 
 export interface NavLeafItem {
@@ -107,6 +108,19 @@ export const PRIMARY_NAV_GROUPS: readonly NavGroup[] = [
                         icon: Key
                     }
                 ]
+            }
+        ]
+    },
+    {
+        key: 'tools',
+        label: '工具',
+        items: [
+            {
+                key: 'solution-formatter',
+                label: '题解格式化',
+                href: 'https://lsf.luogu.me/',
+                external: true,
+                icon: Sparkles
             }
         ]
     }
