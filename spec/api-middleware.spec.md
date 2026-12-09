@@ -8,7 +8,10 @@ The API middleware subsystem applies HTTP request preprocessing and postprocessi
 
 For every HTTP request, after authorization middleware has completed, the system SHALL write exactly one info-level log entry.
 
-The client IP address SHALL be Koa `ctx.ip`.
+The client IP address SHALL be resolved by `getClientIp(ctx)`:
+
+1. When `process.env.VERCEL_PROXY_SECRET` is configured as a non-empty trimmed string and the incoming request's trimmed `X-Vercel-Proxy-Secret` header matches it byte-for-byte under constant-time comparison (`crypto.timingSafeEqual`), `getClientIp(ctx)` SHALL extract the first comma-separated token that is a valid IPv4 or IPv6 address (`net.isIP`, normalizing an IPv4-mapped `::ffff:` prefix to its IPv4 form when valid) from `X-Vercel-Forwarded-For`, or if absent/invalid, from `X-Forwarded-For`, falling back to `ctx.ip`.
+2. Otherwise (when `VERCEL_PROXY_SECRET` is unset/empty, or `X-Vercel-Proxy-Secret` is missing or mismatched), `getClientIp(ctx)` SHALL ignore `X-Vercel-Forwarded-For` and `X-Forwarded-For` and return `ctx.ip`.
 
 The Koa application SHALL be constructed with `proxy=true` and `proxyIpHeader='CF-Connecting-IP'`. Therefore `ctx.ip` MAY be derived from request header `CF-Connecting-IP` when Koa accepts that header.
 
@@ -50,6 +53,19 @@ The middleware order SHALL satisfy these constraints:
 
 The returned `message` SHALL collapse consecutive whitespace sequences to a single ASCII space, trim leading and trailing whitespace, and fall back to `Unknown error` when empty. `ctx.fail` SHALL NOT truncate API error messages to 80 characters.
 
+### 5.1 Vercel Edge Cache Control Header
+
+After downstream middleware and error/404 handling complete inside `responseHelper`, the server SHALL set the `Vercel-CDN-Cache-Control` response header:
+
+- `public, s-maxage=60, stale-while-revalidate=30` when ALL of the following hold:
+    1. `ctx.method === 'GET'`
+    2. The request carries no `Authorization` header
+    3. `ctx.path` matches the public cacheable read allowlist:
+        - Exact paths: `/announcement/current`, `/advertisement/current`, `/article/count`, `/paste/count`, `/stats/overview`, `/stats/queues`, `/article/recent`, `/search/articles`, `/judgement`, `/judgement/stats`, `/judgement/logs`
+        - Path prefixes: `/article/query/`, `/article/relevant/`, `/article/history/`, `/article/comments/`, `/paste/query/`, `/user/query/`, `/user/archive/`, `/theme-presets`
+    4. `ctx.status === 200` AND the JSON response envelope has `code === 200`
+- `private, no-store` for all other responses (non-GET requests, authenticated requests with `Authorization`, non-allowlisted paths, or non-200 envelope codes such as `403`, `404`, `429`, or `500`).
+
 ## 6. Tracking Middleware
 
 The tracking middleware SHALL execute after request body parsing and before router execution.
@@ -70,6 +86,6 @@ Therefore an authenticated request with `X-Consent-Tracking: true` records behav
 - Client IP helper: `packages/backend/src/middlewares/client-ip.ts`
 - Access log middleware: `packages/backend/src/middlewares/access-log.ts`
 - API rate limit middleware: `packages/backend/src/middlewares/api-rate-limit.ts`
-- Response helper middleware: `packages/backend/src/middlewares/response.ts`
+- Response helper middleware (including `Vercel-CDN-Cache-Control` header assignment): `packages/backend/src/middlewares/response.ts`
 - Authorization middleware: `packages/backend/src/middlewares/authorization.ts`
 - Tracking middleware: `packages/backend/src/middlewares/tracking.ts`

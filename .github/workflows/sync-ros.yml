@@ -70,7 +70,8 @@ jobs:
             - name: Build Frontend Bundles (R2, Vercel, RainYun ROS)
               if: steps.config.outputs.enabled == 'true'
               env:
-                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  VITE_API_URL: /api
+                  VITE_WS_URL: ${{ secrets.BACKEND_API_URL }}
                   R2_DOMAIN: ${{ secrets.R2_DOMAIN }}
                   OSS_DOMAIN: ${{ secrets.OSS_DOMAIN }}
               run: |

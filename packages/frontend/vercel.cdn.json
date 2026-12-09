@@ -36,7 +36,7 @@
     ],
     "rewrites": [
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "cookie",
@@ -47,7 +47,7 @@
             "destination": "/cn/index.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "cookie",
@@ -58,7 +58,7 @@
             "destination": "/app.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "cookie",
@@ -69,7 +69,7 @@
             "destination": "/r2/index.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "header",
@@ -80,7 +80,7 @@
             "destination": "/r2/index.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "header",
@@ -91,7 +91,7 @@
             "destination": "/cn/index.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "header",
@@ -102,7 +102,7 @@
             "destination": "/r2/index.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "has": [
                 {
                     "type": "header",
@@ -113,7 +113,7 @@
             "destination": "/app.html"
         },
         {
-            "source": "/((?!assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
+            "source": "/((?!api/|assets/|licenses/|favicon\\.svg|logo-icon\\.png|logo-text\\.png|vite\\.svg|app\\.html|cn/index\\.html|r2/index\\.html).*)",
             "destination": "/r2/index.html"
         }
     ]

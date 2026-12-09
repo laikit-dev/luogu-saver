@@ -3,8 +3,11 @@ import { ref, watch } from 'vue';
 import { API_BASE_URL } from '@/utils/api-base-url.ts';
 import { authToken, clearAuthToken } from '@/utils/auth.ts';
 
-const URL = import.meta.env.VITE_API_URL ? API_BASE_URL : undefined;
-const path = import.meta.env.VITE_API_URL ? '/websocket' : '/api/websocket';
+const WS_BASE_URL = (
+    import.meta.env.VITE_WS_URL || (API_BASE_URL.startsWith('http') ? API_BASE_URL : '')
+).trim();
+const URL = WS_BASE_URL || undefined;
+const path = WS_BASE_URL ? '/websocket' : '/api/websocket';
 let activeAuthToken = authToken.value;
 let socket: Socket | null = null;
 

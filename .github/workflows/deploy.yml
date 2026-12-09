@@ -50,7 +50,8 @@ jobs:
 
             - name: Build Overseas Frontend (R2)
               env:
-                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  VITE_API_URL: /api
+                  VITE_WS_URL: ${{ secrets.BACKEND_API_URL }}
                   R2_DOMAIN: ${{ secrets.R2_DOMAIN }}
                   R2_BUCKET: ${{ secrets.R2_BUCKET }}
                   R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
@@ -105,7 +106,8 @@ jobs:
 
             - name: Build Frontend (Vercel)
               env:
-                  VITE_API_URL: ${{ secrets.BACKEND_API_URL }}
+                  VITE_API_URL: /api
+                  VITE_WS_URL: ${{ secrets.BACKEND_API_URL }}
               run: |
                   set -euo pipefail
                   npm run build:app -w @luogu-saver-next/frontend
@@ -145,6 +147,7 @@ jobs:
               env:
                   SERVER_B_HOST: ${{ secrets.SERVER_B_HOST }}
                   SSHPASS: ${{ secrets.SERVER_B_PASSWORD }}
+                  VERCEL_PROXY_SECRET: ${{ secrets.VERCEL_PROXY_SECRET }}
               run: |
                   set -euo pipefail
 
@@ -191,7 +194,11 @@ jobs:
                     'set -eu; rm -rf /opt/luogu-saver-backend-next && mkdir -p /opt/luogu-saver-backend-next && tar -xzf - -C /opt/luogu-saver-backend-next'
 
                   echo "Preparing and cutting over backend..."
-                  ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_B_HOST" 'bash -s' <<'REMOTE_SCRIPT'
+                  B64_PROXY_SECRET=""
+                  if [ -n "${VERCEL_PROXY_SECRET:-}" ]; then
+                    B64_PROXY_SECRET=$(printf '%s' "$VERCEL_PROXY_SECRET" | base64 -w0)
+                  fi
+                  ssh "${SSH_BASE_OPTS[@]}" -S "$CTRL_SOCK" "root@$SERVER_B_HOST" "B64_PROXY_SECRET='$B64_PROXY_SECRET' bash -s" <<'REMOTE_SCRIPT'
                   set -eu
                   export NVM_DIR="$HOME/.nvm"
                   [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
@@ -202,6 +209,15 @@ jobs:
 
                   if [ -f "$LIVE_DIR/.env" ]; then
                     cp -a "$LIVE_DIR/.env" "$NEXT_DIR/.env"
+                  fi
+                  if [ -n "${B64_PROXY_SECRET:-}" ]; then
+                    DECODED_PROXY_SECRET=$(printf '%s' "$B64_PROXY_SECRET" | base64 -d)
+                    if [ -f "$NEXT_DIR/.env" ]; then
+                      grep -v '^VERCEL_PROXY_SECRET=' "$NEXT_DIR/.env" > "$NEXT_DIR/.env.tmp" || true
+                      mv "$NEXT_DIR/.env.tmp" "$NEXT_DIR/.env"
+                    fi
+                    printf 'VERCEL_PROXY_SECRET=%s\n' "$DECODED_PROXY_SECRET" >> "$NEXT_DIR/.env"
+                    unset DECODED_PROXY_SECRET
                   fi
                   if [ -f "$LIVE_DIR/config.yml" ]; then
                     cp -a "$LIVE_DIR/config.yml" "$NEXT_DIR/config.yml"
