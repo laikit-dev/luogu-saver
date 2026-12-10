@@ -12,10 +12,21 @@ const PUBLIC_UNAUTH_EXACT_PATHS = new Set([
     '/paste/count',
     '/stats/overview',
     '/stats/queues',
-    '/article/recent'
+    '/article/recent',
+    '/search/articles',
+    '/judgement',
+    '/judgement/stats',
+    '/judgement/logs'
 ]);
 
-const PUBLIC_UNAUTH_PREFIXES = ['/article/comments/'];
+const PUBLIC_UNAUTH_PREFIXES = [
+    '/article/comments/',
+    '/archive/user/',
+    '/user/query/',
+    '/theme-presets'
+];
+
+const PUBLIC_USER_HISTORY_PATTERN = /^\/user\/history\/\d+(?:\/\d+)?$/;
 
 const MODERATOR_DIFF_READ_PREFIXES = [
     '/article/query/',
@@ -51,7 +62,8 @@ export function shouldAttachAuthHeader(
     const pathname = extractRequestPathname(url);
     if (
         PUBLIC_UNAUTH_EXACT_PATHS.has(pathname) ||
-        PUBLIC_UNAUTH_PREFIXES.some(prefix => pathname.startsWith(prefix))
+        PUBLIC_UNAUTH_PREFIXES.some(prefix => pathname.startsWith(prefix)) ||
+        PUBLIC_USER_HISTORY_PATTERN.test(pathname)
     ) {
         return false;
     }

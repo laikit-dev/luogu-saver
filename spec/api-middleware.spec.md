@@ -57,14 +57,18 @@ The returned `message` SHALL collapse consecutive whitespace sequences to a sing
 
 After downstream middleware and error/404 handling complete inside `responseHelper`, the server SHALL set the `Vercel-CDN-Cache-Control` response header:
 
-- `public, s-maxage=60, stale-while-revalidate=30` when ALL of the following hold:
-    1. `ctx.method === 'GET'`
-    2. The request carries no `Authorization` header
-    3. `ctx.path` matches the public cacheable read allowlist:
-        - Exact paths: `/announcement/current`, `/advertisement/current`, `/article/count`, `/paste/count`, `/stats/overview`, `/stats/queues`, `/article/recent`, `/search/articles`, `/judgement`, `/judgement/stats`, `/judgement/logs`
-        - Path prefixes: `/article/query/`, `/article/relevant/`, `/article/history/`, `/article/comments/`, `/paste/query/`, `/user/query/`, `/user/archive/`, `/theme-presets`
-    4. `ctx.status === 200` AND the JSON response envelope has `code === 200`
-- `private, no-store` for all other responses (non-GET requests, authenticated requests with `Authorization`, non-allowlisted paths, or non-200 envelope codes such as `403`, `404`, `429`, or `500`).
+- If ANY of `ctx.method !== 'GET'`, `Boolean(ctx.get('authorization'))`, `ctx.status !== 200`, or JSON envelope `code !== 200` holds, the header SHALL be `private, no-store`.
+- Otherwise, `Vercel-CDN-Cache-Control` SHALL be selected by `ctx.path`:
+    1. **Long tier (`public, s-maxage=300, stale-while-revalidate=300`)**:
+        - Exact paths: `/announcement/current`, `/advertisement/current`, `/notification/current` (anonymous requests only; authenticated requests carry `Authorization` and receive `private, no-store`), `/article/count`, `/paste/count`, `/stats/overview`
+        - Path prefixes: `/theme-presets`
+    2. **Medium tier (`public, s-maxage=120, stale-while-revalidate=120`)**:
+        - Path prefixes: `/article/query/`, `/article/relevant/`, `/article/history/`, `/paste/query/`, `/user/query/`, `/archive/user/`
+        - Regex pattern: `/^\/user\/history\/\d+(?:\/\d+)?$/` (public profile history reads, explicitly excluding `/user/history/:id/settings`)
+    3. **Short tier (`public, s-maxage=60, stale-while-revalidate=60`)**:
+        - Exact paths: `/article/recent`, `/search/articles`, `/judgement`, `/judgement/stats`, `/judgement/logs`, `/stats/queues`
+        - Path prefixes: `/article/comments/`
+    4. **Non-allowlisted paths**: `private, no-store`.
 
 ## 6. Tracking Middleware
 

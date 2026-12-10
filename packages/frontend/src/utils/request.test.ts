@@ -13,6 +13,16 @@ describe('shouldAttachAuthHeader', () => {
             '/stats/queues',
             '/article/recent?limit=10',
             '/article/comments/abc123?page=1',
+            '/search/articles?q=dp',
+            '/judgement?page=1&limit=50',
+            '/judgement/stats',
+            '/judgement/logs',
+            '/archive/user/549357/stats',
+            '/archive/user/549357/articles?page=1',
+            '/user/query/549357',
+            '/user/history/549357',
+            '/user/history/549357/2',
+            '/theme-presets',
             'https://api.luogu.me/announcement/current'
         ];
 
@@ -49,6 +59,12 @@ describe('shouldAttachAuthHeader', () => {
 
     it('always attaches Authorization on private GET routes and non-GET requests', () => {
         expect(shouldAttachAuthHeader('GET', '/auth/me', 'ready', UserRole.USER)).toBe(true);
+        expect(shouldAttachAuthHeader('GET', '/notification/current', 'ready', UserRole.USER)).toBe(
+            true
+        );
+        expect(
+            shouldAttachAuthHeader('GET', '/user/history/549357/settings', 'ready', UserRole.USER)
+        ).toBe(true);
         expect(shouldAttachAuthHeader('GET', '/user-notification', 'ready', UserRole.USER)).toBe(
             true
         );

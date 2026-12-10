@@ -115,34 +115,63 @@ describe('getClientIp with VERCEL_PROXY_SECRET verification', () => {
 });
 
 describe('responseHelper Vercel-CDN-Cache-Control header', () => {
-    it('sets 60s edge cache on unauthenticated allowlisted GET responses with code 200', async () => {
-        const ctxJsonObj = createMockContext({ method: 'GET', path: '/article/query/abc12345' });
-        await responseHelper(ctxJsonObj, async () => {
-            ctxJsonObj.success({ id: 'abc12345' });
-        });
-        expect((ctxJsonObj as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
-            'public, s-maxage=60, stale-while-revalidate=30'
-        );
+    it('sets tiered edge cache headers on unauthenticated allowlisted GET responses with code 200', async () => {
+        for (const path of ['/notification/current', '/article/count', '/theme-presets']) {
+            const ctx = createMockContext({ method: 'GET', path });
+            await responseHelper(ctx, async () => {
+                ctx.success({ ok: true });
+            });
+            expect((ctx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
+                'public, s-maxage=300, stale-while-revalidate=300'
+            );
+        }
+
+        for (const path of [
+            '/article/query/abc12345',
+            '/archive/user/549357/stats',
+            '/user/query/549357',
+            '/user/history/549357',
+            '/user/history/549357/2'
+        ]) {
+            const ctx = createMockContext({ method: 'GET', path });
+            await responseHelper(ctx, async () => {
+                ctx.success({ ok: true });
+            });
+            expect((ctx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
+                'public, s-maxage=120, stale-while-revalidate=120'
+            );
+        }
 
         const ctxRawJson = createMockContext({ method: 'GET', path: '/article/recent' });
         await responseHelper(ctxRawJson, async () => {
             ctxRawJson.successJson('{"code":200,"message":"Success","data":[]}');
         });
         expect((ctxRawJson as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
-            'public, s-maxage=60, stale-while-revalidate=30'
+            'public, s-maxage=60, stale-while-revalidate=60'
         );
     });
 
     it('sets private, no-store on authenticated, failed, non-GET, or non-allowlisted responses', async () => {
         const authCtx = createMockContext({
             method: 'GET',
-            path: '/article/query/abc12345',
+            path: '/notification/current',
             headers: { authorization: 'Bearer tok' }
         });
         await responseHelper(authCtx, async () => {
-            authCtx.success({ id: 'abc12345' });
+            authCtx.success([]);
         });
         expect((authCtx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
+            'private, no-store'
+        );
+
+        const settingsCtx = createMockContext({
+            method: 'GET',
+            path: '/user/history/549357/settings'
+        });
+        await responseHelper(settingsCtx, async () => {
+            settingsCtx.success({ enabled: true });
+        });
+        expect((settingsCtx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
             'private, no-store'
         );
 
