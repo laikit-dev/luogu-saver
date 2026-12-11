@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /settings
+Disallow: /auth
+Disallow: /workflow
+Disallow: /search
+
+Sitemap: https://www.luogu.me/sitemap.xml

@@ -35,10 +35,24 @@ const router = createRouter({
 });
 
 const DEFAULT_TITLE = '洛谷保存站';
+const CANONICAL_ORIGIN = 'https://www.luogu.me';
+
+function syncCanonicalLink(path: string): void {
+    if (typeof document === 'undefined') return;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!link) {
+        link = document.createElement('link');
+        link.rel = 'canonical';
+        document.head.appendChild(link);
+    }
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    link.href = `${CANONICAL_ORIGIN}${normalizedPath}`;
+}
 
 router.afterEach((to, from) => {
     if (to.path !== from.path || from.matched.length === 0) {
         document.title = to.meta.title ? `${to.meta.title} - ${DEFAULT_TITLE}` : DEFAULT_TITLE;
+        syncCanonicalLink(to.path);
     }
 });
 initNavigationHistory(router);

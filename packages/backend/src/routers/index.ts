@@ -19,6 +19,7 @@ import deletionRequestRouter from './deletion-request.router';
 import userNotificationRouter from './user-notification.router';
 import archiveRouter from './archive.router';
 import peerRouter from './peer.router';
+import seoRouter from './seo.router';
 import { DefaultState, Context } from 'koa';
 
 const router = new Router<DefaultState, Context>();
@@ -43,5 +44,6 @@ router.use(deletionRequestRouter.routes(), deletionRequestRouter.allowedMethods(
 router.use(userNotificationRouter.routes(), userNotificationRouter.allowedMethods());
 router.use(archiveRouter.routes(), archiveRouter.allowedMethods());
 router.use(peerRouter.routes(), peerRouter.allowedMethods());
+router.use(seoRouter.routes(), seoRouter.allowedMethods());
 
 export default router;

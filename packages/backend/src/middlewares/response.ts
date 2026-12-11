@@ -110,6 +110,8 @@ export const responseHelper = async (ctx: Context, next: Next) => {
         ctx.fail(status, error.message || 'Internal Server Error');
         if (status >= 500) ctx.app.emit('error', err, ctx);
     } finally {
-        ctx.set('Vercel-CDN-Cache-Control', getVercelEdgeCacheControl(ctx));
+        if (!ctx.response?.get?.('Vercel-CDN-Cache-Control')) {
+            ctx.set('Vercel-CDN-Cache-Control', getVercelEdgeCacheControl(ctx));
+        }
     }
 };

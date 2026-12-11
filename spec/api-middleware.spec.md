@@ -55,7 +55,7 @@ The returned `message` SHALL collapse consecutive whitespace sequences to a sing
 
 ### 5.1 Vercel Edge Cache Control Header
 
-After downstream middleware and error/404 handling complete inside `responseHelper`, the server SHALL set the `Vercel-CDN-Cache-Control` response header:
+After downstream middleware and error/404 handling complete inside `responseHelper`, if the route handler has not already explicitly set a `Vercel-CDN-Cache-Control` response header (otherwise the existing header SHALL be preserved), the server SHALL set the `Vercel-CDN-Cache-Control` response header:
 
 - If ANY of `ctx.method !== 'GET'`, `Boolean(ctx.get('authorization'))`, `ctx.status !== 200`, or JSON envelope `code !== 200` holds, the header SHALL be `private, no-store`.
 - Otherwise, `Vercel-CDN-Cache-Control` SHALL be selected by `ctx.path`:
