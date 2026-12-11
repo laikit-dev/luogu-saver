@@ -103,13 +103,30 @@ describe('SeoService sitemaps', () => {
         expect(staticXml).toContain('https://www.luogu.me/judgement</loc>');
     });
 
-    it('renders article shard XML with escaped IDs and returns null for invalid or empty pages', async () => {
+    it('renders article shard XML with YYYY-MM-DD lastmod, skips Redis storage, and deduplicates in-flight queries', async () => {
         mocks.articleQuery.mockResolvedValue([
             { id: 'abc123&', updated_at: new Date('2026-12-10T00:00:00Z') }
         ]);
         const shardXml = await SeoService.getArticlesSitemapXml(1);
         expect(shardXml).toContain('<loc>https://www.luogu.me/article/abc123&amp;</loc>');
-        expect(shardXml).toContain('<lastmod>2026-12-10T00:00:00.000Z</lastmod>');
+        expect(shardXml).toContain('<lastmod>2026-12-10</lastmod>');
+        expect(mocks.redisGet).not.toHaveBeenCalled();
+        expect(mocks.redisSet).not.toHaveBeenCalled();
+
+        let resolveQuery!: (rows: Array<{ id: string; updated_at: Date | string }>) => void;
+        mocks.articleQuery.mockImplementationOnce(
+            () =>
+                new Promise(resolve => {
+                    resolveQuery = resolve;
+                })
+        );
+        const firstCall = SeoService.getArticlesSitemapXml(3);
+        const secondCall = SeoService.getArticlesSitemapXml(3);
+        expect(mocks.articleQuery).toHaveBeenCalledTimes(2);
+        resolveQuery([{ id: 'concurrent1', updated_at: '2026-12-11T12:34:56Z' }]);
+        const [firstXml, secondXml] = await Promise.all([firstCall, secondCall]);
+        expect(firstXml).toBe(secondXml);
+        expect(firstXml).toContain('<lastmod>2026-12-11</lastmod>');
 
         expect(await SeoService.getArticlesSitemapXml(0)).toBeNull();
         expect(await SeoService.getArticlesSitemapXml(501)).toBeNull();

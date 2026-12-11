@@ -12,7 +12,7 @@ export const SEO_CANONICAL_ORIGIN = 'https://www.luogu.me';
 export const SEO_SITE_NAME = '洛谷保存站';
 export const SITEMAP_PAGE_SIZE = 20_000;
 export const SITEMAP_MAX_PAGES = 500;
-const SITEMAP_CACHE_TTL_SECONDS = 3600;
+const SITEMAP_CACHE_TTL_SECONDS = 86_400;
 const MAX_MARKDOWN_RENDER_CHARS = 120_000;
 
 const STATIC_SITEMAP_ROUTES = [
@@ -286,6 +286,9 @@ ${options.bodyHtml}
 }
 
 export class SeoService {
+    // Deduplicate concurrent shard queries per page so cold edge misses do not stampede SQL or bloat Redis.
+    private static readonly inFlightArticleSitemaps = new Map<number, Promise<string | null>>();
+
     static async getSitemapIndexXml(): Promise<string> {
         const cacheKey = 'seo:sitemap:index';
         try {
@@ -330,14 +333,21 @@ export class SeoService {
             return null;
         }
 
-        const cacheKey = `seo:sitemap:articles:${page}`;
-        try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) return cached;
-        } catch (error) {
-            logger.warn({ error, page }, 'Failed to read article sitemap shard from Redis');
+        const existing = this.inFlightArticleSitemaps.get(page);
+        if (existing) {
+            return existing;
         }
 
+        const task = this.buildArticleSitemapXml(page).finally(() => {
+            if (this.inFlightArticleSitemaps.get(page) === task) {
+                this.inFlightArticleSitemaps.delete(page);
+            }
+        });
+        this.inFlightArticleSitemaps.set(page, task);
+        return task;
+    }
+
+    private static async buildArticleSitemapXml(page: number): Promise<string | null> {
         const offset = (page - 1) * SITEMAP_PAGE_SIZE;
         const rows: Array<{ id: string; updated_at: Date | string }> =
             await getServiceRepository<Article>(Article).query(
@@ -356,22 +366,14 @@ export class SeoService {
         const urlEntries = rows
             .map(row => {
                 const loc = escapeXml(`${SEO_CANONICAL_ORIGIN}/article/${row.id}`);
-                const lastmod = toIsoDate(row.updated_at);
+                const lastmod = toIsoDate(row.updated_at)?.slice(0, 10);
                 return lastmod
                     ? `  <url><loc>${loc}</loc><lastmod>${escapeXml(lastmod)}</lastmod></url>`
                     : `  <url><loc>${loc}</loc></url>`;
             })
             .join('\n');
 
-        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlEntries}\n</urlset>`;
-
-        redisClient
-            .set(cacheKey, xml, 'EX', SITEMAP_CACHE_TTL_SECONDS)
-            .catch(error =>
-                logger.warn({ error, page }, 'Failed to write article sitemap shard to Redis')
-            );
-
-        return xml;
+        return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlEntries}\n</urlset>`;
     }
 
     static async renderHomeHtml(): Promise<string> {

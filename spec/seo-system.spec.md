@@ -10,15 +10,15 @@ All canonical URLs, OpenGraph URLs, sitemap `<loc>` entries, and JSON-LD `@id`/`
 
 ### 2.1 `GET /seo/sitemap.xml`
 
-1. Response headers: `Content-Type: application/xml; charset=utf-8` and `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`.
+1. Response headers: `Content-Type: application/xml; charset=utf-8` and `Vercel-CDN-Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`.
 2. Returns a UTF-8 `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` containing:
     - `<loc>https://www.luogu.me/sitemap-static.xml</loc>`
     - `<loc>https://www.luogu.me/sitemap-articles-{page}.xml</loc>` for `page = 1..N`, where `SITEMAP_PAGE_SIZE = 20000`, `activeCount = await ArticleService.getArticleCount()`, and `N = Math.max(1, Math.min(500, Math.ceil(activeCount / 20000)))`.
-3. Result XML SHALL be cached in Redis at key `seo:sitemap:index` with TTL `3600` seconds; Redis errors SHALL fall back transparently to SQL/service computation.
+3. Result XML SHALL be cached in Redis at key `seo:sitemap:index` with TTL `86400` seconds; Redis errors SHALL fall back transparently to SQL/service computation.
 
 ### 2.2 `GET /seo/sitemap-static.xml`
 
-1. Response headers: `Content-Type: application/xml; charset=utf-8` and `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`.
+1. Response headers: `Content-Type: application/xml; charset=utf-8` and `Vercel-CDN-Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`.
 2. Returns a UTF-8 `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` listing the static public indexable routes on `https://www.luogu.me`: `/`, `/plaza`, `/judgement`, `/statistic`, `/about`, `/privacy`, `/disclaimer`, `/deletion`.
 
 ### 2.3 `GET /seo/sitemap-articles-:page.xml`
@@ -28,8 +28,8 @@ All canonical URLs, OpenGraph URLs, sitemap `<loc>` entries, and JSON-LD `@id`/`
    `SELECT id, updated_at FROM article WHERE deleted = 0 ORDER BY id ASC LIMIT ? OFFSET ?`
    with `limit = 20000` and `offset = (page - 1) * 20000`.
 3. If `rows.length === 0` and `page > 1`, returns HTTP `404`.
-4. Otherwise returns HTTP `200` with `Content-Type: application/xml; charset=utf-8`, `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`, and a `<urlset>` containing `<url><loc>https://www.luogu.me/article/{escapedId}</loc><lastmod>{ISO8601}</lastmod></url>` for each row.
-5. Non-empty shard XML MAY be cached in Redis at `seo:sitemap:articles:{page}` with TTL `3600` seconds.
+4. Otherwise returns HTTP `200` with `Content-Type: application/xml; charset=utf-8`, `Vercel-CDN-Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`, and a `<urlset>` containing `<url><loc>https://www.luogu.me/article/{escapedId}</loc><lastmod>{YYYY-MM-DD}</lastmod></url>` for each row (where `<lastmod>` is the UTC `YYYY-MM-DD` date prefix of `updated_at`, omitted when `updated_at` is null/invalid).
+5. Article sitemap shards SHALL NOT be stored in Redis; instead, concurrent cache-miss requests for the same `page` SHALL share an in-process single-flight promise keyed by `page` and rely on 24-hour Vercel Edge caching (`s-maxage=86400, stale-while-revalidate=604800`).
 
 ## 3. Bot-Facing Semantic HTML Rendering
 

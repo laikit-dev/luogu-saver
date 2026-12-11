@@ -5,6 +5,8 @@ import { logger } from '@/lib/logger';
 
 const router = new Router<DefaultState, Context>({ prefix: '/seo' });
 
+const SITEMAP_EDGE_CACHE_CONTROL = 'public, s-maxage=86400, stale-while-revalidate=604800';
+
 function setXmlResponse(ctx: Context, xml: string, cacheControl: string): void {
     ctx.status = 200;
     ctx.type = 'application/xml; charset=utf-8';
@@ -25,7 +27,7 @@ function setHtmlResponse(ctx: Context, status: number, html: string, cacheContro
 router.get('/sitemap.xml', async (ctx: Context) => {
     try {
         const xml = await SeoService.getSitemapIndexXml();
-        setXmlResponse(ctx, xml, 'public, s-maxage=3600, stale-while-revalidate=86400');
+        setXmlResponse(ctx, xml, SITEMAP_EDGE_CACHE_CONTROL);
     } catch (error) {
         logger.error({ error }, 'Failed to generate sitemap index');
         ctx.status = 500;
@@ -35,11 +37,7 @@ router.get('/sitemap.xml', async (ctx: Context) => {
 });
 
 router.get('/sitemap-static.xml', (ctx: Context) => {
-    setXmlResponse(
-        ctx,
-        SeoService.getStaticSitemapXml(),
-        'public, s-maxage=3600, stale-while-revalidate=86400'
-    );
+    setXmlResponse(ctx, SeoService.getStaticSitemapXml(), SITEMAP_EDGE_CACHE_CONTROL);
 });
 
 router.get('/sitemap-articles-:page.xml', async (ctx: Context) => {
@@ -60,7 +58,7 @@ router.get('/sitemap-articles-:page.xml', async (ctx: Context) => {
             ctx.body = 'Not Found';
             return;
         }
-        setXmlResponse(ctx, xml, 'public, s-maxage=3600, stale-while-revalidate=86400');
+        setXmlResponse(ctx, xml, SITEMAP_EDGE_CACHE_CONTROL);
     } catch (error) {
         logger.error({ error, page }, 'Failed to generate article sitemap shard');
         ctx.status = 500;
