@@ -814,7 +814,7 @@ onUnmounted(() => {
                                     <n-button
                                         size="small"
                                         :loading="statsLoading"
-                                        @click="loadArchiveStats"
+                                        @click="() => loadArchiveStats(true)"
                                     >
                                         重试
                                     </n-button>
@@ -915,7 +915,11 @@ onUnmounted(() => {
                     <n-alert v-else-if="versionsError" type="error">
                         {{ versionsError }}
                         <div class="state-actions">
-                            <n-button size="small" :loading="versionsLoading" @click="loadVersions">
+                            <n-button
+                                size="small"
+                                :loading="versionsLoading"
+                                @click="() => loadVersions(true)"
+                            >
                                 重试
                             </n-button>
                         </div>
