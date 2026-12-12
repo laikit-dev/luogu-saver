@@ -8,6 +8,7 @@ function createMockContext(options: {
     path?: string;
     ip?: string;
     headers?: Record<string, string>;
+    query?: Record<string, string>;
 }): Context {
     const normalizedHeaders: Record<string, string> = {};
     for (const [key, value] of Object.entries(options.headers ?? {})) {
@@ -18,6 +19,7 @@ function createMockContext(options: {
         method: options.method ?? 'GET',
         path: options.path ?? '/article/count',
         ip: options.ip ?? '10.0.0.1',
+        query: options.query ?? {},
         status: 404,
         body: undefined as unknown,
         type: '',
@@ -129,7 +131,6 @@ describe('responseHelper Vercel-CDN-Cache-Control header', () => {
         for (const path of [
             '/article/query/abc12345',
             '/archive/user/549357/stats',
-            '/user/query/549357',
             '/user/history/549357',
             '/user/history/549357/2'
         ]) {
@@ -172,6 +173,29 @@ describe('responseHelper Vercel-CDN-Cache-Control header', () => {
             settingsCtx.success({ enabled: true });
         });
         expect((settingsCtx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
+            'private, no-store'
+        );
+
+        const userQueryCtx = createMockContext({
+            method: 'GET',
+            path: '/user/query/549357'
+        });
+        await responseHelper(userQueryCtx, async () => {
+            userQueryCtx.success({ id: 549357, profileStale: true, profileRefreshTaskId: 't1' });
+        });
+        expect((userQueryCtx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
+            'private, no-store'
+        );
+
+        const cacheBustCtx = createMockContext({
+            method: 'GET',
+            path: '/article/query/abc12345',
+            query: { _t: '1700000000000' }
+        });
+        await responseHelper(cacheBustCtx, async () => {
+            cacheBustCtx.success({ id: 'abc12345' });
+        });
+        expect((cacheBustCtx as any)._responseHeaders['vercel-cdn-cache-control']).toBe(
             'private, no-store'
         );
 

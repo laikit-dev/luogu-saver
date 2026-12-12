@@ -286,7 +286,7 @@ const handleRendered = (toc: TocItem[]) => {
 };
 
 const triggerRefresh = () => {
-    handleRefresh(loadData);
+    handleRefresh(() => loadData(true));
 };
 
 const loadRelevant = async (request: number) => {
@@ -320,11 +320,11 @@ const retryRelevant = () => {
     void loadRelevant(dataRequest);
 };
 
-const loadHistory = async (request: number) => {
+const loadHistory = async (request: number, fresh = false) => {
     historyLoading.value = true;
     historyError.value = '';
     try {
-        const res = await getArticleHistory(articleId);
+        const res = await getArticleHistory(articleId, fresh);
         if (disposed || request !== dataRequest) return;
         if (res.code === 403 || res.code === 404) {
             handleArchiveUnavailable(res.code, res.message);
@@ -354,8 +354,8 @@ const loadHistory = async (request: number) => {
 };
 
 // Recommendations and history load after the article is shown, each with its own loading state.
-const loadArticleExtras = async (request: number) => {
-    await Promise.all([loadRelevant(request), loadHistory(request)]);
+const loadArticleExtras = async (request: number, fresh = false) => {
+    await Promise.all([loadRelevant(request), loadHistory(request, fresh)]);
 };
 
 let stopTaskListener: (() => void) | null = null;
@@ -382,7 +382,7 @@ const trackSaveTask = (taskId?: string, completeText = '文章已保存') => {
             notifySaveCompleted(pendingSaveCompleteText);
             markStarPromptEligible();
             if (!meta?.alreadyRefreshed) {
-                void loadData();
+                void loadData(true);
             }
         },
         (error: string) => {
@@ -435,7 +435,7 @@ const handleSaveMissing = async () => {
     }
 };
 
-const loadData = async () => {
+const loadData = async (fresh = false) => {
     const request = ++dataRequest;
     loading.value = true;
     article.value = null;
@@ -451,7 +451,7 @@ const loadData = async () => {
     tocItems.value = [];
     tocResolved.value = false;
     try {
-        const res = await getArticleById(articleId);
+        const res = await getArticleById(articleId, fresh);
         if (disposed || request !== dataRequest) return;
         if (res.code === 404) {
             notFound.value = true;
@@ -472,7 +472,7 @@ const loadData = async () => {
             selectedVersion.value = null;
             return;
         }
-        void loadArticleExtras(request);
+        void loadArticleExtras(request, fresh);
     } catch (err) {
         if (!disposed && request === dataRequest)
             articleError.value = requestErrorMessage(err, '文章加载失败');
@@ -484,7 +484,7 @@ const loadData = async () => {
 setupUpdateListener(
     `article_${articleId}`,
     `article:${articleId}:updated`,
-    loadData,
+    () => loadData(true),
     () => Boolean(article.value) && !notFound.value,
     `article:${articleId}:refresh-state`
 );
@@ -556,7 +556,7 @@ const handleRestore = () => {
                     return;
                 }
                 message.success(response.data.restored ? '文章已恢复' : '文章已经处于可见状态');
-                await loadData();
+                await loadData(true);
             } catch (error) {
                 message.error(requestErrorMessage(error, '恢复文章失败'));
             } finally {
@@ -843,7 +843,7 @@ onMounted(() => {
                                 <n-alert type="error" title="文章加载失败">
                                     {{ articleError }}
                                     <div class="state-actions">
-                                        <n-button @click="loadData">重试</n-button>
+                                        <n-button @click="() => loadData(true)">重试</n-button>
                                     </div>
                                 </n-alert>
                             </div>
@@ -886,7 +886,7 @@ onMounted(() => {
                                         <n-button @click="router.replace({ query: {} })"
                                             >回到当前版本</n-button
                                         >
-                                        <n-button v-if="historyError" @click="loadData"
+                                        <n-button v-if="historyError" @click="() => loadData(true)"
                                             >重试</n-button
                                         >
                                     </div>
@@ -1015,7 +1015,7 @@ onMounted(() => {
                     <n-alert v-else-if="historyError" type="error">
                         {{ historyError }}
                         <div class="state-actions">
-                            <n-button @click="loadData">重试</n-button>
+                            <n-button @click="() => loadData(true)">重试</n-button>
                         </div>
                     </n-alert>
                     <ul v-else class="version-list" aria-label="归档版本列表">

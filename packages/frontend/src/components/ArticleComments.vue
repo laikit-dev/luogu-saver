@@ -210,7 +210,7 @@ let attached: { room: string; event: string; refreshStateEvent: string } | null 
 
 function onCommentsUpdated() {
     remoteRefreshing.value = false;
-    void load(false, /* silent */ true);
+    void load(false, /* silent */ true, /* fresh */ true);
 }
 
 function onCommentsRefreshState(payload?: { refreshing?: boolean }) {
@@ -237,7 +237,7 @@ function detachSocket() {
     attached = null;
 }
 
-async function load(append = false, silent = false) {
+async function load(append = false, silent = false, fresh = false) {
     if (append && (loadingMore.value || loading.value || !nextCursor.value)) return;
     activeController?.abort();
     const controller = new AbortController();
@@ -259,7 +259,8 @@ async function load(append = false, silent = false) {
         const res = await getArticleComments(
             props.articleId,
             { cursor: requestedCursor, limit: COMMENTS_PAGE_LIMIT },
-            controller.signal
+            controller.signal,
+            fresh
         );
         if (disposed || request !== loadRequest) return;
         if (res.code !== 200 || !res.data) {

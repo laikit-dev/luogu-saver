@@ -5,10 +5,11 @@ import type { ArticleCommentsQuery, ArticleCommentsResponse } from '@/types/comm
 export async function getArticleComments(
     id: string,
     query: ArticleCommentsQuery = {},
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    fresh = false
 ) {
     return (await apiFetch(`/article/comments/${id}`, {
-        params: query,
+        params: fresh ? { ...query, _t: Date.now() } : query,
         signal
     })) as ApiResponse<ArticleCommentsResponse>;
 }

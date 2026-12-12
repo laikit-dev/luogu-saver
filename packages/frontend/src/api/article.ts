@@ -22,14 +22,19 @@ export function prefetchArticleById(id: string): void {
     prefetchedArticles.set(id, { promise, expiresAt: Date.now() + PREFETCH_TTL_MS });
 }
 
-export async function getArticleById(id: string) {
-    const cached = prefetchedArticles.get(id);
-    if (cached && cached.expiresAt > Date.now()) {
-        prefetchedArticles.delete(id);
-        return await cached.promise;
+export async function getArticleById(id: string, fresh = false) {
+    if (!fresh) {
+        const cached = prefetchedArticles.get(id);
+        if (cached && cached.expiresAt > Date.now()) {
+            prefetchedArticles.delete(id);
+            return await cached.promise;
+        }
     }
     prefetchedArticles.delete(id);
-    return (await apiFetch(`/article/query/${id}`)) as ApiResponse<Article>;
+    return (await apiFetch(
+        `/article/query/${id}`,
+        fresh ? { params: { _t: Date.now() } } : undefined
+    )) as ApiResponse<Article>;
 }
 
 export async function getArticlesByIds(ids: string[]) {
@@ -60,8 +65,11 @@ export async function getRelevant(id: string) {
     return (await apiFetch(`/article/relevant/${id}`)) as ApiResponse<PlazaArticle[]>;
 }
 
-export async function getArticleHistory(id: string) {
-    return (await apiFetch(`/article/history/${id}`)) as ApiResponse<ArticleHistory[]>;
+export async function getArticleHistory(id: string, fresh = false) {
+    return (await apiFetch(
+        `/article/history/${id}`,
+        fresh ? { params: { _t: Date.now() } } : undefined
+    )) as ApiResponse<ArticleHistory[]>;
 }
 
 export async function saveArticle(id: string) {

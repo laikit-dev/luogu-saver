@@ -53,8 +53,11 @@ export interface ProfileVersionSnapshot {
     profile: ProfileSnapshotData;
 }
 
-export async function getUserArchiveStats(uid: number) {
-    return (await apiFetch(`/archive/user/${uid}/stats`)) as ApiResponse<ArchiveStats>;
+export async function getUserArchiveStats(uid: number, fresh = false) {
+    return (await apiFetch(
+        `/archive/user/${uid}/stats`,
+        fresh ? { params: { _t: Date.now() } } : undefined
+    )) as ApiResponse<ArchiveStats>;
 }
 
 export async function getAuthorArticles(
@@ -68,8 +71,11 @@ export async function getAuthorArticles(
     })) as ApiResponse<ArchiveArticlePage>;
 }
 
-export async function getProfileVersions(uid: number) {
-    return (await apiFetch(`/user/history/${uid}`)) as ApiResponse<{
+export async function getProfileVersions(uid: number, fresh = false) {
+    return (await apiFetch(
+        `/user/history/${uid}`,
+        fresh ? { params: { _t: Date.now() } } : undefined
+    )) as ApiResponse<{
         versions: ProfileVersionMetadata[];
         latestVersion: number | null;
     }>;

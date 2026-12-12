@@ -138,6 +138,7 @@ let disposed = false;
 let uidGeneration = 0;
 let stopSaveTaskListener: (() => void) | null = null;
 let stopProfileUpdateListener: (() => void) | null = null;
+const handledProfileTaskIds = new Set<string>();
 
 const uid = computed(() => parsePositiveIntId(route.params.id));
 const hasVersionQuery = computed(() => route.query.version !== undefined);
@@ -308,14 +309,14 @@ function judgementType(item: JudgementItem): 'success' | 'error' | 'warning' | '
     return 'default';
 }
 
-async function loadVersions() {
+async function loadVersions(fresh = false) {
     const targetUid = uid.value;
     if (targetUid === null) return;
     const id = ++versionsRequestId;
     versionsLoading.value = true;
     versionsError.value = null;
     try {
-        const response = await getProfileVersions(targetUid);
+        const response = await getProfileVersions(targetUid, fresh);
         if (id !== versionsRequestId || targetUid !== uid.value) return;
         if (response.code === 404) {
             versions.value = [];
@@ -448,9 +449,12 @@ async function reload(silent = false) {
             document.title = `${formatLuoguUsername(res.data.name)} 的用户归档 - 洛谷保存站`;
             stopSaving();
             if (!activeProfileTaskId.value) {
-                if (res.data.profileRefreshTaskId) {
+                if (
+                    res.data.profileRefreshTaskId &&
+                    !handledProfileTaskIds.has(res.data.profileRefreshTaskId)
+                ) {
                     trackSaveTask(res.data.profileRefreshTaskId, requestedUid, uidGeneration, true);
-                } else {
+                } else if (!res.data.profileRefreshTaskId) {
                     profileRefreshError.value = res.data.profileStale
                         ? '自动刷新失败，可点击刷新重试'
                         : null;
@@ -467,6 +471,7 @@ async function reload(silent = false) {
 
 function trackSaveTask(taskId: string, targetUid: number, generation: number, background = false) {
     if (generation !== uidGeneration || disposed) return;
+    handledProfileTaskIds.add(taskId);
     stopSaveTaskListener?.();
     activeProfileTaskId.value = taskId;
     profileRefreshError.value = null;
@@ -560,14 +565,14 @@ function triggerRefresh() {
     });
 }
 
-async function loadArchiveStats() {
+async function loadArchiveStats(fresh = false) {
     const requestedUid = uid.value;
     if (requestedUid === null) return;
     const requestId = ++latestStatsRequestId;
     statsLoading.value = true;
     statsError.value = null;
     try {
-        const response = await getUserArchiveStats(requestedUid);
+        const response = await getUserArchiveStats(requestedUid, fresh);
         if (requestId !== latestStatsRequestId) return;
         if (response.code !== 200) {
             statsError.value = response.message || '归档统计加载失败';
@@ -603,6 +608,7 @@ watch(
         profileError.value = null;
         refreshing.value = false;
         activeProfileTaskId.value = null;
+        handledProfileTaskIds.clear();
         profileRefreshError.value = null;
         versions.value = [];
         versionsError.value = null;
@@ -644,16 +650,17 @@ watch(
 );
 
 watch(
-    () => [uid.value, archiveRefreshKey.value],
-    () => {
+    () => [uid.value, archiveRefreshKey.value] as const,
+    ([, nextRefreshKey], prev) => {
         latestStatsRequestId++;
         stats.value = null;
         statsError.value = null;
         statsLoading.value = false;
         snapshotCache.value = new Map();
         if (uid.value !== null) {
-            void loadArchiveStats();
-            void loadVersions();
+            const fresh = prev !== undefined && nextRefreshKey !== prev[1];
+            void loadArchiveStats(fresh);
+            void loadVersions(fresh);
         }
     },
     { immediate: true, flush: 'sync' }

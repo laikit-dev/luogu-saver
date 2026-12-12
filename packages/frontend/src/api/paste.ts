@@ -20,14 +20,19 @@ export function prefetchPasteById(id: string): void {
     prefetchedPastes.set(id, { promise, expiresAt: Date.now() + PREFETCH_TTL_MS });
 }
 
-export async function getPasteById(id: string) {
-    const cached = prefetchedPastes.get(id);
-    if (cached && cached.expiresAt > Date.now()) {
-        prefetchedPastes.delete(id);
-        return await cached.promise;
+export async function getPasteById(id: string, fresh = false) {
+    if (!fresh) {
+        const cached = prefetchedPastes.get(id);
+        if (cached && cached.expiresAt > Date.now()) {
+            prefetchedPastes.delete(id);
+            return await cached.promise;
+        }
     }
     prefetchedPastes.delete(id);
-    return (await apiFetch(`/paste/query/${id}`)) as ApiResponse<Paste>;
+    return (await apiFetch(
+        `/paste/query/${id}`,
+        fresh ? { params: { _t: Date.now() } } : undefined
+    )) as ApiResponse<Paste>;
 }
 
 export async function getPasteCount() {

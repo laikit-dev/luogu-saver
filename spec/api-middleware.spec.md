@@ -57,18 +57,18 @@ The returned `message` SHALL collapse consecutive whitespace sequences to a sing
 
 After downstream middleware and error/404 handling complete inside `responseHelper`, if the route handler has not already explicitly set a `Vercel-CDN-Cache-Control` response header (otherwise the existing header SHALL be preserved), the server SHALL set the `Vercel-CDN-Cache-Control` response header:
 
-- If ANY of `ctx.method !== 'GET'`, `Boolean(ctx.get('authorization'))`, `ctx.status !== 200`, or JSON envelope `code !== 200` holds, the header SHALL be `private, no-store`.
+- If ANY of `ctx.method !== 'GET'`, `Boolean(ctx.get('authorization'))`, `ctx.query?._t !== undefined`, `ctx.status !== 200`, or JSON envelope `code !== 200` holds, the header SHALL be `private, no-store` (so authenticated requests and `_t` cache-busting reloads bypass edge caching without polluting the edge cache).
 - Otherwise, `Vercel-CDN-Cache-Control` SHALL be selected by `ctx.path`:
     1. **Long tier (`public, s-maxage=300, stale-while-revalidate=300`)**:
         - Exact paths: `/announcement/current`, `/advertisement/current`, `/notification/current` (anonymous requests only; authenticated requests carry `Authorization` and receive `private, no-store`), `/article/count`, `/paste/count`, `/stats/overview`
         - Path prefixes: `/theme-presets`
     2. **Medium tier (`public, s-maxage=120, stale-while-revalidate=120`)**:
-        - Path prefixes: `/article/query/`, `/article/relevant/`, `/article/history/`, `/paste/query/`, `/user/query/`, `/archive/user/`
+        - Path prefixes: `/article/query/`, `/article/relevant/`, `/article/history/`, `/paste/query/`, `/archive/user/`
         - Regex pattern: `/^\/user\/history\/\d+(?:\/\d+)?$/` (public profile history reads, explicitly excluding `/user/history/:id/settings`)
     3. **Short tier (`public, s-maxage=60, stale-while-revalidate=60`)**:
         - Exact paths: `/article/recent`, `/search/articles`, `/judgement`, `/judgement/stats`, `/judgement/logs`, `/stats/queues`
         - Path prefixes: `/article/comments/`
-    4. **Non-allowlisted paths**: `private, no-store`.
+    4. **Non-allowlisted paths**: `private, no-store` (explicitly including `/user/query/:id`, because stale profile queries dispatch refresh tasks and return transient `profileRefreshTaskId` state).
 
 ## 6. Tracking Middleware
 

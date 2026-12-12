@@ -21,7 +21,6 @@ const MEDIUM_PREFIXES = [
     '/article/relevant/',
     '/article/history/',
     '/paste/query/',
-    '/user/query/',
     '/archive/user/'
 ];
 
@@ -51,6 +50,7 @@ function hasSuccessEnvelopeCode(body: unknown): boolean {
 export function getVercelEdgeCacheControl(ctx: Context): string {
     if (ctx.method !== 'GET') return EDGE_CACHE_PRIVATE;
     if (ctx.get('authorization')) return EDGE_CACHE_PRIVATE;
+    if (ctx.query?._t !== undefined) return EDGE_CACHE_PRIVATE;
     if (ctx.status !== 200 || !hasSuccessEnvelopeCode(ctx.body)) return EDGE_CACHE_PRIVATE;
 
     const path = ctx.path;

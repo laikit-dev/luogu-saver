@@ -147,7 +147,7 @@ const goBack = () => {
 };
 
 const triggerRefresh = () => {
-    handleRefresh(loadData);
+    handleRefresh(() => loadData(true));
 };
 
 const getSaveReportTaskId = (response: ApiResponse<CreateWorkflowTemplateResponse>) => {
@@ -172,7 +172,7 @@ const trackSaveTask = (taskId?: string, completeText = '剪贴板已保存') => 
             notifySaveCompleted(pendingSaveCompleteText);
             markStarPromptEligible();
             if (!meta?.alreadyRefreshed) {
-                void loadData();
+                void loadData(true);
             }
         },
         (error: string) => {
@@ -225,7 +225,7 @@ const handleSaveMissing = async () => {
     }
 };
 
-const loadData = async () => {
+const loadData = async (fresh = false) => {
     const request = ++dataRequest;
     loading.value = true;
     forbiddenReason.value = '';
@@ -233,7 +233,7 @@ const loadData = async () => {
     loadError.value = '';
     tocItems.value = [];
     try {
-        const res = await getPasteById(pasteId);
+        const res = await getPasteById(pasteId, fresh);
         if (disposed || request !== dataRequest) return;
         if (res.code === 404) {
             paste.value = null;
@@ -265,7 +265,7 @@ const loadData = async () => {
 setupUpdateListener(
     `paste_${pasteId}`,
     `paste:${pasteId}:updated`,
-    loadData,
+    () => loadData(true),
     () => Boolean(paste.value) && !notFound.value,
     `paste:${pasteId}:refresh-state`
 );
@@ -328,7 +328,7 @@ const handleRestore = () => {
                     throw new Error(response.message || '恢复剪贴板失败');
                 }
                 message.success(response.data.restored ? '剪贴板已恢复' : '剪贴板已经处于可见状态');
-                await loadData();
+                await loadData(true);
             } catch (error) {
                 message.error(requestErrorMessage(error, '恢复剪贴板失败'));
             } finally {
@@ -457,7 +457,7 @@ const handleRestore = () => {
                                 >
                                     {{ loadError }}
                                     <div class="state-actions">
-                                        <n-button @click="loadData">重试</n-button>
+                                        <n-button @click="() => loadData(true)">重试</n-button>
                                     </div>
                                 </n-alert>
                             </template>
@@ -507,7 +507,7 @@ const handleRestore = () => {
                                 <n-alert type="error" title="剪贴板加载失败">
                                     {{ loadError }}
                                     <div class="state-actions">
-                                        <n-button @click="loadData">重试</n-button>
+                                        <n-button @click="() => loadData(true)">重试</n-button>
                                     </div>
                                 </n-alert>
                             </div>
