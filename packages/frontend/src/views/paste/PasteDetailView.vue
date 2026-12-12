@@ -637,7 +637,7 @@ const handleRestore = () => {
     display: flex;
     flex-direction: column;
     position: sticky;
-    top: 0;
+    top: var(--ui-page-padding);
     align-self: start;
     max-height: calc(100dvh - var(--ui-page-padding) * 2);
     z-index: 1;

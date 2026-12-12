@@ -1177,7 +1177,7 @@ onUnmounted(() => {
 
 .profile-rail {
     position: sticky;
-    top: 0;
+    top: var(--ui-page-padding);
     display: flex;
     flex-direction: column;
     gap: var(--ui-space-4);
