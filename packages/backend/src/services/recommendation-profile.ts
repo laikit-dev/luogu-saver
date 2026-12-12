@@ -1,4 +1,5 @@
 import type { RecommendationArticleRow } from '@/services/article.service';
+import { ARTICLE_TAG_TAXONOMY } from '@/services/article-tagging.service';
 import type { ArticleCategory } from '@/shared/article';
 
 export type PersonaTagTone = 'primary' | 'info' | 'success' | 'warning' | 'purple';
@@ -93,46 +94,6 @@ const CATEGORY_LABELS: Record<number, string> = {
     8: '闲话'
 };
 
-const TOPIC_LEXICON: ReadonlyArray<{ tag: string; pattern: RegExp }> = [
-    { tag: '动态规划', pattern: /\bdp\b|动规|动态规划|状压|数位\s*dp|区间\s*dp|斜率优化/i },
-    { tag: '线段树', pattern: /线段树|吉司机|主席树|可持久化线段树|\bzkw\b/i },
-    { tag: '图论', pattern: /图论|最短路|dijkstra|spfa|tarjan|拓扑排序|二分图|最小生成树/i },
-    { tag: '树上问题', pattern: /树链剖分|树剖|\blca\b|点分治|树形\s*dp|虚树|重链剖分/i },
-    { tag: '网络流', pattern: /网络流|最大流|费用流|dinic|最小割/i },
-    { tag: '数论', pattern: /数论|莫比乌斯|欧拉筛|线性筛|同余|中国剩余定理|\bcrt\b|exgcd|原根/i },
-    {
-        tag: '字符串',
-        pattern: /字符串|\bkmp\b|ac\s*自动机|后缀自动机|\bsam\b|manacher|\btrie\b|字典树/i
-    },
-    { tag: '平衡树', pattern: /平衡树|\bfhq\b|treap|splay|红黑树/i },
-    { tag: '多项式', pattern: /多项式|\bfft\b|\bntt\b|生成函数|拉格朗日插值/i },
-    { tag: '概率期望', pattern: /概率|期望|马尔可夫/i },
-    { tag: '博弈论', pattern: /博弈|sg\s*函数|\bnim\b/i },
-    { tag: '计算几何', pattern: /计算几何|凸包|半平面交|旋转卡壳/i },
-    { tag: '分块与莫队', pattern: /分块|莫队/i },
-    { tag: '搜索与剪枝', pattern: /\bdfs\b|\bbfs\b|启发式搜索|迭代加深|折半搜索/i },
-    { tag: '贪心与二分', pattern: /贪心|二分答案|三分/i },
-    { tag: '组合数学', pattern: /组合数学|容斥|二项式反演|卡特兰|斯特林/i },
-    { tag: 'NOIP', pattern: /\bnoip\b/i },
-    { tag: 'NOI', pattern: /\bnoi\b(?!p)/i },
-    { tag: 'CSP', pattern: /\bcsp(?:-[js])?\b/i },
-    { tag: '省选', pattern: /省选/i },
-    { tag: 'ICPC / XCPC', pattern: /\b(?:icpc|ccpc|xcpc)\b/i },
-    { tag: 'Codeforces', pattern: /codeforces|\bcf\s*\d+/i },
-    { tag: 'AtCoder', pattern: /atcoder|\b(?:abc|arc|agc)\s*\d+/i },
-    { tag: '游记', pattern: /游记/i },
-    { tag: '退役记', pattern: /退役/i },
-    { tag: '模板整理', pattern: /模板|板子/i },
-    { tag: '文化课', pattern: /文化课|\bwhk\b|高考|期中|期末/i },
-    { tag: '题单与总结', pattern: /题单|做题记录|刷题记录|杂题/i },
-    { tag: 'C++', pattern: /c\+\+|\bcpp\b|\bstl\b/i },
-    { tag: 'Python', pattern: /\bpython\b/i },
-    { tag: '前端开发', pattern: /前端|\bvue\b|\breact\b|typescript|javascript|\bcss\b/i },
-    { tag: 'Linux / 运维', pattern: /\blinux\b|\bdocker\b|\bnginx\b|\bubuntu\b/i },
-    { tag: 'AI / 大模型', pattern: /\bllm\b|大模型|机器学习|深度学习|神经网络|transformer/i },
-    { tag: '计算机底层', pattern: /操作系统|编译原理|计算机网络|汇编|体系结构/i }
-];
-
 const BEIJING_OFFSET_MS = 8 * 3600 * 1000;
 const MAX_TOPIC_TAGS = 15;
 const MAX_PERSONA_TAGS = 6;
@@ -154,7 +115,7 @@ function extractArticleTopics(
     }
 
     const corpus = `${row.title || ''}\n${row.summary || ''}`;
-    for (const entry of TOPIC_LEXICON) {
+    for (const entry of ARTICLE_TAG_TAXONOMY) {
         if (entry.pattern.test(corpus) && !matched.has(entry.tag)) {
             matched.set(entry.tag, 1);
         }

@@ -91,6 +91,7 @@ export interface TaskCommonResult {
 
 export interface TaskTextResult extends TaskCommonResult {
     text: string;
+    tags?: string[];
 }
 
 export interface TaskEmbeddingResult extends TaskCommonResult {

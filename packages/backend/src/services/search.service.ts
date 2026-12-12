@@ -385,6 +385,19 @@ export class SearchService {
         return indexed;
     }
 
+    static async updateArticleTagsBatch(
+        updates: ReadonlyArray<{ id: string; tags: string[] }>
+    ): Promise<number> {
+        if (!this.enabled || updates.length === 0) return 0;
+        await this.ensureArticleIndex();
+        const index = await this.getArticleIndex();
+        await index
+            .updateDocuments([...updates], { primaryKey: 'id' })
+            .waitTask({ timeout: config.network.timeout, interval: 100 });
+        await this.invalidateFirstPageCache();
+        return updates.length;
+    }
+
     static async backfillArticleDeletionMarkers(
         batchSize: number = 100
     ): Promise<DeletionMarkerBackfillResult> {

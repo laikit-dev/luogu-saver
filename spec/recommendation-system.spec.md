@@ -298,7 +298,7 @@ articles derived strictly from the subject's existing recommendation history.
     - Hydrate viewed article IDs with one `ArticleService.getRecommendationArticlesByIds(ids)` call (metadata + `summary` only; deleted rows omitted; `content` SHALL NOT be loaded).
     - Assign each hydrated entry at index `i` decay weight `config.recommendation.decayFactor^i`.
     - Partition the top `config.recommendation.profileSize` viewed IDs into up to 3 semantic interest clusters using the same clustering algorithm as `drawInterestProfiles` (at most one Chroma `get` request, degrading cleanly to `clusters = []` when Chroma is disabled or unavailable). Each cluster reports `{ label, weight, share, dominantCategory, keywords, sampleArticles }`.
-    - Compute decay-weighted `categories`, `topicTags` (from explicit `article.tags` and curated OI/CS/Luogu keywords matched against title and summary, capped at 15), deterministic `personaTags` (capped at 6, each with factual `description`), `favoriteAuthors` (top 5), UTC+8 4-bucket `readingRhythm` (`morning` 06–11, `afternoon` 12–17, `evening` 18–22, `night` 23–05), and `recentArticles` (at most 8).
+    - Compute decay-weighted `categories`, `topicTags` (from explicit `article.tags` and the shared `ARTICLE_TAG_TAXONOMY` defined in `article-tagging.spec.md` matched against title and summary, capped at 15), deterministic `personaTags` (capped at 6, each with factual `description`), `favoriteAuthors` (top 5), UTC+8 4-bucket `readingRhythm` (`morning` 06–11, `afternoon` 12–17, `evening` 18–22, `night` 23–05), and `recentArticles` (at most 8).
 5. On unexpected error, log the error and return HTTP 500 with message `Failed to retrieve interest profile`.
 
 ### 5.4 DELETE /plaza/profile

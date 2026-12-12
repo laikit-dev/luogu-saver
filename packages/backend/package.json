@@ -10,7 +10,8 @@
         "build": "rimraf dist && tsc && tsc-alias",
         "start": "node dist/index.js",
         "test": "vitest run --passWithNoTests",
-        "backfill:deletion-markers": "node dist/scripts/backfill-search-deletion-markers.js"
+        "backfill:deletion-markers": "node dist/scripts/backfill-search-deletion-markers.js",
+        "backfill:article-tags": "node dist/scripts/backfill-article-tags.js"
     },
     "dependencies": {
         "@koa/cors": "^5.0.0",

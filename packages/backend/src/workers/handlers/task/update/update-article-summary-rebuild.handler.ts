@@ -25,8 +25,10 @@ export class UpdateArticleSummaryRebuildHandler implements TaskHandler<UpdateTas
             await runWithConcurrency(articles, concurrency, async article => {
                 processed += 1;
                 try {
-                    const summary = await ArticleSummaryService.generate(article.content);
-                    await ArticleService.updateArticleSummary(article.id, summary);
+                    const { summary, tags } = await ArticleSummaryService.generateWithTags(
+                        article.content
+                    );
+                    await ArticleService.updateArticleSummaryAndTags(article.id, summary, tags);
                     await SearchService.upsertArticleById(article.id);
                     updated += 1;
                 } catch (error) {

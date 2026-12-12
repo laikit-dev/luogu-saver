@@ -12,7 +12,8 @@ vi.mock('@/lib/llm', () => ({
 
 import {
     ArticleSummaryService,
-    normalizeSummaryOutput
+    normalizeSummaryOutput,
+    parseSummaryAndTagsOutput
 } from '../src/services/article-summary.service';
 
 describe('normalizeSummaryOutput', () => {
@@ -52,6 +53,38 @@ describe('normalizeSummaryOutput', () => {
         expect(normalizeSummaryOutput('`__EMPTY_SUMMARY__`')).toBe('');
         expect(normalizeSummaryOutput('<summary>\n__EMPTY_SUMMARY__。\n</summary>')).toBe('');
         expect(normalizeSummaryOutput('__empty_summary__!')).toBe('');
+    });
+
+    it('strips trailing TAGS lines during summary normalization', () => {
+        expect(
+            normalizeSummaryOutput('利用线段树维护区间加法并下传懒标记。\nTAGS: 线段树, 数据结构')
+        ).toBe('利用线段树维护区间加法并下传懒标记。');
+        expect(normalizeSummaryOutput('NOIP 考场游记与反思。\n标签：NOIP、游记')).toBe(
+            'NOIP 考场游记与反思。'
+        );
+    });
+});
+
+describe('parseSummaryAndTagsOutput', () => {
+    it('extracts normalized summary and curated canonical tags while dropping bogus tags', () => {
+        const parsed = parseSummaryAndTagsOutput(
+            '通过斜率优化将 DP 转移复杂度降至 O(n)。\nTAGS: #DP, 伪造标签, cf, NONE, 图论'
+        );
+        expect(parsed).toEqual({
+            summary: '通过斜率优化将 DP 转移复杂度降至 O(n)。',
+            tags: ['动态规划', 'Codeforces', '图论']
+        });
+    });
+
+    it('returns empty tags when summary is empty sentinel or TAGS is NONE', () => {
+        expect(parseSummaryAndTagsOutput('__EMPTY_SUMMARY__\nTAGS: 动态规划')).toEqual({
+            summary: '',
+            tags: []
+        });
+        expect(parseSummaryAndTagsOutput('记录一次简单的机房日常。\nTAGS: NONE')).toEqual({
+            summary: '记录一次简单的机房日常。',
+            tags: []
+        });
     });
 });
 
@@ -129,6 +162,20 @@ describe('ArticleSummaryService.generate', () => {
         mocks.chat.mockRejectedValue(new Error('upstream timeout'));
         await expect(ArticleSummaryService.generate('正文内容')).rejects.toThrow(
             'upstream timeout'
+        );
+    });
+
+    it('returns summary and canonicalized tags via generateWithTags', async () => {
+        mocks.chat.mockResolvedValue({
+            content: '给出 P3372 线段树区间加解法。\nTAGS: 线段树, 题解, FakeTag'
+        });
+
+        await expect(ArticleSummaryService.generateWithTags('正文内容')).resolves.toEqual({
+            summary: '给出 P3372 线段树区间加解法。',
+            tags: ['线段树', '题解']
+        });
+        await expect(ArticleSummaryService.generate('正文内容')).resolves.toBe(
+            '给出 P3372 线段树区间加解法。'
         );
     });
 });

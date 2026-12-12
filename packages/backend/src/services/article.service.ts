@@ -16,9 +16,16 @@ import {
     type PublicAuthorRawRow
 } from '@/services/helpers/public-author.helper';
 import type { Article as LuoguArticle } from '@/types/luogu-api';
+import { clampInt } from '@/utils/number';
 import { retryOnTransactionConflict } from '@/utils/db-errors';
 import { logger } from '@/lib/logger';
 import { redisClient } from '@/lib/redis';
+import {
+    BODY_TAG_SCAN_CHARS,
+    extractArticleTagsByRules,
+    mergeArticleTags,
+    scoreArticleTagsByRules
+} from '@/services/article-tagging.service';
 import type { User } from '@/entities/user';
 import { sampleWithoutReplacement } from '@/utils/array';
 
@@ -237,6 +244,170 @@ export class ArticleService {
             await evictCache(`article:${id}`);
         }
         return true;
+    }
+
+    /**
+     * Updates both `article.summary` and `article.tags` (merging deterministic rule scores
+     * over metadata + summary with curated LLM tags) without loading full `mediumtext` bodies.
+     */
+    static async updateArticleSummaryAndTags(
+        id: string,
+        summary: string,
+        llmTags: readonly string[] = [],
+        manager?: EntityManager
+    ): Promise<string[] | null> {
+        const repo = getServiceRepository<Article>(Article, manager);
+        const rows: Array<{
+            id: string;
+            title: string;
+            category: number | string;
+            solution_for_pid: string | null;
+            content_prefix: string | null;
+        }> = await repo.query(
+            `SELECT id, title, category, solution_for_pid, LEFT(content, ?) AS content_prefix
+             FROM article
+             WHERE id = ?
+             LIMIT 1`,
+            [BODY_TAG_SCAN_CHARS, id]
+        );
+        if (rows.length === 0) return null;
+
+        const meta = rows[0];
+        const ruleScores = scoreArticleTagsByRules({
+            title: meta.title,
+            summary,
+            content: meta.content_prefix ?? '',
+            category: Number(meta.category),
+            solutionForPid: meta.solution_for_pid
+        });
+        const tags = mergeArticleTags(ruleScores, llmTags);
+
+        await repo.update({ id }, { summary, tags });
+        if (!manager) {
+            await evictCache(`article:${id}`);
+        }
+        return tags;
+    }
+
+    /**
+     * Populates empty `article.tags` for existing articles once at startup without
+     * overwriting existing tags or blocking live request handling.
+     */
+    static async backfillEmptyArticleTags(batchSize: number = 500): Promise<{
+        skipped: boolean;
+        processed: number;
+        updated: number;
+        searchSynced: number;
+    }> {
+        const BACKFILL_DONE_KEY = 'article:tags:backfill:v1:done';
+        const BACKFILL_LOCK_KEY = 'article:tags:backfill:v1:lock';
+        const BACKFILL_LOCK_TTL_SEC = 600;
+
+        if (await redisClient.get(BACKFILL_DONE_KEY)) {
+            return { skipped: true, processed: 0, updated: 0, searchSynced: 0 };
+        }
+        const lockAcquired = await redisClient.set(
+            BACKFILL_LOCK_KEY,
+            '1',
+            'EX',
+            BACKFILL_LOCK_TTL_SEC,
+            'NX'
+        );
+        if (lockAcquired !== 'OK') {
+            return { skipped: true, processed: 0, updated: 0, searchSynced: 0 };
+        }
+
+        const normalizedBatchSize = clampInt(batchSize, 500, 1, 2000);
+        const repo = getServiceRepository<Article>(Article);
+        const { SearchService } = await import('@/services/search.service');
+
+        let processed = 0;
+        let updated = 0;
+        let searchSynced = 0;
+        let afterId = '';
+        let nextProgressLogAt = 10_000;
+
+        try {
+            while (true) {
+                const rows: Array<{
+                    id: string;
+                    title: string;
+                    summary: string | null;
+                    category: number | string;
+                    solution_for_pid: string | null;
+                    tags: unknown;
+                    content_prefix: string | null;
+                }> = await repo.query(
+                    `SELECT id, title, summary, category, solution_for_pid, tags,
+                            LEFT(content, ?) AS content_prefix
+                     FROM article
+                     WHERE deleted = 0 AND id > ?
+                     ORDER BY id ASC
+                     LIMIT ?`,
+                    [BODY_TAG_SCAN_CHARS, afterId, normalizedBatchSize]
+                );
+                if (rows.length === 0) break;
+                afterId = rows[rows.length - 1].id;
+
+                const updates: Array<{ id: string; tags: string[] }> = [];
+                for (const row of rows) {
+                    processed += 1;
+                    if (parseJsonStringArray(row.tags).length > 0) continue;
+
+                    const nextTags = extractArticleTagsByRules({
+                        title: row.title,
+                        summary: row.summary,
+                        content: row.content_prefix,
+                        category: Number(row.category),
+                        solutionForPid: row.solution_for_pid
+                    });
+                    if (nextTags.length > 0) {
+                        updates.push({ id: row.id, tags: nextTags });
+                    }
+                }
+
+                if (updates.length > 0) {
+                    await retryOnTransactionConflict(() =>
+                        Article.transaction(async manager => {
+                            for (const item of updates) {
+                                await manager.query('UPDATE article SET tags = ? WHERE id = ?', [
+                                    JSON.stringify(item.tags),
+                                    item.id
+                                ]);
+                            }
+                        })
+                    );
+                    updated += updates.length;
+                    try {
+                        searchSynced += await SearchService.updateArticleTagsBatch(updates);
+                    } catch (error) {
+                        logger.warn(
+                            { error, batchCount: updates.length },
+                            'Failed to sync backfilled article tags to Meilisearch'
+                        );
+                    }
+                }
+
+                if (processed >= nextProgressLogAt) {
+                    logger.info(
+                        { processed, updated, searchSynced },
+                        'Article tag backfill progress'
+                    );
+                    nextProgressLogAt += 10_000;
+                }
+
+                await redisClient.expire(BACKFILL_LOCK_KEY, BACKFILL_LOCK_TTL_SEC).catch(() => {});
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+
+            await redisClient.set(BACKFILL_DONE_KEY, '1');
+            logger.info({ processed, updated, searchSynced }, 'Completed article tag backfill');
+            return { skipped: false, processed, updated, searchSynced };
+        } finally {
+            await redisClient.del(BACKFILL_LOCK_KEY).catch(error => {
+                logger.warn({ error }, 'Failed to release article tag backfill lock');
+            });
+        }
     }
 
     /*
@@ -792,6 +963,12 @@ export class ArticleService {
         forceUpdate: boolean = false
     ): Promise<{ skipped: boolean; content: string }> {
         const publishTime = normalizePublishTime(data.time);
+        const ruleTags = extractArticleTagsByRules({
+            title: data.title,
+            content: data.content,
+            category: data.category as ArticleCategory,
+            solutionForPid: data.solutionFor?.pid
+        });
         const result = await retryOnTransactionConflict(() =>
             Article.transaction(async manager => {
                 const checkedAt = new Date();
@@ -808,6 +985,7 @@ export class ArticleService {
                         solutionForPid: data.solutionFor?.pid,
                         upvote: data.upvote,
                         favorCount: data.favorCount,
+                        tags: ruleTags,
                         checkedAt,
                         // Omitted rather than written as null: an unusable `time` must not
                         // erase a publish time an earlier payload already delivered.

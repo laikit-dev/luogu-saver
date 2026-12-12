@@ -39,16 +39,22 @@ export class SummaryHandler implements TaskHandler<AiTask> {
             );
         }
 
-        const result = await ArticleSummaryService.generate(content);
+        const result = await ArticleSummaryService.generateWithTags(content);
         logger.info(
-            { jobId: job.id, inputLength: content.length, summaryLength: result.length },
+            {
+                jobId: job.id,
+                inputLength: content.length,
+                summaryLength: result.summary.length,
+                tagCount: result.tags.length
+            },
             'Generated article summary'
         );
 
         return {
             skipNextStep: false,
             data: {
-                text: result
+                text: result.summary,
+                tags: result.tags
             }
         };
     }

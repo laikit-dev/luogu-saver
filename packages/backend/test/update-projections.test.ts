@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-    updateSummary: vi.fn(),
+    updateSummaryAndTags: vi.fn(),
     embeddingMeta: vi.fn(),
     exists: vi.fn(),
     pasteExists: vi.fn(),
@@ -9,12 +9,12 @@ const mocks = vi.hoisted(() => ({
     censorship: vi.fn(),
     saveCensorship: vi.fn(),
     rebuildRows: vi.fn(),
-    generate: vi.fn(),
+    generateWithTags: vi.fn(),
     search: vi.fn()
 }));
 vi.mock('@/services/article.service', () => ({
     ArticleService: {
-        updateArticleSummary: mocks.updateSummary,
+        updateArticleSummaryAndTags: mocks.updateSummaryAndTags,
         getArticleEmbeddingMeta: mocks.embeddingMeta,
         articleExists: mocks.exists,
         getArticlesForContentRebuild: mocks.rebuildRows
@@ -28,7 +28,7 @@ vi.mock('@/services/censorship.service', () => ({
     CensorshipService: { createCensorship: mocks.censorship, saveCensorship: mocks.saveCensorship }
 }));
 vi.mock('@/services/article-summary.service', () => ({
-    ArticleSummaryService: { generate: mocks.generate }
+    ArticleSummaryService: { generateWithTags: mocks.generateWithTags }
 }));
 vi.mock('@/services/search.service', () => ({
     SearchService: { upsertArticleById: mocks.search }
@@ -46,20 +46,25 @@ const job = (data: any, skipNextStep = false) =>
 
 beforeEach(() => {
     vi.resetAllMocks();
-    mocks.updateSummary.mockResolvedValue(true);
+    mocks.updateSummaryAndTags.mockResolvedValue(['动态规划']);
     mocks.exists.mockResolvedValue(true);
     mocks.pasteExists.mockResolvedValue(true);
 });
 
 describe('update task metadata projections', () => {
-    it('updates upstream summary directly, skips upstream no-ops, and rejects missing articles', async () => {
+    it('updates upstream summary and tags directly, skips upstream no-ops, and rejects missing articles', async () => {
         const handler = new UpdateArticleSummaryHandler();
-        expect((await handler.handle(task, job({ text: 'New summary' }))).skipNextStep).toBe(false);
-        expect(mocks.updateSummary).toHaveBeenCalledWith('art00001', 'New summary');
-        mocks.updateSummary.mockClear();
+        expect(
+            (await handler.handle(task, job({ text: 'New summary', tags: ['动态规划'] })))
+                .skipNextStep
+        ).toBe(false);
+        expect(mocks.updateSummaryAndTags).toHaveBeenCalledWith('art00001', 'New summary', [
+            '动态规划'
+        ]);
+        mocks.updateSummaryAndTags.mockClear();
         expect((await handler.handle(task, job({}, true))).skipNextStep).toBe(true);
-        expect(mocks.updateSummary).not.toHaveBeenCalled();
-        mocks.updateSummary.mockResolvedValue(false);
+        expect(mocks.updateSummaryAndTags).not.toHaveBeenCalled();
+        mocks.updateSummaryAndTags.mockResolvedValue(null);
         await expect(handler.handle(task, job({ text: 'Summary' }))).rejects.toThrow('not found');
     });
 
@@ -70,12 +75,15 @@ describe('update task metadata projections', () => {
                 { id: 'a2', content: 'B' }
             ])
             .mockResolvedValueOnce([]);
-        mocks.generate.mockImplementation(async content => `Summary ${content}`);
-        mocks.updateSummary.mockImplementation(async id => {
+        mocks.generateWithTags.mockImplementation(async content => ({
+            summary: `Summary ${content}`,
+            tags: ['题解']
+        }));
+        mocks.updateSummaryAndTags.mockImplementation(async id => {
             if (id === 'a1') {
                 throw new Error('DB failure');
             }
-            return true;
+            return ['题解'];
         });
         const response = await new UpdateArticleSummaryRebuildHandler().handle(task);
         expect(response.data).toEqual({

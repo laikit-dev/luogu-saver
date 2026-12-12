@@ -17,6 +17,7 @@ import { initSocket } from './lib/socket';
 import http from 'http';
 import { socketJoinHandler } from '@/socket';
 import { DatabasePoolMonitor } from '@/services/database-pool-monitor.service';
+import { ArticleService } from '@/services/article.service';
 import { JudgementService } from '@/services/judgement.service';
 import { JudgementSyncScheduler } from '@/services/judgement-sync-scheduler.service';
 import { PeerSyncScheduler } from '@/services/peer-sync-scheduler.service';
@@ -42,6 +43,9 @@ AppDataSource.initialize().then(async () => {
         logger.info({ host: config.host, port: config.port }, `Server started.`);
         void JudgementService.backfillCardGroupHashes().catch(err => {
             logger.error({ err }, 'Failed to backfill judgement card_group_hash values');
+        });
+        void ArticleService.backfillEmptyArticleTags().catch(err => {
+            logger.error({ err }, 'Failed to backfill article tags');
         });
     });
 });

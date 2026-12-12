@@ -28,22 +28,34 @@ export class UpdateArticleSummaryHandler implements TaskHandler<UpdateTask> {
             };
         }
 
-        content = extractUpsteamData(childrenValues, data => typeof data.text === 'string')?.text;
+        const upstream = extractUpsteamData(childrenValues, data => typeof data.text === 'string');
+        content = upstream?.text;
         if (!content) {
             throw new UnrecoverableError(
                 `No upstream text data found for update article summary task in job ${job.id}`
             );
         }
+        const llmTags = Array.isArray(upstream?.tags)
+            ? upstream.tags.filter((tag: unknown): tag is string => typeof tag === 'string')
+            : [];
 
-        const updated = await ArticleService.updateArticleSummary(task.payload.targetId, content);
-        if (!updated) {
+        const mergedTags = await ArticleService.updateArticleSummaryAndTags(
+            task.payload.targetId,
+            content,
+            llmTags
+        );
+        if (mergedTags === null) {
             throw new UnrecoverableError(
                 `Article with id ${task.payload.targetId} not found for job ${job.id}`
             );
         }
         logger.info(
-            { articleId: task.payload.targetId, summaryLength: content.length },
-            'Updated article summary'
+            {
+                articleId: task.payload.targetId,
+                summaryLength: content.length,
+                tagCount: mergedTags.length
+            },
+            'Updated article summary and tags'
         );
 
         return {
