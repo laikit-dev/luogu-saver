@@ -21,22 +21,11 @@ export function getLuoguAvatarUrl(uid?: number | string | null): string {
     return `${LUOGU_CDN_ORIGIN}/upload/usericon/${normalizeAvatarUid(uid)}.png`;
 }
 
-export function getLuoguAvatarFallbackUrl(uid?: number | string | null): string {
-    return `${EDGE_IMAGE_ORIGIN}/avatar/${normalizeAvatarUid(uid)}.png`;
-}
-
-export function handleLuoguAvatarError(
-    uid: number | string | null | undefined,
-    event: Event
-): void {
+export function handleLuoguAvatarError(event: Event): void {
     const img = event.target as HTMLImageElement | null;
-    if (!img) return;
-    if (img.dataset.lgsFallbackApplied !== '1') {
-        img.dataset.lgsFallbackApplied = '1';
-        img.src = getLuoguAvatarFallbackUrl(uid);
-        return;
+    if (img) {
+        img.style.display = 'none';
     }
-    img.style.display = 'none';
 }
 
 function parseSafeLuoguUploadPathname(rawUrl: string): string | null {
@@ -56,6 +45,7 @@ function parseSafeLuoguUploadPathname(rawUrl: string): string | null {
     const pathname = parsed.pathname;
     if (
         !SAFE_LUOGU_UPLOAD_PATH_RE.test(pathname) ||
+        pathname.startsWith('/upload/usericon/') ||
         pathname.includes('..') ||
         pathname.includes('\\') ||
         pathname.includes('//')
@@ -74,11 +64,7 @@ export function rewriteLuoguImageUrl(rawUrl: string): string {
 export function extractLuoguArchivePath(rawUrl: string): string | null {
     const pathname = parseSafeLuoguUploadPathname(rawUrl);
     if (!pathname) return null;
-    const relativePath = pathname.slice(1);
-    if (relativePath.startsWith('upload/usericon/')) {
-        return null;
-    }
-    return relativePath;
+    return pathname.slice(1);
 }
 
 function loadArchivedPathSet(): string[] {

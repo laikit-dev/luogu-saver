@@ -64,7 +64,7 @@ import { formatDate } from '@/utils/render.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
 import { authToken, currentAuth } from '@/utils/auth.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
-import { getLuoguAvatarFallbackUrl, getLuoguAvatarUrl } from '@/utils/media.ts';
+import { getLuoguAvatarUrl } from '@/utils/media.ts';
 
 const USER_COLOR_LABELS: Record<string, string> = {
     Purple: '紫名',
@@ -752,7 +752,6 @@ onUnmounted(() => {
                                     :size="60"
                                     class="identity-avatar"
                                     :src="getLuoguAvatarUrl(profile.id)"
-                                    :fallback-src="getLuoguAvatarFallbackUrl(profile.id)"
                                 />
                                 <div class="identity-heading">
                                     <h1 class="identity-name" :class="colorClass">

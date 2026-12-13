@@ -94,7 +94,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                             src: getLuoguAvatarUrl(row.uid),
                             alt: `${row.name} 的头像`,
                             loading: 'lazy',
-                            onError: (event: Event) => handleLuoguAvatarError(row.uid, event)
+                            onError: handleLuoguAvatarError
                         })
                     ]
                 )

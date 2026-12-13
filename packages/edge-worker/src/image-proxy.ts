@@ -3,12 +3,9 @@ import type { EdgeEnv } from '../cloudflare.config';
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_ARCHIVE_BODY_BYTES = 16 * 1024;
 const MAX_ARCHIVE_BATCH = 20;
-const AVATAR_REVALIDATE_SECONDS = 7 * 24 * 3600;
 const ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-const AVATAR_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=86400';
 const ARCHIVE_MARKER_CACHE_CONTROL = 'public, max-age=2592000';
 
-const AVATAR_PATH_RE = /^\/avatar\/(\d{1,10})\.png$/;
 const LUOGU_PATH_RE = /^\/luogu\/(upload\/[A-Za-z0-9._/%-]+)$/;
 
 const ALLOWED_REFERER_SUFFIXES = [
@@ -102,36 +99,29 @@ interface ResolvedImageTarget {
     r2Key: string;
     upstreamUrl: string;
     cacheControl: string;
-    isAvatar: boolean;
 }
 
 function resolveTarget(pathname: string): ResolvedImageTarget | null {
-    const avatarMatch = AVATAR_PATH_RE.exec(pathname);
-    if (avatarMatch) {
-        const uid = avatarMatch[1];
-        return {
-            r2Key: `avatar/${uid}.png`,
-            upstreamUrl: `https://cdn.luogu.com.cn/upload/usericon/${uid}.png`,
-            cacheControl: AVATAR_CACHE_CONTROL,
-            isAvatar: true
-        };
-    }
-
     const luoguMatch = LUOGU_PATH_RE.exec(pathname);
-    if (luoguMatch) {
-        const path = luoguMatch[1];
-        if (path.includes('..') || path.includes('\\') || path.includes('//')) {
-            return null;
-        }
-        return {
-            r2Key: `luogu/${path}`,
-            upstreamUrl: `https://cdn.luogu.com.cn/${path}`,
-            cacheControl: ASSET_CACHE_CONTROL,
-            isAvatar: false
-        };
+    if (!luoguMatch) {
+        return null;
     }
 
-    return null;
+    const path = luoguMatch[1];
+    if (
+        path.startsWith('upload/usericon/') ||
+        path.includes('..') ||
+        path.includes('\\') ||
+        path.includes('//')
+    ) {
+        return null;
+    }
+
+    return {
+        r2Key: `luogu/${path}`,
+        upstreamUrl: `https://cdn.luogu.com.cn/${path}`,
+        cacheControl: ASSET_CACHE_CONTROL
+    };
 }
 
 async function fetchUpstreamImage(
@@ -197,17 +187,6 @@ async function persistTarget(
         }),
         cache.put(cacheKey, new Response(bytes, { status: 200, headers: cacheHeaders }))
     ]);
-}
-
-async function revalidateAvatar(
-    target: ResolvedImageTarget,
-    env: EdgeEnv,
-    cache: Cache,
-    cacheKey: Request
-): Promise<void> {
-    const fetched = await fetchUpstreamImage(target);
-    if ('status' in fetched) return;
-    await persistTarget(target, env, cache, cacheKey, fetched.bytes, fetched.contentType);
 }
 
 function resolveArchiveTargets(paths: unknown): ResolvedImageTarget[] {
@@ -357,23 +336,6 @@ export async function handleImageRequest(
             ctx.waitUntil(
                 cache.put(cacheKey, new Response(cacheBody, { status: 200, headers: cacheHeaders }))
             );
-
-            if (
-                target.isAvatar &&
-                Date.now() - r2Object.uploaded.getTime() > AVATAR_REVALIDATE_SECONDS * 1000
-            ) {
-                ctx.waitUntil(
-                    revalidateAvatar(target, env, cache, cacheKey).catch(error => {
-                        console.warn(
-                            JSON.stringify({
-                                event: 'avatar_revalidate_error',
-                                r2Key: target.r2Key,
-                                error: String(error)
-                            })
-                        );
-                    })
-                );
-            }
 
             return new Response(clientBody, { status: 200, headers: edgeHeaders });
         }

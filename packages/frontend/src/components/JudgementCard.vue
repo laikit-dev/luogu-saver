@@ -99,7 +99,7 @@ const status = computed(() => {
                         :src="getLuoguAvatarUrl(user.uid)"
                         :alt="`${user.name} 的头像`"
                         loading="lazy"
-                        @error="event => handleLuoguAvatarError(user.uid, event)"
+                        @error="handleLuoguAvatarError"
                     />
                 </a>
                 <div class="user-cell">
