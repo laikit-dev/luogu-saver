@@ -49,6 +49,8 @@ const RAW_URL_TEXT_PATTERN = /^(?:https?:\/\/|mailto:)/i;
 const HAS_CJK = new RegExp(`[${CJK}]`);
 const ENDS_WITH_CJK = new RegExp(`[${CJK}]$`);
 const STARTS_WITH_CJK = new RegExp(`^[${CJK}]`);
+const ENDS_WITH_CJK_OR_ALNUM = new RegExp(`[${CJK}A-Za-z0-9]$`);
+const STARTS_WITH_CJK_OR_ALNUM = new RegExp(`^[${CJK}A-Za-z0-9]`);
 
 /**
  * Applies pangu CJK/Latin spacing rules to a plain text string.
@@ -65,6 +67,39 @@ function spaceInlineBoundary(el: Element): void {
     const next = el.nextSibling;
     if (next && next.nodeType === 3 && next.nodeValue && STARTS_WITH_CJK.test(next.nodeValue)) {
         next.nodeValue = ` ${next.nodeValue}`;
+    }
+}
+
+function spaceEnhancedLinkBoundary(el: Element): void {
+    if (typeof el.querySelector === 'function' && el.querySelector('img')) {
+        return;
+    }
+    const prev = el.previousSibling;
+    if (
+        prev &&
+        prev.nodeType === 3 &&
+        prev.nodeValue &&
+        ENDS_WITH_CJK_OR_ALNUM.test(prev.nodeValue)
+    ) {
+        prev.nodeValue = `${prev.nodeValue} `;
+    }
+    const next = el.nextSibling;
+    if (
+        next &&
+        next.nodeType === 3 &&
+        next.nodeValue &&
+        STARTS_WITH_CJK_OR_ALNUM.test(next.nodeValue)
+    ) {
+        next.nodeValue = ` ${next.nodeValue}`;
+    } else if (
+        next &&
+        next.nodeType === 1 &&
+        (next as Element).classList?.contains('lgs-link') &&
+        el.parentNode &&
+        typeof document !== 'undefined' &&
+        typeof document.createTextNode === 'function'
+    ) {
+        el.parentNode.insertBefore(document.createTextNode(' '), next);
     }
 }
 
@@ -139,6 +174,10 @@ function walkPrunedDom(node: Node, insideRawUrlAnchor: boolean): void {
             continue;
         }
 
+        if (tag === 'A' && el.classList?.contains('lgs-link') && !insideRawUrlAnchor) {
+            spaceEnhancedLinkBoundary(el);
+        }
+
         const isRawUrl =
             insideRawUrlAnchor ||
             (tag === 'A' && RAW_URL_TEXT_PATTERN.test(el.textContent?.trim() ?? ''));
@@ -185,13 +224,19 @@ export function applyPanguToElement(root: HTMLElement): void {
         }
     }
 
-    for (const el of root.querySelectorAll<HTMLElement>('code, .katex')) {
+    for (const el of root.querySelectorAll<HTMLElement>('code, .katex, .lgs-link')) {
         if (el.closest(SKIP_BOUNDARY_CONTAINER_SELECTOR)) continue;
         if (el.classList.contains('katex')) {
             if (el.closest('.katex-display') || el.parentElement?.closest('.katex')) continue;
         }
         const anchor = el.closest('a');
         if (anchor && RAW_URL_TEXT_PATTERN.test(anchor.textContent?.trim() ?? '')) {
+            continue;
+        }
+        if (el.classList.contains('lgs-link')) {
+            if (el.tagName.toUpperCase() === 'A') {
+                spaceEnhancedLinkBoundary(el);
+            }
             continue;
         }
         spaceInlineBoundary(el);

@@ -25,8 +25,10 @@ import {
     Check,
     Clock3,
     GitCompareArrows,
-    RotateCcw
+    RotateCcw,
+    WrapText
 } from 'lucide-vue-next';
+import { useAutoPangu } from '@/composables/useAutoPangu';
 import { useContentSaver } from '@/composables/useContentSaver';
 import { useBookmarks } from '@/composables/useBookmarks';
 import { useBookmarkIcons } from '@/composables/useBookmarkIcons';
@@ -84,6 +86,7 @@ const route = useRoute();
 const router = useRouter();
 const message = useMessage();
 const dialog = useDialog();
+const { autoPanguEnabled } = useAutoPangu();
 const {
     isSaving,
     isRemoteRefreshing,
@@ -756,6 +759,23 @@ onMounted(() => {
                                             </template>
                                             源码
                                         </n-button>
+                                        <n-tooltip>
+                                            <template #trigger>
+                                                <n-button
+                                                    size="small"
+                                                    secondary
+                                                    :type="autoPanguEnabled ? 'primary' : 'default'"
+                                                    :aria-pressed="autoPanguEnabled"
+                                                    @click="autoPanguEnabled = !autoPanguEnabled"
+                                                >
+                                                    <template #icon>
+                                                        <NIcon :component="WrapText" />
+                                                    </template>
+                                                    自动排版
+                                                </n-button>
+                                            </template>
+                                            自动在中英文、数字、行内代码、公式与站内链接之间添加空格（点击切换）
+                                        </n-tooltip>
                                         <n-button
                                             v-if="!article.deleted"
                                             size="small"

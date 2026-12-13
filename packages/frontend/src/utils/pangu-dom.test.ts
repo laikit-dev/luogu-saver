@@ -12,10 +12,14 @@ interface FakeElement {
     classes: Set<string>;
     classList: { contains(cls: string): boolean };
     parentElement: FakeElement | null;
+    parentNode: FakeElement | null;
     textContent: string;
     previousSibling: FakeTextNode | FakeElement | null;
     nextSibling: FakeTextNode | FakeElement | null;
+    nodeType?: number;
+    insertBefore?(newNode: FakeTextNode, refNode: FakeTextNode | FakeElement | null): FakeTextNode;
     closest(selector: string): FakeElement | null;
+    querySelector?(selector: string): FakeElement | null;
     querySelectorAll(selector: string): FakeElement[];
 }
 
@@ -37,9 +41,11 @@ function createFakeElement(
     const classSet = new Set(classes);
     const el: FakeElement = {
         tagName,
+        nodeType: 1,
         classes: classSet,
         classList: { contains: (cls: string) => classSet.has(cls) },
         parentElement,
+        parentNode: parentElement,
         textContent,
         previousSibling: null,
         nextSibling: null,
@@ -334,5 +340,146 @@ describe('pangu-dom', () => {
         appendChildren(standaloneUrl, [standaloneUrlText]);
         applyPanguToElement(standaloneUrl as unknown as HTMLElement);
         expect(standaloneUrlText.nodeValue).toBe('https://example.com/测试123');
+    });
+
+    it('adds spacing around enhanced inline links (.lgs-link) without duplicating spaces or spacing punctuation', () => {
+        interface TreeNode {
+            nodeType: number;
+            nodeValue?: string | null;
+            tagName?: string;
+            classList?: { contains(cls: string): boolean };
+            parentElement: TreeNode | null;
+            parentNode: TreeNode | null;
+            firstChild: TreeNode | null;
+            nextSibling: TreeNode | null;
+            previousSibling: TreeNode | null;
+            textContent: string;
+            querySelector(selector: string): TreeNode | null;
+            insertBefore(newNode: TreeNode, refNode: TreeNode | null): TreeNode;
+        }
+
+        const makeEl = (tagName: string, classes: string[] = []): TreeNode => {
+            const set = new Set(classes);
+            return {
+                nodeType: 1,
+                tagName,
+                classList: { contains: cls => set.has(cls) },
+                parentElement: null,
+                parentNode: null,
+                firstChild: null,
+                nextSibling: null,
+                previousSibling: null,
+                textContent: '',
+                querySelector: () => null,
+                insertBefore(newNode, refNode) {
+                    newNode.parentNode = this;
+                    newNode.parentElement = this;
+                    const prev = refNode ? refNode.previousSibling : null;
+                    newNode.nextSibling = refNode;
+                    newNode.previousSibling = prev;
+                    if (prev) prev.nextSibling = newNode;
+                    else this.firstChild = newNode;
+                    if (refNode) refNode.previousSibling = newNode;
+                    return newNode;
+                }
+            };
+        };
+        const makeText = (value: string): TreeNode => ({
+            nodeType: 3,
+            nodeValue: value,
+            parentElement: null,
+            parentNode: null,
+            firstChild: null,
+            nextSibling: null,
+            previousSibling: null,
+            textContent: value,
+            querySelector: () => null,
+            insertBefore: () => {
+                throw new Error('Not supported');
+            }
+        });
+        const appendChildren = (parent: TreeNode, children: TreeNode[]) => {
+            parent.firstChild = children[0] ?? null;
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i]!;
+                child.parentElement = parent;
+                child.parentNode = parent;
+                child.previousSibling = i > 0 ? children[i - 1]! : null;
+                child.nextSibling = i + 1 < children.length ? children[i + 1]! : null;
+            }
+        };
+
+        vi.stubGlobal('document', {
+            createTextNode: (text: string) => makeText(text)
+        });
+
+        const root = makeEl('DIV');
+
+        // 1) CJK around [](/user/1): 感谢[](/user/1)的帮助 -> 感谢  /  的帮助
+        const p1 = makeEl('P');
+        const t1Before = makeText('感谢');
+        const link1 = makeEl('A', ['lgs-link']);
+        const userSpan1 = makeEl('SPAN', ['lgs-link-user-inline']);
+        appendChildren(link1, [userSpan1]);
+        const t1After = makeText('的帮助');
+        appendChildren(p1, [t1Before, link1, t1After]);
+
+        // 2) ASCII alnum around [](/user/2): by[](/user/2)written -> by  /  written
+        const p2 = makeEl('P');
+        const t2Before = makeText('by');
+        const link2 = makeEl('A', ['lgs-link']);
+        const t2After = makeText('written');
+        appendChildren(p2, [t2Before, link2, t2After]);
+
+        // 3) Adjacent links: [](/user/1)[](/user/2) -> space inserted between siblings
+        const p3 = makeEl('P');
+        const adj1 = makeEl('A', ['lgs-link']);
+        const adj2 = makeEl('A', ['lgs-link']);
+        appendChildren(p3, [adj1, adj2]);
+
+        // 4) Punctuation & already-spaced boundaries stay clean
+        const p4 = makeEl('P');
+        const t4Before = makeText('感谢 ');
+        const link4 = makeEl('A', ['lgs-link']);
+        const t4After = makeText('，太强了');
+        appendChildren(p4, [t4Before, link4, t4After]);
+
+        appendChildren(root, [p1, p2, p3, p4]);
+        applyPanguToElement(root as unknown as HTMLElement);
+
+        expect(t1Before.nodeValue).toBe('感谢 ');
+        expect(t1After.nodeValue).toBe(' 的帮助');
+        expect(t2Before.nodeValue).toBe('by ');
+        expect(t2After.nodeValue).toBe(' written');
+        expect(adj1.nextSibling?.nodeType).toBe(3);
+        expect(adj1.nextSibling?.nodeValue).toBe(' ');
+        expect(adj1.nextSibling?.nextSibling).toBe(adj2);
+        expect(t4Before.nodeValue).toBe('感谢 ');
+        expect(t4After.nodeValue).toBe('，太强了');
+
+        // 5) TreeWalker fallback path also spaces a.lgs-link
+        const descendants: FakeElement[] = [];
+        const fbRoot = createFakeElement('div', [], null, '', descendants);
+        const fbP = createFakeElement('p', [], fbRoot, '', descendants);
+        const fbBefore = createFakeText('作者', fbP);
+        const fbLink = createFakeElement('a', ['lgs-link'], fbP, '', descendants);
+        const fbAfter = createFakeText('撰写', fbP);
+        linkSiblings([fbBefore, fbLink, fbAfter]);
+
+        vi.stubGlobal('NodeFilter', { SHOW_TEXT: 4 });
+        vi.stubGlobal('document', {
+            createTextNode: (text: string) => makeText(text),
+            createTreeWalker: () => {
+                const nodes = [fbBefore, fbAfter];
+                let index = 0;
+                return {
+                    nextNode: () => (index < nodes.length ? nodes[index++] : null)
+                };
+            }
+        });
+
+        applyPanguToElement(fbRoot as unknown as HTMLElement);
+        expect(fbBefore.nodeValue).toBe('作者 ');
+        expect(fbAfter.nodeValue).toBe(' 撰写');
     });
 });

@@ -997,7 +997,7 @@ html[data-ui-motion='reduce'] *::after {
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 3px;
+    gap: var(--ui-space-1);
     font-weight: 600;
     vertical-align: baseline;
     line-height: 1.35;

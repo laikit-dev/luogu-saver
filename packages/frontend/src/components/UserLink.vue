@@ -54,13 +54,13 @@ const displayName = computed(() => formatLuoguUsername(props.user?.name));
 .user-link-container {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--ui-space-1);
     min-width: 0;
     max-width: 100%;
 }
 .user-link-avatar {
     flex: none;
-    margin-right: var(--ui-inline-gap);
+    margin-right: 2px;
 }
 .user-name {
     color: inherit;

@@ -548,7 +548,7 @@ onMounted(() => {
                                 </span>
                             </div>
                             <div id="auto-pangu-setting-desc" class="setting-desc">
-                                阅读文章时自动在中英文、数字、行内代码与行内公式之间添加空格（基于
+                                阅读文章与剪贴板时自动在中英文、数字、行内代码、行内公式与站内链接之间添加空格（基于
                                 pangu.js）。
                             </div>
                         </div>

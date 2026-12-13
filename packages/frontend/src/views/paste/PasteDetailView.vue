@@ -11,6 +11,7 @@ import {
     NSpace,
     NSpin,
     NTag,
+    NTooltip,
     useDialog,
     useMessage
 } from 'naive-ui';
@@ -21,7 +22,8 @@ import {
     Copy,
     RotateCcw,
     RefreshCw,
-    Trash2
+    Trash2,
+    WrapText
 } from 'lucide-vue-next';
 
 import { getPasteById, savePaste } from '@/api/paste';
@@ -30,6 +32,7 @@ import type { CreateWorkflowTemplateResponse } from '@/api/workflow';
 import type { Paste } from '@/types/paste';
 import type { TocItem } from '@/types/article';
 import type { ApiResponse } from '@/types/common';
+import { useAutoPangu } from '@/composables/useAutoPangu';
 import { useContentSaver } from '@/composables/useContentSaver';
 import { useViewMode } from '@/composables/useViewMode';
 import { useBookmarks } from '@/composables/useBookmarks';
@@ -60,6 +63,7 @@ const route = useRoute();
 const router = useRouter();
 const message = useMessage();
 const dialog = useDialog();
+const { autoPanguEnabled } = useAutoPangu();
 const {
     isSaving,
     isRemoteRefreshing,
@@ -404,6 +408,23 @@ const handleRestore = () => {
                                             </template>
                                             源码
                                         </n-button>
+                                        <n-tooltip>
+                                            <template #trigger>
+                                                <n-button
+                                                    size="small"
+                                                    secondary
+                                                    :type="autoPanguEnabled ? 'primary' : 'default'"
+                                                    :aria-pressed="autoPanguEnabled"
+                                                    @click="autoPanguEnabled = !autoPanguEnabled"
+                                                >
+                                                    <template #icon>
+                                                        <NIcon :component="WrapText" />
+                                                    </template>
+                                                    自动排版
+                                                </n-button>
+                                            </template>
+                                            自动在中英文、数字、行内代码、公式与站内链接之间添加空格（点击切换）
+                                        </n-tooltip>
                                         <n-button
                                             v-if="!paste.deleted"
                                             size="small"

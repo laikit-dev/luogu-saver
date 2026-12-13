@@ -1225,7 +1225,7 @@ onUnmounted(() => {
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--ui-space-1);
     font-family: var(--ui-font-family-display);
     font-size: 20px;
     font-weight: 700;

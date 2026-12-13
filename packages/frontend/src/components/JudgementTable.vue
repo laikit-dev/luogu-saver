@@ -150,6 +150,11 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+}
+:deep(.user-cell) {
+    gap: var(--ui-space-1);
+}
+:deep(.permission-list) {
     gap: var(--ui-space-1) var(--ui-space-2);
 }
 :deep(.user-name) {
