@@ -1,9 +1,12 @@
 import type { EdgeEnv } from '../cloudflare.config';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_ARCHIVE_BODY_BYTES = 16 * 1024;
+const MAX_ARCHIVE_BATCH = 20;
 const AVATAR_REVALIDATE_SECONDS = 7 * 24 * 3600;
 const ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const AVATAR_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=86400';
+const ARCHIVE_MARKER_CACHE_CONTROL = 'public, max-age=2592000';
 
 const AVATAR_PATH_RE = /^\/avatar\/(\d{1,10})\.png$/;
 const LUOGU_PATH_RE = /^\/luogu\/(upload\/[A-Za-z0-9._/%-]+)$/;
@@ -131,11 +134,8 @@ function resolveTarget(pathname: string): ResolvedImageTarget | null {
     return null;
 }
 
-async function fetchAndStoreUpstream(
-    target: ResolvedImageTarget,
-    env: EdgeEnv,
-    cache: Cache,
-    cacheKey: Request
+async function fetchUpstreamImage(
+    target: ResolvedImageTarget
 ): Promise<{ bytes: Uint8Array; contentType: string } | { status: number; message: string }> {
     let upstream: Response;
     try {
@@ -176,16 +176,134 @@ async function fetchAndStoreUpstream(
         return { status: 413, message: 'Image exceeds size limit' };
     }
 
-    await env.MEDIA_BUCKET.put(target.r2Key, bytes, {
-        httpMetadata: {
-            contentType,
-            cacheControl: target.cacheControl
-        }
-    });
-
-    const cacheHeaders = buildImageHeaders(contentType, target.cacheControl, 'HIT-EDGE');
-    await cache.put(cacheKey, new Response(bytes, { status: 200, headers: cacheHeaders }));
     return { bytes, contentType };
+}
+
+async function persistTarget(
+    target: ResolvedImageTarget,
+    env: EdgeEnv,
+    cache: Cache,
+    cacheKey: Request,
+    bytes: Uint8Array,
+    contentType: string
+): Promise<void> {
+    const cacheHeaders = buildImageHeaders(contentType, target.cacheControl, 'HIT-EDGE');
+    await Promise.allSettled([
+        env.MEDIA_BUCKET.put(target.r2Key, bytes, {
+            httpMetadata: {
+                contentType,
+                cacheControl: target.cacheControl
+            }
+        }),
+        cache.put(cacheKey, new Response(bytes, { status: 200, headers: cacheHeaders }))
+    ]);
+}
+
+async function revalidateAvatar(
+    target: ResolvedImageTarget,
+    env: EdgeEnv,
+    cache: Cache,
+    cacheKey: Request
+): Promise<void> {
+    const fetched = await fetchUpstreamImage(target);
+    if ('status' in fetched) return;
+    await persistTarget(target, env, cache, cacheKey, fetched.bytes, fetched.contentType);
+}
+
+function resolveArchiveTargets(paths: unknown): ResolvedImageTarget[] {
+    if (!Array.isArray(paths)) return [];
+    const seen = new Set<string>();
+    const targets: ResolvedImageTarget[] = [];
+
+    for (const raw of paths) {
+        if (typeof raw !== 'string') continue;
+        const normalized = raw.replace(/^\/+/, '');
+        if (!normalized.startsWith('upload/') || normalized.startsWith('upload/usericon/')) {
+            continue;
+        }
+        const target = resolveTarget(`/luogu/${normalized}`);
+        if (!target || seen.has(target.r2Key)) continue;
+        seen.add(target.r2Key);
+        targets.push(target);
+        if (targets.length >= MAX_ARCHIVE_BATCH) break;
+    }
+
+    return targets;
+}
+
+async function archiveTargetsInBackground(
+    targets: ResolvedImageTarget[],
+    env: EdgeEnv,
+    cache: Cache
+): Promise<void> {
+    for (const target of targets) {
+        const markerKey = new Request(`https://img.luogu.me/_archived/${target.r2Key}`, {
+            method: 'GET'
+        });
+        try {
+            if (await cache.match(markerKey)) {
+                continue;
+            }
+            const existing = await env.MEDIA_BUCKET.head(target.r2Key);
+            if (!existing) {
+                const fetched = await fetchUpstreamImage(target);
+                if ('status' in fetched) {
+                    continue;
+                }
+                await env.MEDIA_BUCKET.put(target.r2Key, fetched.bytes, {
+                    httpMetadata: {
+                        contentType: fetched.contentType,
+                        cacheControl: target.cacheControl
+                    }
+                });
+            }
+            await cache.put(
+                markerKey,
+                new Response('1', {
+                    status: 200,
+                    headers: { 'Cache-Control': ARCHIVE_MARKER_CACHE_CONTROL }
+                })
+            );
+        } catch (error) {
+            console.warn(
+                JSON.stringify({
+                    event: 'image_archive_error',
+                    r2Key: target.r2Key,
+                    error: String(error)
+                })
+            );
+        }
+    }
+}
+
+async function handleArchivePost(
+    request: Request,
+    env: EdgeEnv,
+    ctx: ExecutionContext
+): Promise<Response> {
+    const callerOrigin = request.headers.get('origin') || request.headers.get('referer');
+    if (!callerOrigin || !isAllowedReferer(callerOrigin)) {
+        return new Response('Forbidden', { status: 403 });
+    }
+
+    const bodyBytes = await readBoundedBytes(request.body, MAX_ARCHIVE_BODY_BYTES);
+    if (!bodyBytes) {
+        return new Response('Payload Too Large', { status: 413 });
+    }
+
+    let payload: { paths?: unknown };
+    try {
+        payload = JSON.parse(new TextDecoder().decode(bodyBytes)) as { paths?: unknown };
+    } catch {
+        return new Response('Bad Request', { status: 400 });
+    }
+
+    const targets = resolveArchiveTargets(payload?.paths);
+    if (targets.length > 0) {
+        ctx.waitUntil(archiveTargetsInBackground(targets, env, caches.default));
+    }
+
+    return new Response(null, { status: 202 });
 }
 
 export async function handleImageRequest(
@@ -193,11 +311,15 @@ export async function handleImageRequest(
     env: EdgeEnv,
     ctx: ExecutionContext
 ): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === '/archive' && request.method === 'POST') {
+        return handleArchivePost(request, env, ctx);
+    }
+
     if (request.method !== 'GET' && request.method !== 'HEAD') {
         return new Response('Method Not Allowed', { status: 405 });
     }
 
-    const url = new URL(request.url);
     if (url.pathname === '/robots.txt') {
         return new Response('User-agent: *\nDisallow: /\n', {
             status: 200,
@@ -241,7 +363,7 @@ export async function handleImageRequest(
                 Date.now() - r2Object.uploaded.getTime() > AVATAR_REVALIDATE_SECONDS * 1000
             ) {
                 ctx.waitUntil(
-                    fetchAndStoreUpstream(target, env, cache, cacheKey).catch(error => {
+                    revalidateAvatar(target, env, cache, cacheKey).catch(error => {
                         console.warn(
                             JSON.stringify({
                                 event: 'avatar_revalidate_error',
@@ -260,13 +382,28 @@ export async function handleImageRequest(
         return new Response(null, { status: 200, headers: edgeHeaders });
     }
 
-    const fetched = await fetchAndStoreUpstream(target, env, cache, cacheKey);
+    const fetched = await fetchUpstreamImage(target);
     if ('status' in fetched) {
         return new Response(fetched.message, {
             status: fetched.status,
             headers: { 'Cache-Control': 'public, max-age=60' }
         });
     }
+
+    // Persist to R2 and edge cache in the background so cold MISS responses stream immediately.
+    ctx.waitUntil(
+        persistTarget(target, env, cache, cacheKey, fetched.bytes, fetched.contentType).catch(
+            error => {
+                console.warn(
+                    JSON.stringify({
+                        event: 'image_persist_error',
+                        r2Key: target.r2Key,
+                        error: String(error)
+                    })
+                );
+            }
+        )
+    );
 
     const missHeaders = buildImageHeaders(fetched.contentType, target.cacheControl, 'MISS');
     return new Response(request.method === 'HEAD' ? null : fetched.bytes, {

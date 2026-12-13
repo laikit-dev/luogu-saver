@@ -24,7 +24,11 @@ import {
 } from '@/composables/useLuoguLinkOpenPreference';
 import { handleInPageHashClick } from '@/utils/navigation-history';
 import { applyPanguToElement } from '@/utils/pangu-dom';
-import { rewriteLuoguImageUrl } from '@/utils/media';
+import {
+    extractLuoguArchivePath,
+    rewriteLuoguImageUrl,
+    scheduleLuoguImageArchive
+} from '@/utils/media';
 
 const props = defineProps<{
     content?: string;
@@ -206,19 +210,26 @@ const postProcessDom = async (version: number) => {
     addCopyButtons(root);
 
     const scanned = scanAndApplyInitialLinkEnhancements(root, luoguLinkOpenMode.value);
+    const archivePaths: string[] = [];
     for (const img of root.querySelectorAll<HTMLImageElement>('img[src]')) {
         const originalSrc = img.getAttribute('src');
         if (!originalSrc) continue;
-        const rewrittenSrc = rewriteLuoguImageUrl(originalSrc);
-        if (rewrittenSrc === originalSrc) continue;
-        img.src = rewrittenSrc;
+        const fallbackSrc = rewriteLuoguImageUrl(originalSrc);
+        if (fallbackSrc === originalSrc) continue;
         img.addEventListener(
             'error',
             () => {
-                img.src = originalSrc;
+                img.src = fallbackSrc;
             },
             { once: true }
         );
+        const archivePath = extractLuoguArchivePath(originalSrc);
+        if (archivePath) {
+            archivePaths.push(archivePath);
+        }
+    }
+    if (archivePaths.length > 0) {
+        scheduleLuoguImageArchive(archivePaths);
     }
     if (autoPanguEnabled.value) {
         applyPanguToElement(root);
