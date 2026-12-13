@@ -64,6 +64,7 @@ import { formatDate } from '@/utils/render.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
 import { authToken, currentAuth } from '@/utils/auth.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
+import { getLuoguAvatarFallbackUrl, getLuoguAvatarUrl } from '@/utils/media.ts';
 
 const USER_COLOR_LABELS: Record<string, string> = {
     Purple: '紫名',
@@ -74,9 +75,6 @@ const USER_COLOR_LABELS: Record<string, string> = {
     Gray: '灰名',
     Cheater: '棕名'
 };
-
-// Keep `https://` out of inline template literals to avoid @vue/language-core 3.3.x comment-stripping misparses.
-const getUserAvatarUrl = (id: number) => `https://cdn.luogu.com.cn/upload/usericon/${id}.png`;
 
 const route = useRoute();
 const router = useRouter();
@@ -753,7 +751,8 @@ onUnmounted(() => {
                                     round
                                     :size="60"
                                     class="identity-avatar"
-                                    :src="getUserAvatarUrl(profile.id)"
+                                    :src="getLuoguAvatarUrl(profile.id)"
+                                    :fallback-src="getLuoguAvatarFallbackUrl(profile.id)"
                                 />
                                 <div class="identity-heading">
                                     <h1 class="identity-name" :class="colorClass">

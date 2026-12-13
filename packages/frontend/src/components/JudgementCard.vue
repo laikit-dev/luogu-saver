@@ -15,6 +15,7 @@ import {
 import { useLuoguSource } from '@/utils/luogu-source.ts';
 import { formatDate } from '@/utils/render.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
+import { getLuoguAvatarUrl, handleLuoguAvatarError } from '@/utils/media.ts';
 
 const props = defineProps<{
     item: JudgementItem;
@@ -95,12 +96,10 @@ const status = computed(() => {
                     </span>
                     <img
                         class="user-avatar"
-                        :src="`https://cdn.luogu.com.cn/upload/usericon/${user.uid}.png`"
+                        :src="getLuoguAvatarUrl(user.uid)"
                         :alt="`${user.name} 的头像`"
                         loading="lazy"
-                        @error="
-                            event => ((event.target as HTMLImageElement).style.display = 'none')
-                        "
+                        @error="event => handleLuoguAvatarError(user.uid, event)"
                     />
                 </a>
                 <div class="user-cell">

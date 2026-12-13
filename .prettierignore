@@ -4,6 +4,8 @@ dist-ssr
 package-lock.json
 .idea
 .tmp
+.cloudflare
+.wrangler
 chroma-data
 mysql-data
 meili-data

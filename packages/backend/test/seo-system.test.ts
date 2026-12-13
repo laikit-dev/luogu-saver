@@ -150,6 +150,8 @@ describe('SeoService semantic SSR and XSS safety', () => {
         const missing = await SeoService.renderArticleHtml('missing1');
         expect(missing.status).toBe(404);
         expect(missing.html).toContain('noindex, nofollow');
+        expect(missing.html).not.toContain('og:image');
+        expect(missing.html).not.toContain('twitter:card');
 
         mocks.getArticleById.mockResolvedValueOnce({
             id: 'del12345',
@@ -159,6 +161,8 @@ describe('SeoService semantic SSR and XSS safety', () => {
         const deleted = await SeoService.renderArticleHtml('del12345');
         expect(deleted.status).toBe(410);
         expect(deleted.html).toContain('作者要求删除');
+        expect(deleted.html).not.toContain('og:image');
+        expect(deleted.html).not.toContain('twitter:card');
 
         mocks.getArticleById.mockResolvedValueOnce({
             id: 'sol12345',
@@ -182,21 +186,43 @@ describe('SeoService semantic SSR and XSS safety', () => {
         expect(ok.html).toContain(
             '<link rel="canonical" href="https://www.luogu.me/article/sol12345" />'
         );
+        expect(ok.html).toContain(
+            '<meta property="og:image" content="https://og.luogu.me/article/sol12345" />'
+        );
+        expect(ok.html).toContain('<meta property="og:image:width" content="1200" />');
+        expect(ok.html).toContain('<meta property="og:image:height" content="630" />');
+        expect(ok.html).toContain('<meta name="twitter:card" content="summary_large_image" />');
+        expect(ok.html).toContain(
+            '<meta name="twitter:image" content="https://og.luogu.me/article/sol12345" />'
+        );
         expect(ok.html).toContain('"@type":"TechArticle"');
         expect(ok.html).toContain('"@type":"BreadcrumbList"');
         expect(ok.html).toContain('https://www.luogu.me/article/rel11111');
     });
 
-    it('renders paste and user SSR pages with accurate status codes', async () => {
+    it('renders home, paste, and user SSR pages with accurate status codes and OG cards', async () => {
+        mocks.getArticleCount.mockResolvedValueOnce(100);
+        mocks.getPasteCount.mockResolvedValueOnce(50);
+        mocks.getRecentArticles.mockResolvedValueOnce([]);
+        const homeHtml = await SeoService.renderHomeHtml();
+        expect(homeHtml).toContain(
+            '<meta property="og:image" content="https://og.luogu.me/default" />'
+        );
+        expect(homeHtml).toContain('<meta name="twitter:card" content="summary_large_image" />');
+
         mocks.getPasteById.mockResolvedValueOnce(null);
-        expect((await SeoService.renderPasteHtml('none1234')).status).toBe(404);
+        const pasteMissing = await SeoService.renderPasteHtml('none1234');
+        expect(pasteMissing.status).toBe(404);
+        expect(pasteMissing.html).not.toContain('og:image');
 
         mocks.getPasteById.mockResolvedValueOnce({
             id: 'pst12345',
             deleted: true,
             deleteReason: '已清理'
         });
-        expect((await SeoService.renderPasteHtml('pst12345')).status).toBe(410);
+        const pasteDeleted = await SeoService.renderPasteHtml('pst12345');
+        expect(pasteDeleted.status).toBe(410);
+        expect(pasteDeleted.html).not.toContain('og:image');
 
         mocks.getPasteById.mockResolvedValueOnce({
             id: 'pst99999',
@@ -208,8 +234,17 @@ describe('SeoService semantic SSR and XSS safety', () => {
         const pasteOk = await SeoService.renderPasteHtml('pst99999');
         expect(pasteOk.status).toBe(200);
         expect(pasteOk.html).toContain('<code>paste</code>');
+        expect(pasteOk.html).toContain(
+            '<meta property="og:image" content="https://og.luogu.me/default" />'
+        );
+        expect(pasteOk.html).toContain(
+            '<meta name="twitter:card" content="summary_large_image" />'
+        );
 
-        expect((await SeoService.renderUserHtml(0)).status).toBe(404);
+        const userMissing = await SeoService.renderUserHtml(0);
+        expect(userMissing.status).toBe(404);
+        expect(userMissing.html).not.toContain('og:image');
+
         mocks.getUserById.mockResolvedValueOnce({
             id: 549357,
             name: 'TopUser',
@@ -224,6 +259,10 @@ describe('SeoService semantic SSR and XSS safety', () => {
         expect(userOk.status).toBe(200);
         expect(userOk.html).toContain('"@type":"ProfilePage"');
         expect(userOk.html).toContain('https://www.luogu.me/article/art1');
+        expect(userOk.html).toContain(
+            '<meta property="og:image" content="https://og.luogu.me/user/549357" />'
+        );
+        expect(userOk.html).toContain('<meta name="twitter:card" content="summary_large_image" />');
     });
 });
 

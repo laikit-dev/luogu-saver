@@ -9,6 +9,7 @@ import { UserService } from '@/services/user.service';
 import { getServiceRepository } from '@/services/helpers/repository.helper';
 
 export const SEO_CANONICAL_ORIGIN = 'https://www.luogu.me';
+export const SEO_OG_ORIGIN = 'https://og.luogu.me';
 export const SEO_SITE_NAME = '洛谷保存站';
 export const SITEMAP_PAGE_SIZE = 20_000;
 export const SITEMAP_MAX_PAGES = 500;
@@ -245,6 +246,7 @@ interface HtmlShellOptions {
     description: string;
     canonicalUrl: string;
     ogType?: 'website' | 'article' | 'profile';
+    ogImage?: string;
     noindex?: boolean;
     jsonLd?: unknown[];
     bodyHtml: string;
@@ -256,6 +258,16 @@ function buildHtmlDocument(options: HtmlShellOptions): string {
     const escapedCanonical = escapeHtml(options.canonicalUrl);
     const ogType = options.ogType ?? 'website';
     const robotsMeta = options.noindex ? '<meta name="robots" content="noindex, nofollow" />' : '';
+    const ogImageMeta = options.ogImage
+        ? (() => {
+              const escapedOgImage = escapeHtml(options.ogImage);
+              return `<meta property="og:image" content="${escapedOgImage}" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="${escapedOgImage}" />`;
+          })()
+        : '';
     const jsonLdScripts = (options.jsonLd ?? [])
         .map(item => `<script type="application/ld+json">${serializeJsonLd(item)}</script>`)
         .join('\n');
@@ -274,6 +286,7 @@ ${robotsMeta}
 <meta property="og:title" content="${escapedTitle}" />
 <meta property="og:description" content="${escapedDesc}" />
 <meta property="og:url" content="${escapedCanonical}" />
+${ogImageMeta}
 ${jsonLdScripts}
 </head>
 <body>
@@ -401,6 +414,7 @@ export class SeoService {
             description,
             canonicalUrl: `${SEO_CANONICAL_ORIGIN}/`,
             ogType: 'website',
+            ogImage: `${SEO_OG_ORIGIN}/default`,
             jsonLd: [
                 {
                     '@context': 'https://schema.org',
@@ -537,6 +551,7 @@ ${relatedHtml}`;
                 description,
                 canonicalUrl,
                 ogType: 'article',
+                ogImage: `${SEO_OG_ORIGIN}/article/${encodeURIComponent(id)}`,
                 jsonLd: [articleJsonLd, breadcrumbJsonLd],
                 bodyHtml
             })
@@ -587,6 +602,7 @@ ${relatedHtml}`;
                 description,
                 canonicalUrl,
                 ogType: 'article',
+                ogImage: `${SEO_OG_ORIGIN}/default`,
                 bodyHtml: `<article>
 <h1>剪贴板 ${escapeHtml(paste.id)}</h1>
 <p>作者：<a href="${escapeHtml(authorUrl)}">${escapeHtml(authorName)}</a></p>
@@ -672,6 +688,7 @@ ${articlesHtml}`;
                 description,
                 canonicalUrl,
                 ogType: 'profile',
+                ogImage: `${SEO_OG_ORIGIN}/user/${uid}`,
                 jsonLd: [profileJsonLd],
                 bodyHtml
             })

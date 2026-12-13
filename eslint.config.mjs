@@ -5,7 +5,7 @@ import pluginVue from 'eslint-plugin-vue';
 import eslintConfigPrettier from 'eslint-config-prettier';
 
 export default [
-    { ignores: ['**/dist', '**/node_modules', '**/.git'] },
+    { ignores: ['**/dist', '**/node_modules', '**/.git', '**/.cloudflare', '**/.wrangler'] },
 
     pluginJs.configs.recommended,
     ...tseslint.configs.recommended,

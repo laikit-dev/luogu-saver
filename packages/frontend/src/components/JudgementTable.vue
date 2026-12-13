@@ -14,6 +14,7 @@ import {
 import { useLuoguSource } from '@/utils/luogu-source.ts';
 import { formatDate } from '@/utils/render.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
+import { getLuoguAvatarUrl, handleLuoguAvatarError } from '@/utils/media.ts';
 
 const props = defineProps<{
     items: JudgementItem[];
@@ -90,13 +91,10 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                         ),
                         h('img', {
                             class: 'user-avatar',
-                            src: `https://cdn.luogu.com.cn/upload/usericon/${row.uid}.png`,
+                            src: getLuoguAvatarUrl(row.uid),
                             alt: `${row.name} 的头像`,
                             loading: 'lazy',
-                            onError: (event: Event) => {
-                                const img = event.target as HTMLImageElement | null;
-                                if (img) img.style.display = 'none';
-                            }
+                            onError: (event: Event) => handleLuoguAvatarError(row.uid, event)
                         })
                     ]
                 )

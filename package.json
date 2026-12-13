@@ -4,7 +4,9 @@
     "private": true,
     "license": "AGPL-3.0-or-later",
     "workspaces": [
-        "packages/*"
+        "packages/backend",
+        "packages/frontend",
+        "packages/markdown-renderer"
     ],
     "scripts": {
         "dev": "concurrently -n \"FRONT,BACK\" -c \"green,blue\" \"npm run dev -w @luogu-saver-next/frontend\" \"npm run dev -w @luogu-saver-next/backend\"",

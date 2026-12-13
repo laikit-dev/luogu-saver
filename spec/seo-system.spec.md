@@ -4,7 +4,7 @@
 
 This specification defines the backend SEO endpoints mounted under `/seo` (`packages/backend/src/routers/seo.router.ts`) and implemented by `SeoService` (`packages/backend/src/services/seo.service.ts`), covering XML sitemaps and lightweight crawler-facing HTML rendering.
 
-All canonical URLs, OpenGraph URLs, sitemap `<loc>` entries, and JSON-LD `@id`/`url` references SHALL use the canonical origin `https://www.luogu.me`.
+All canonical URLs, OpenGraph URLs, sitemap `<loc>` entries, and JSON-LD `@id`/`url` references SHALL use the canonical origin `https://www.luogu.me`. OpenGraph/Twitter preview images SHALL use the edge card origin `https://og.luogu.me`.
 
 ## 2. XML Sitemaps
 
@@ -35,10 +35,12 @@ All canonical URLs, OpenGraph URLs, sitemap `<loc>` entries, and JSON-LD `@id`/`
 
 All `/seo/render/*` endpoints return UTF-8 HTML (`Content-Type: text/html; charset=utf-8`). All untrusted text interpolated into HTML, attributes, or XML MUST be escaped; JSON-LD payloads embedded in `<script type="application/ld+json">` MUST escape `<`, `>`, `&`, `\u2028`, and `\u2029` so embedded `</script>` sequences cannot break out of the script element.
 
+For HTTP `200` responses, the HTML `<head>` SHALL include social preview card meta tags (`<meta property="og:image">`, `<meta property="og:image:width" content="1200" />`, `<meta property="og:image:height" content="630" />`, `<meta name="twitter:card" content="summary_large_image" />`, and `<meta name="twitter:image">`). Non-200 error responses (`404`, `410`) SHALL NOT emit `og:image` or `twitter:card` tags.
+
 ### 3.1 `GET /seo/render/home`
 
 1. Returns HTTP `200` with `Vercel-CDN-Cache-Control: public, s-maxage=600, stale-while-revalidate=3600`.
-2. Includes `<title>洛谷保存站 - 洛谷文章、剪贴板与陶片放逐归档</title>`, `<meta name="description">`, `<link rel="canonical" href="https://www.luogu.me/">`, OpenGraph metadata, and `WebSite` + `SearchAction` JSON-LD targeting `https://www.luogu.me/search?q={search_term_string}`.
+2. Includes `<title>洛谷保存站 - 洛谷文章、剪贴板与陶片放逐归档</title>`, `<meta name="description">`, `<link rel="canonical" href="https://www.luogu.me/">`, OpenGraph metadata (`og:image` / `twitter:image` set to `https://og.luogu.me/default`), and `WebSite` + `SearchAction` JSON-LD targeting `https://www.luogu.me/search?q={search_term_string}`.
 3. Renders current archived article/paste counts and anchor links (`https://www.luogu.me/article/{id}`) to up to 20 recent articles (`ArticleService.getRecentArticles(20)`).
 
 ### 3.2 `GET /seo/render/article/:id`
@@ -48,7 +50,7 @@ All `/seo/render/*` endpoints return UTF-8 HTML (`Content-Type: text/html; chars
 3. If `article.deleted === true`: returns HTTP `410` with `X-Robots-Tag: noindex, nofollow` and `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`.
 4. Otherwise returns HTTP `200` with `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`:
     - Title enrichment: when `article.solutionForPid` is non-empty and its trimmed value does not already appear case-insensitively in `article.title`, the page heading / `<title>` appends ` - ${pid} 题解` before ` - 洛谷保存站`; otherwise `${article.title} - 洛谷保存站`.
-    - Includes `<meta name="description">` (summary or plain-text Markdown excerpt up to 160 chars), `<link rel="canonical" href="https://www.luogu.me/article/${id}">`, OpenGraph tags (`og:type="article"`), and `TechArticle` + `BreadcrumbList` JSON-LD.
+    - Includes `<meta name="description">` (summary or plain-text Markdown excerpt up to 160 chars), `<link rel="canonical" href="https://www.luogu.me/article/${id}">`, OpenGraph tags (`og:type="article"`, `og:image` / `twitter:image` set to `https://og.luogu.me/article/${encodeURIComponent(id)}`), and `TechArticle` + `BreadcrumbList` JSON-LD.
     - Renders semantic XSS-safe HTML from `article.content` (ATX headings, paragraphs, blockquotes, ordered/unordered lists, fenced `<pre><code>` blocks, inline code/links, zero external dependencies, source capped at `120000` characters).
     - Includes author link (`/user/${article.authorId}` when available) and best-effort up to 5 related article links from `RecommendationService.getRelevantArticle` (failures logged/ignored without failing the response).
 
@@ -57,12 +59,12 @@ All `/seo/render/*` endpoints return UTF-8 HTML (`Content-Type: text/html; chars
 1. Fetches the paste via `PasteService.getPasteById(id)`.
 2. Missing → HTTP `404` (`X-Robots-Tag: noindex, nofollow`, `s-maxage=300`).
 3. Deleted → HTTP `410` (`X-Robots-Tag: noindex, nofollow`, `s-maxage=3600`).
-4. Active → HTTP `200` with `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`, canonical `https://www.luogu.me/paste/${id}`, OpenGraph tags, `<meta name="description">`, author link, and sanitized semantic HTML body.
+4. Active → HTTP `200` with `Vercel-CDN-Cache-Control: public, s-maxage=3600, stale-while-revalidate=86400`, canonical `https://www.luogu.me/paste/${id}`, OpenGraph tags (`og:image` / `twitter:image` set to `https://og.luogu.me/default`), `<meta name="description">`, author link, and sanitized semantic HTML body.
 
 ### 3.4 `GET /seo/render/user/:id`
 
 1. Parses `:id` as an integer in `[1, 4294967295]`. Invalid or missing user (`UserService.getUserById(uid)`) → HTTP `404` (`X-Robots-Tag: noindex, nofollow`, `s-maxage=300`).
-2. Otherwise returns HTTP `200` with `Vercel-CDN-Cache-Control: public, s-maxage=1800, stale-while-revalidate=86400`, canonical `https://www.luogu.me/user/${uid}`, OpenGraph tags, `ProfilePage` JSON-LD, user metadata (name, UID, introduction/slogan excerpt), and up to 30 archived article links via `UserTimelineService.articlesForUser(uid, { limit: 30, sort: 'archived' })` (best-effort).
+2. Otherwise returns HTTP `200` with `Vercel-CDN-Cache-Control: public, s-maxage=1800, stale-while-revalidate=86400`, canonical `https://www.luogu.me/user/${uid}`, OpenGraph tags (`og:image` / `twitter:image` set to `https://og.luogu.me/user/${uid}`), `ProfilePage` JSON-LD, user metadata (name, UID, introduction/slogan excerpt), and up to 30 archived article links via `UserTimelineService.articlesForUser(uid, { limit: 30, sort: 'archived' })` (best-effort).
 
 ## 4. File Locations
 

@@ -1,0 +1,21 @@
+{
+    "name": "@luogu-saver-next/edge-worker",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "license": "AGPL-3.0-or-later",
+    "scripts": {
+        "dev": "cf dev",
+        "build": "node ./node_modules/wrangler/bin/cf-wrangler.js build",
+        "deploy": "npm run build && npx --yes cf@1.1.0 deploy --prebuilt",
+        "typecheck": "tsc --noEmit"
+    },
+    "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261210.1",
+        "cf": "^0.15.0",
+        "wrangler": "^4.172.1"
+    },
+    "dependencies": {
+        "workers-og": "^0.0.27"
+    }
+}

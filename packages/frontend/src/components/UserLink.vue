@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { NAvatar } from 'naive-ui';
 import type { UserIdentity } from '@/types/user';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user';
+import { getLuoguAvatarFallbackUrl, getLuoguAvatarUrl } from '@/utils/media';
 import UserBadge from './UserBadge.vue';
 import UserPrizeBadge from './UserPrizeBadge.vue';
 
@@ -22,7 +23,8 @@ const displayName = computed(() => formatLuoguUsername(props.user?.name));
             class="user-link-avatar"
             round
             size="small"
-            :src="`https://cdn.luogu.com.cn/upload/usericon/${user?.id || 3}.png`"
+            :src="getLuoguAvatarUrl(user?.id)"
+            :fallback-src="getLuoguAvatarFallbackUrl(user?.id)"
         />
         <router-link
             v-if="user?.id"
