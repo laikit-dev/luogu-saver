@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { UnrecoverableError } from 'bullmq';
 import { z } from 'zod';
 import { config } from '@/config';
@@ -9,6 +9,8 @@ import {
     type JudgementSyncResult
 } from '@/services/judgement.service';
 import { normalizeErrorReason } from '@/utils/error-reason';
+import { isRetriableRequestError, isTorRetryableResponse } from '@/utils/fetch';
+import { getTorAxiosConfig, rotateTorExitIp } from '@/utils/tor';
 import type { SaveTask, TaskHandler, WorkflowResult } from '@/workers/types';
 
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -85,31 +87,81 @@ export class JudgementHandler implements TaskHandler<SaveTask> {
     }
 
     private async fetchFromLuogu(): Promise<JudgementFetchedResult> {
-        try {
-            const response = await axios.get<unknown>(LUOGU_JUDGEMENT_URL, {
-                timeout: config.network.timeout,
-                maxRedirects: 0,
-                maxContentLength: MAX_RESPONSE_BYTES,
-                maxBodyLength: MAX_RESPONSE_BYTES,
-                decompress: true,
-                validateStatus: status => status >= 200 && status < 300,
-                headers: {
-                    Accept: 'application/json, text/plain, */*',
-                    'Accept-Language': 'zh-CN,zh;q=0.9',
-                    'Cache-Control': 'no-cache',
-                    Pragma: 'no-cache',
-                    Referer: 'https://www.luogu.com.cn/judgement',
-                    'User-Agent':
-                        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36',
-                    'X-Requested-With': 'XMLHttpRequest'
+        const torEnabled = config.network.tor.enabled;
+        const requestConfig: AxiosRequestConfig = {
+            timeout: config.network.timeout,
+            maxRedirects: 0,
+            maxContentLength: MAX_RESPONSE_BYTES,
+            maxBodyLength: MAX_RESPONSE_BYTES,
+            decompress: true,
+            validateStatus: () => true,
+            headers: {
+                Accept: 'application/json, text/plain, */*',
+                'Accept-Language': 'zh-CN,zh;q=0.9',
+                'Cache-Control': 'no-cache',
+                Pragma: 'no-cache',
+                Referer: 'https://www.luogu.com.cn/judgement',
+                'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            ...(torEnabled ? getTorAxiosConfig() : {})
+        };
+
+        let response: AxiosResponse<unknown>;
+        if (!torEnabled) {
+            try {
+                response = await axios.get<unknown>(LUOGU_JUDGEMENT_URL, requestConfig);
+            } catch (error) {
+                throw upstreamFailure(error);
+            }
+        } else {
+            let shouldRotate = false;
+            try {
+                const firstAttempt = await axios.get<unknown>(LUOGU_JUDGEMENT_URL, requestConfig);
+                if (!isTorRetryableResponse(firstAttempt)) {
+                    response = firstAttempt;
+                } else {
+                    shouldRotate = true;
+                    logger.warn(
+                        { status: firstAttempt.status },
+                        'Judgement Tor request was blocked or rate limited, rotating exit IP'
+                    );
                 }
-            });
-            const parsed = LuoguJudgementResponseSchema.safeParse(response.data);
-            if (!parsed.success) throw new Error('Luogu judgement response validation failed');
-            return { data: parsed.data, rawResponse: JSON.stringify(response.data) };
-        } catch (error) {
-            if (error instanceof Error && error.message.includes('validation failed')) throw error;
-            throw upstreamFailure(error);
+            } catch (error) {
+                if (!isRetriableRequestError(error)) {
+                    throw upstreamFailure(error);
+                }
+                shouldRotate = true;
+                logger.warn(
+                    { error: normalizeErrorReason(error) },
+                    'Judgement Tor request failed, rotating exit IP'
+                );
+            }
+
+            if (shouldRotate) {
+                try {
+                    await rotateTorExitIp();
+                } catch (rotateError) {
+                    logger.warn(
+                        { error: normalizeErrorReason(rotateError) },
+                        'Failed to rotate Tor exit IP before judgement retry'
+                    );
+                }
+                try {
+                    response = await axios.get<unknown>(LUOGU_JUDGEMENT_URL, requestConfig);
+                } catch (retryError) {
+                    throw upstreamFailure(retryError);
+                }
+            }
         }
+
+        if (response!.status < 200 || response!.status >= 300) {
+            throw new Error(`Luogu judgement request failed with HTTP ${response!.status}`);
+        }
+
+        const parsed = LuoguJudgementResponseSchema.safeParse(response!.data);
+        if (!parsed.success) throw new Error('Luogu judgement response validation failed');
+        return { data: parsed.data, rawResponse: JSON.stringify(response!.data) };
     }
 }

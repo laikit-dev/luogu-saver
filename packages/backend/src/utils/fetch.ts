@@ -55,6 +55,30 @@ function extractLuoguErrorMeta(raw: unknown): LuoguHttpErrorMeta {
     return meta;
 }
 
+export function isLuoguApplication403(raw: unknown): boolean {
+    let parsed: unknown = raw;
+    if (typeof parsed === 'string') {
+        try {
+            parsed = JSON.parse(parsed);
+        } catch {
+            return false;
+        }
+    }
+    if (!parsed || typeof parsed !== 'object') return false;
+    const record = parsed as Record<string, unknown>;
+    if (record.template === 'error') return true;
+    const meta = extractLuoguErrorMeta(parsed);
+    return (
+        meta.errorCode !== undefined ||
+        meta.errorMessage !== undefined ||
+        meta.errorType !== undefined
+    );
+}
+
+export function isTorRetryableResponse(resp: { status: number; data: unknown }): boolean {
+    return resp.status === 429 || (resp.status === 403 && !isLuoguApplication403(resp.data));
+}
+
 const USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.102 Safari/537.36 LGS-Crawler/1.0.0';
 
@@ -63,7 +87,7 @@ const axiosConfig: AxiosRequestConfig = {
     validateStatus: () => true
 };
 
-function isRetriableRequestError(err: any): boolean {
+export function isRetriableRequestError(err: any): boolean {
     const code = err.code;
     const msg = err.message || '';
     return (
@@ -197,9 +221,12 @@ async function requestViaTorWithRotation(
     const torTransportConfig = getTorAxiosConfig();
     try {
         const resp = await requestLuoguOnce(url, mode, headers, timeout, torTransportConfig);
-        if (resp.status !== 429) return resp;
+        if (!isTorRetryableResponse(resp)) return resp;
 
-        logger.warn({ url, status: resp.status }, 'Tor request was rate limited, rotating exit IP');
+        logger.warn(
+            { url, status: resp.status },
+            'Tor request was blocked or rate limited, rotating exit IP'
+        );
     } catch (error) {
         if (error instanceof UnrecoverableError) throw error;
         logger.warn({ error, url }, 'Tor request failed, rotating exit IP');

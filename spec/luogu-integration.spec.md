@@ -114,13 +114,14 @@ async function fetch(url: string, mode: C3vkMode, cookie?: Record<string, string
 ```
 1. Build headers with defaults and optional cookies.
 2. If `config.network.tor.enabled` is `true`, make the request directly through Tor (do not attempt a native request). Otherwise make a native request without Tor.
-3. If `config.network.tor.enabled` is `true` and the first Tor request returns HTTP 429 or fails with a retriable network error:
+3. If `config.network.tor.enabled` is `true` and the first Tor request fails with a retriable network error, returns HTTP `429`, or returns a non-application HTTP `403` (any `403` payload other than valid JSON where `template === 'error'` or at least one of `data.errorCode`, `data.errorMessage`, or `data.errorType` is present):
    a. Acquire the global Redis lock `luogu:tor:newnym:lock`.
    b. If the lock is acquired, authenticate to the Tor control port, send SIGNAL NEWNYM, wait `config.network.tor.newnymCooldownMs`, and trigger an asynchronous (non-blocking) request to `config.network.tor.ipCheckUrl` through Tor before releasing the lock and retrying.
    c. If IP verification returns JSON with a non-empty `ip` field, write an info log entry with field `ip` and message `Tor exit IP changed`.
    d. If IP verification fails, write a warn log entry and continue.
    e. If the lock is not acquired, wait `config.network.tor.newnymCooldownMs` and do not call the Tor control port.
    f. Make one final request through Tor.
+   (If HTTP `403` IS a Luogu application-level error payload, do NOT rotate Tor or retry; immediately fall through to step 6.)
 4. If mode === LEGACY:
    a. Check for inline C3VK token.
    b. Retry if found.
@@ -140,19 +141,20 @@ async function fetch(url: string, mode: C3vkMode, cookie?: Record<string, string
 
 ### 4.3 Error Handling
 
-| Error Code/Type | Behavior                                                                                              |
-| --------------- | ----------------------------------------------------------------------------------------------------- |
-| `ECONNABORTED`  | Throw retriable network error                                                                         |
-| `ETIMEDOUT`     | Throw retriable network error                                                                         |
-| `ECONNREFUSED`  | Throw retriable network error                                                                         |
-| `ECONNRESET`    | Throw retriable network error                                                                         |
-| timeout message | Throw retriable network error                                                                         |
-| Other errors    | Throw `UnrecoverableError`                                                                            |
-| HTTP 401        | Throw `LuoguHttpError` (`instanceof UnrecoverableError`) with `status = 401` and parsed Lentille meta |
-| HTTP 403        | Throw `LuoguHttpError` (`instanceof UnrecoverableError`) with `status = 403` and parsed meta          |
-| Native HTTP 429 | Throw `LuoguHttpError` with `status = 429` (when Tor is disabled)                                     |
-| Tor HTTP 429    | Rotate Tor exit IP once, then retry once; if still 429, throw `LuoguHttpError` with `status = 429`    |
-| JSON parse fail | Throw `UnrecoverableError`                                                                            |
+| Error Code/Type       | Behavior                                                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `ECONNABORTED`        | Throw retriable network error                                                                                          |
+| `ETIMEDOUT`           | Throw retriable network error                                                                                          |
+| `ECONNREFUSED`        | Throw retriable network error                                                                                          |
+| `ECONNRESET`          | Throw retriable network error                                                                                          |
+| timeout message       | Throw retriable network error                                                                                          |
+| Other errors          | Throw `UnrecoverableError`                                                                                             |
+| HTTP 401              | Throw `LuoguHttpError` (`instanceof UnrecoverableError`) with `status = 401` and parsed Lentille meta                  |
+| Application HTTP 403  | Throw `LuoguHttpError` (`instanceof UnrecoverableError`) with `status = 403` and parsed Lentille meta without retrying |
+| Non-app Tor HTTP 403  | Rotate Tor exit IP once, then retry once; if still 403, throw `LuoguHttpError` with `status = 403`                     |
+| Native HTTP 403 / 429 | Throw `LuoguHttpError` with `status = 403` or `429` (when Tor is disabled)                                             |
+| Tor HTTP 429          | Rotate Tor exit IP once, then retry once; if still 429, throw `LuoguHttpError` with `status = 429`                     |
+| JSON parse fail       | Throw `UnrecoverableError`                                                                                             |
 
 Network errors are retriable by BullMQ; `UnrecoverableError` (including `LuoguHttpError`) stops retries.
 

@@ -4,6 +4,7 @@ import { C3vkMode } from '../src/shared/c3vk';
 import { fetch, LuoguHttpError } from '../src/utils/fetch';
 import { formatLuoguHttpError, formatMissingLuoguResourceError } from '../src/utils/luogu-api';
 import { ArticleHandler } from '../src/workers/handlers/task/save/article.handler';
+import { JudgementHandler } from '../src/workers/handlers/task/save/judgement.handler';
 import { PasteHandler } from '../src/workers/handlers/task/save/paste.handler';
 import type { SaveTask } from '../src/workers/types';
 
@@ -12,11 +13,18 @@ import { config } from '@/config';
 const mocks = vi.hoisted(() => ({
     axiosGet: vi.fn(),
     getTorAxiosConfig: vi.fn(() => ({ proxy: false })),
+    rotateTorExitIp: vi.fn(async () => {}),
+    persistJudgement: vi.fn(),
+    recordJudgementFailure: vi.fn(),
     isNative429TorOnly: vi.fn(async () => false)
 }));
 
 vi.mock('axios', () => ({
-    default: { get: mocks.axiosGet }
+    default: {
+        get: mocks.axiosGet,
+        isAxiosError: (err: unknown) =>
+            Boolean(err && typeof err === 'object' && 'isAxiosError' in err)
+    }
 }));
 
 vi.mock('@/config', () => ({
@@ -42,7 +50,14 @@ vi.mock('@/utils/tor', () => ({
     getTorAxiosConfig: mocks.getTorAxiosConfig,
     isNative429TorOnly: mocks.isNative429TorOnly,
     markNative429TorOnly: vi.fn(),
-    rotateTorExitIp: vi.fn()
+    rotateTorExitIp: mocks.rotateTorExitIp
+}));
+
+vi.mock('@/services/judgement.service', () => ({
+    JudgementService: {
+        persistFetchedResult: mocks.persistJudgement,
+        recordFetchFailure: mocks.recordJudgementFailure
+    }
 }));
 
 vi.mock('@/services/article.service', () => ({
@@ -233,6 +248,113 @@ describe('Luogu upstream error reporting', () => {
             expect(mocks.axiosGet).toHaveBeenCalledTimes(1);
             expect(mocks.axiosGet).toHaveBeenCalledWith(
                 'https://www.luogu.com/article/oxil6g71',
+                expect.objectContaining({ proxy: false })
+            );
+        } finally {
+            config.network.tor.enabled = false;
+        }
+    });
+
+    it('rotates Tor and retries once on non-application HTTP 403, but fails immediately on Lentille JSON 403', async () => {
+        config.network.tor.enabled = true;
+        try {
+            mocks.axiosGet
+                .mockResolvedValueOnce({
+                    status: 403,
+                    headers: {},
+                    data: '<html><body>Just a moment...</body></html>'
+                })
+                .mockResolvedValueOnce({
+                    status: 200,
+                    headers: {},
+                    data: { data: { ok: true } }
+                });
+
+            const retried = await fetch('https://www.luogu.com/article/oxil6g71', C3vkMode.MODERN);
+            expect(retried).toEqual({ data: { ok: true } });
+            expect(mocks.rotateTorExitIp).toHaveBeenCalledTimes(1);
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
+
+            vi.clearAllMocks();
+            mocks.axiosGet.mockResolvedValueOnce({
+                status: 403,
+                headers: {},
+                data: {
+                    instance: 'main',
+                    template: 'error',
+                    status: 403,
+                    data: {
+                        errorCode: 403,
+                        errorMessage: '无权访问该文章'
+                    }
+                }
+            });
+
+            await expect(
+                fetch('https://www.luogu.com/article/forbidden', C3vkMode.MODERN)
+            ).rejects.toMatchObject({
+                status: 403,
+                errorMessage: '无权访问该文章'
+            });
+            expect(mocks.rotateTorExitIp).not.toHaveBeenCalled();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(1);
+        } finally {
+            config.network.tor.enabled = false;
+        }
+    });
+
+    it('routes JudgementHandler requests via Tor and rotates on non-application HTTP 403', async () => {
+        config.network.tor.enabled = true;
+        const validPayload = {
+            logs: [
+                {
+                    user: { uid: 1, name: 'kkksc03' },
+                    reason: 'test',
+                    revokedPermission: 0,
+                    addedPermission: 1,
+                    time: 1700000000
+                }
+            ]
+        };
+        mocks.persistJudgement.mockResolvedValueOnce({
+            fetchLogId: 1,
+            fetchedCount: 1,
+            newRecordCount: 1,
+            skippedCount: 0
+        });
+        mocks.axiosGet
+            .mockResolvedValueOnce({
+                status: 403,
+                headers: {},
+                data: '<html>Access denied</html>'
+            })
+            .mockResolvedValueOnce({
+                status: 200,
+                headers: {},
+                data: validPayload
+            });
+
+        try {
+            const result = await new JudgementHandler().handle({
+                payload: { targetId: 'latest' }
+            } as SaveTask);
+            expect(result.data).toEqual({
+                fetchLogId: 1,
+                fetchedCount: 1,
+                newRecordCount: 1,
+                skippedCount: 0
+            });
+            expect(mocks.getTorAxiosConfig).toHaveBeenCalledTimes(1);
+            expect(mocks.rotateTorExitIp).toHaveBeenCalledTimes(1);
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
+            expect(mocks.axiosGet).toHaveBeenNthCalledWith(
+                1,
+                'https://www.luogu.com.cn/judgement',
+                expect.objectContaining({ proxy: false })
+            );
+            expect(mocks.axiosGet).toHaveBeenNthCalledWith(
+                2,
+                'https://www.luogu.com.cn/judgement',
                 expect.objectContaining({ proxy: false })
             );
         } finally {

@@ -74,6 +74,8 @@ The `JudgementHandler` module SHALL request the fixed URL `https://www.luogu.com
 
 Only HTTP 2xx responses SHALL be accepted. The response SHALL be JSON with a `logs` array. Every log SHALL contain a positive integer `user.uid`, non-empty `user.name`, non-negative integer permission fields, and a positive integer Unix timestamp. The numeric fields stored in unsigned 32-bit columns (`user.uid`, permission fields, and timestamp) SHALL NOT exceed `4294967295`. Additional upstream fields SHALL be preserved in the JSON snapshots.
 
+When `config.network.tor.enabled` is `true`, `JudgementHandler` SHALL send the upstream request directly through Tor (`config.network.tor.socksProxyUrl`) without attempting a native request first, and SHALL rotate the Tor exit IP (`rotateTorExitIp`) once and retry once if the first Tor attempt throws a retriable network error, returns HTTP `429`, or returns a non-application HTTP `403`. When `config.network.tor.enabled` is `false`, Tor SHALL NOT run.
+
 Upstream failure reasons SHALL NOT contain response bodies, cookies, HTML pages, or judgement snapshots.
 
 ## 4. Synchronization Persistence Service
