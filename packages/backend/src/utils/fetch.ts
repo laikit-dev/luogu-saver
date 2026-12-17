@@ -3,12 +3,7 @@ import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { config } from '@/config';
 import { logger } from '@/lib/logger';
 import { UnrecoverableError } from 'bullmq';
-import {
-    getTorAxiosConfig,
-    isNative429TorOnly,
-    markNative429TorOnly,
-    rotateTorExitIp
-} from '@/utils/tor';
+import { getTorAxiosConfig, rotateTorExitIp } from '@/utils/tor';
 
 export interface LuoguHttpErrorMeta {
     errorCode?: number;
@@ -249,26 +244,11 @@ export async function fetch(
 
     logger.debug({ url, mode }, 'Fetching the page');
     let resp: AxiosResponse;
-    if (await isNative429TorOnly()) {
-        logger.debug({ url }, 'Fetching the page through Tor due to native 429 marker');
+    if (config.network.tor.enabled) {
+        logger.debug({ url }, 'Fetching the page through Tor');
         resp = await requestViaTorWithRotation(url, mode, headers, timeout);
     } else {
-        try {
-            resp = await requestLuoguOnce(url, mode, headers, timeout);
-        } catch (error) {
-            if (!config.network.tor.enabled || error instanceof UnrecoverableError) throw error;
-            logger.warn({ error, url }, 'Native request failed, falling back to Tor');
-            resp = await requestViaTorWithRotation(url, mode, headers, timeout);
-        }
-
-        if (resp.status === 429 && config.network.tor.enabled) {
-            await markNative429TorOnly();
-            logger.warn(
-                { url, status: resp.status },
-                'Native request was rate limited, falling back to Tor'
-            );
-            resp = await requestViaTorWithRotation(url, mode, headers, timeout);
-        }
+        resp = await requestLuoguOnce(url, mode, headers, timeout);
     }
     logger.debug({ url, status: resp.status }, 'Page fetch completed');
     if (resp.status === 401) {

@@ -7,8 +7,11 @@ import { ArticleHandler } from '../src/workers/handlers/task/save/article.handle
 import { PasteHandler } from '../src/workers/handlers/task/save/paste.handler';
 import type { SaveTask } from '../src/workers/types';
 
+import { config } from '@/config';
+
 const mocks = vi.hoisted(() => ({
     axiosGet: vi.fn(),
+    getTorAxiosConfig: vi.fn(() => ({ proxy: false })),
     isNative429TorOnly: vi.fn(async () => false)
 }));
 
@@ -36,7 +39,7 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 vi.mock('@/utils/tor', () => ({
-    getTorAxiosConfig: vi.fn(() => ({})),
+    getTorAxiosConfig: mocks.getTorAxiosConfig,
     isNative429TorOnly: mocks.isNative429TorOnly,
     markNative429TorOnly: vi.fn(),
     rotateTorExitIp: vi.fn()
@@ -60,6 +63,7 @@ vi.mock('@/lib/socket', () => ({
 
 describe('Luogu upstream error reporting', () => {
     beforeEach(() => {
+        config.network.tor.enabled = false;
         vi.clearAllMocks();
         mocks.isNative429TorOnly.mockResolvedValue(false);
     });
@@ -211,6 +215,29 @@ describe('Luogu upstream error reporting', () => {
             (err: unknown) =>
                 err instanceof UnrecoverableError && err.message === '剪贴板未公开或无权访问'
         );
+    });
+
+    it('routes requests directly through Tor on the first attempt when tor.enabled is true', async () => {
+        config.network.tor.enabled = true;
+        mocks.axiosGet.mockResolvedValueOnce({
+            status: 200,
+            headers: {},
+            data: { data: { ok: true } }
+        });
+
+        try {
+            const result = await fetch('https://www.luogu.com/article/oxil6g71', C3vkMode.MODERN);
+            expect(result).toEqual({ data: { ok: true } });
+            expect(mocks.getTorAxiosConfig).toHaveBeenCalledTimes(1);
+            expect(mocks.isNative429TorOnly).not.toHaveBeenCalled();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(1);
+            expect(mocks.axiosGet).toHaveBeenCalledWith(
+                'https://www.luogu.com/article/oxil6g71',
+                expect.objectContaining({ proxy: false })
+            );
+        } finally {
+            config.network.tor.enabled = false;
+        }
     });
 
     it('formats generic 5xx and helper messages cleanly without upstream details', () => {
