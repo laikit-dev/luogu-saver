@@ -29,14 +29,14 @@ jobs:
             - name: Validate deployment configuration
               env:
                   SERVER_B_HOST: ${{ secrets.SERVER_B_HOST }}
-                  SERVER_B_PASSWORD: ${{ secrets.SERVER_B_PASSWORD }}
+                  SERVER_B_SSH_KEY: ${{ secrets.SERVER_B_SSH_KEY }}
                   BACKEND_API_URL: ${{ secrets.BACKEND_API_URL }}
                   VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
                   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
                   VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
               run: |
                   test -n "$SERVER_B_HOST"
-                  test -n "$SERVER_B_PASSWORD"
+                  test -n "$SERVER_B_SSH_KEY"
                   test -n "$BACKEND_API_URL"
                   test -n "$VERCEL_TOKEN"
                   test -n "$VERCEL_ORG_ID"
@@ -135,24 +135,32 @@ jobs:
             - name: Build Backend
               run: npm run build -w @luogu-saver-next/backend
 
-            - name: Ensure sshpass is installed
-              run: |
-                  if ! command -v sshpass >/dev/null 2>&1; then
-                    sudo apt-get update -qq
-                    sudo apt-get install -y -qq sshpass
-                  fi
-
             - name: Deploy Backend
               timeout-minutes: 10
               env:
                   SERVER_B_HOST: ${{ secrets.SERVER_B_HOST }}
-                  SSHPASS: ${{ secrets.SERVER_B_PASSWORD }}
+                  SERVER_B_SSH_KEY: ${{ secrets.SERVER_B_SSH_KEY }}
                   VERCEL_PROXY_SECRET: ${{ secrets.VERCEL_PROXY_SECRET }}
               run: |
                   set -euo pipefail
 
+                  KEY_FILE="/tmp/ssh-deploy-b.key"
                   CTRL_SOCK="/tmp/ssh-deploy-b.sock"
+
+                  cleanup() {
+                    ssh -S "$CTRL_SOCK" -O exit "root@$SERVER_B_HOST" >/dev/null 2>&1 || true
+                    rm -f "$CTRL_SOCK" "$KEY_FILE"
+                  }
+                  trap cleanup EXIT
+
+                  umask 077
+                  printf '%s\n' "$SERVER_B_SSH_KEY" > "$KEY_FILE"
+                  chmod 600 "$KEY_FILE"
+
                   SSH_BASE_OPTS=(
+                    -i "$KEY_FILE"
+                    -o IdentitiesOnly=yes
+                    -o BatchMode=yes
                     -o StrictHostKeyChecking=no
                     -o UserKnownHostsFile=/dev/null
                     -o ConnectTimeout=30
@@ -161,14 +169,8 @@ jobs:
                     -o TCPKeepAlive=yes
                   )
 
-                  cleanup() {
-                    ssh -S "$CTRL_SOCK" -O exit "root@$SERVER_B_HOST" >/dev/null 2>&1 || true
-                    rm -f "$CTRL_SOCK"
-                  }
-                  trap cleanup EXIT
-
                   for attempt in 1 2 3 4; do
-                    if sshpass -e ssh "${SSH_BASE_OPTS[@]}" \
+                    if ssh "${SSH_BASE_OPTS[@]}" \
                       -o ControlMaster=auto \
                       -o ControlPath="$CTRL_SOCK" \
                       -o ControlPersist=300 \
