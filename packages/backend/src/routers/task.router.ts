@@ -45,9 +45,18 @@ router.get('/query/:id', async (ctx: Context) => {
             ctx.fail(404, 'Task not found');
             return;
         }
+        const result = sanitizePublicTaskResult(task.result);
         ctx.success({
-            ...task,
-            result: sanitizePublicTaskResult(task.result)
+            id: task.id,
+            type: task.type,
+            status: task.status,
+            info: task.info,
+            workflowId: task.workflowId,
+            taskName: task.taskName,
+            priority: task.priority,
+            createdAt: task.createdAt,
+            updatedAt: task.updatedAt,
+            result: result === undefined ? null : result
         });
     } catch (error) {
         logger.error({ error }, 'Failed to get task status');
