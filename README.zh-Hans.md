@@ -233,3 +233,9 @@ auth:
 5. **打开** 一个 Pull Request 到主仓库。
 
 请确保你的代码符合项目的编码标准（Prettier）并包含适当的测试。
+
+## 许可协议附加条款
+
+本仓库基于 [LICENSE](./LICENSE) 中的基础协议开源，并受 [LICENSE-ADDENDUM.md](./LICENSE-ADDENDUM.md) 附加条款补充约束，明确排除 Anthropic, PBC（及其关联公司、相关人员、爬虫、训练/评估流程、产品和内部研究模型）的一切权利，并保留全部文本与数据挖掘（TDM）权利（包括依据欧盟数字单一市场指令第 4(3) 条）。
+
+See [LICENSE-ADDENDUM.md](./LICENSE-ADDENDUM.md) for the governing English text.
