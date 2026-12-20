@@ -154,7 +154,10 @@ Query task status.
 
 **Response:**
 
-- 200: Task object with `result` sanitized (omitting `content`, `text`, `reason`, `embedding`, and `embeddingRecords`)
+- Success: the response helper returns code `200` and `{ code: 200, message, data }`; `data` contains `id`, `type`, `status`, `info`, `workflowId`, `taskName`, `priority`, `createdAt`, `updatedAt`, and `result`.
+- `data.result` is the output of `sanitizePublicTaskResult(task.result)` when the stored value is not `undefined`, otherwise `null`. Sanitization recursively omits fields named `content`, `text`, `reason`, `embedding`, and `embeddingRecords` from objects and object elements of arrays.
+- `payload` is excluded as a whole, not filtered by a list of sensitive metadata keys. The route MUST NOT return raw task rows or return a field other than the ten fields listed above.
+- `TaskService.getTaskById` continues returning the full persisted task; callers and workers are unaffected. Task state and result persistence do not change.
 - 404: Task not found
 - 500: Server error
 
