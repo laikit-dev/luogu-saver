@@ -1,0 +1,17 @@
+{
+    "title": "搜索",
+    "placeholder": "搜索文章标题、正文、题号或作者...",
+    "submit": "搜索",
+    "empty": "未找到相关文章",
+    "modes": {
+        "hybrid": "混合检索",
+        "lexical": "关键词",
+        "semantic": "语义"
+    },
+    "sort": {
+        "relevance": "相关度",
+        "newest": "最新发布",
+        "updated": "最近更新",
+        "views": "最多浏览"
+    }
+}

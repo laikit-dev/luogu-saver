@@ -1,0 +1,13 @@
+{
+    "title": "Luogu Saver",
+    "subtitle": "Archive and search Luogu articles, solutions, pastes, and judgement logs",
+    "recentArticles": "Recently Archived Articles",
+    "quickSave": "Quick Save",
+    "saveArticle": "Save Article",
+    "savePaste": "Save Paste",
+    "searchPlaceholder": "Search articles, solutions, or pastes...",
+    "stats": {
+        "articles": "Archived Articles",
+        "pastes": "Archived Pastes"
+    }
+}

@@ -1,0 +1,30 @@
+{
+    "sidebar": {
+        "label": "站点侧边栏",
+        "collapse": "收起侧边栏",
+        "expand": "展开侧边栏",
+        "home": "首页",
+        "plaza": "文章广场",
+        "search": "搜索",
+        "judgement": "陶片放逐",
+        "statistic": "统计数据",
+        "workflow": "任务追踪",
+        "about": "关于",
+        "settings": "设置",
+        "admin": "管理后台",
+        "bookmarks": "收藏夹",
+        "notifications": "通知",
+        "theme": "主题",
+        "whatsNew": "更新日志",
+        "solutionFixer": "题解格式化",
+        "sections": {
+            "browse": "浏览",
+            "community": "社区与活动",
+            "tools": "工具",
+            "system": "系统"
+        }
+    },
+    "mobile": {
+        "openMenu": "打开导航菜单"
+    }
+}

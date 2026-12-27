@@ -1,0 +1,30 @@
+{
+    "siteName": "洛谷保存站",
+    "actions": {
+        "back": "返回",
+        "retry": "重试",
+        "refresh": "刷新",
+        "update": "更新",
+        "updating": "更新中",
+        "delete": "删除",
+        "restore": "恢复",
+        "save": "保存",
+        "cancel": "取消",
+        "confirm": "确认",
+        "close": "关闭",
+        "source": "源码",
+        "copy": "复制",
+        "autoPangu": "自动排版"
+    },
+    "hints": {
+        "autoPangu": "自动在中英文、数字、行内代码、公式与站内链接之间添加空格（点击切换）"
+    },
+    "status": {
+        "loading": "加载中...",
+        "rendering": "正在渲染...",
+        "empty": "暂无内容",
+        "networkError": "网络连接失败，请检查网络",
+        "timeout": "请求超时，请稍后重试",
+        "unknownError": "请求失败，请稍后重试"
+    }
+}

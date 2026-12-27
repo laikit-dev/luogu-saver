@@ -8,16 +8,18 @@ import {
     parseTimelineQuery
 } from '@/utils/archive-query';
 import { logger } from '@/lib/logger';
+import { backendMsg, type BackendMessageKey } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/archive' });
 
-function failArchiveRead(ctx: Context, error: unknown, message: string): void {
+function failArchiveRead(ctx: Context, error: unknown, messageKey: BackendMessageKey): void {
     if (error instanceof Error && 'status' in error && error.status === 400) {
         ctx.fail(400, error.message);
         return;
     }
-    logger.error({ error }, message);
-    ctx.fail(500, message);
+    const spec = backendMsg(messageKey);
+    logger.error({ error }, messageKey);
+    ctx.fail(500, spec);
 }
 
 router.get('/user/:uid/timeline', async (ctx: Context) => {
@@ -26,7 +28,7 @@ router.get('/user/:uid/timeline', async (ctx: Context) => {
         const query = parseTimelineQuery(ctx.query);
         ctx.success(await UserTimelineService.listForUser(uid, query));
     } catch (error) {
-        failArchiveRead(ctx, error, 'Failed to retrieve archive timeline');
+        failArchiveRead(ctx, error, 'archive.timelineRetrieveFailed');
     }
 });
 
@@ -35,7 +37,7 @@ router.get('/user/:uid/stats', async (ctx: Context) => {
         const uid = parseArchiveUid(ctx.params.uid);
         ctx.success(await UserTimelineService.statsForUser(uid));
     } catch (error) {
-        failArchiveRead(ctx, error, 'Failed to retrieve archive statistics');
+        failArchiveRead(ctx, error, 'archive.statsRetrieveFailed');
     }
 });
 
@@ -45,7 +47,7 @@ router.get('/user/:uid/articles', async (ctx: Context) => {
         const query = parseAuthorArticlesQuery(ctx.query);
         ctx.success(await UserTimelineService.articlesForUser(uid, query));
     } catch (error) {
-        failArchiveRead(ctx, error, 'Failed to retrieve author articles');
+        failArchiveRead(ctx, error, 'archive.articlesRetrieveFailed');
     }
 });
 
@@ -54,7 +56,7 @@ router.post('/resolve-links', async (ctx: Context) => {
         const input = parseResolveLinksBody(ctx.request.body);
         ctx.success(await LinkResolveService.resolve(input));
     } catch (error) {
-        failArchiveRead(ctx, error, 'Failed to resolve link metadata');
+        failArchiveRead(ctx, error, 'archive.resolveLinksFailed');
     }
 });
 

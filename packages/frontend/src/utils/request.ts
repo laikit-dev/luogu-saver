@@ -4,6 +4,7 @@ import { API_BASE_URL } from '@/utils/api-base-url.ts';
 import { authToken, currentAuthState, currentRole, type CurrentAuthState } from '@/utils/auth.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
 import { trackingAllowed } from '@/utils/tracking-consent.ts';
+import { i18n, translateBackendKey } from '@/i18n';
 
 const PUBLIC_UNAUTH_EXACT_PATHS = new Set([
     '/announcement/current',
@@ -99,23 +100,72 @@ apiFetch.interceptors.request.use(config => {
 
 apiFetch.interceptors.response.use(response => response.data);
 
+export interface BackendMessagePayload {
+    message?: unknown;
+    messageKey?: unknown;
+    messageParams?: unknown;
+    info?: unknown;
+    infoKey?: unknown;
+    infoParams?: unknown;
+}
+
+function normalizeParams(raw: unknown): Record<string, string | number> | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const result: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(raw)) {
+        if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
+            result[key] = value;
+        }
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+}
+
+/**
+ * Resolves a backend API response or workflow task message into the active UI locale.
+ * Prefers `messageKey` / `infoKey` via `vue-i18n`, falling back to raw `message` / `info`.
+ */
+export function resolveBackendMessage(
+    payload: BackendMessagePayload | null | undefined,
+    fallback: string
+): string {
+    if (payload) {
+        const key =
+            typeof payload.messageKey === 'string'
+                ? payload.messageKey
+                : typeof payload.infoKey === 'string'
+                  ? payload.infoKey
+                  : undefined;
+        const params = normalizeParams(payload.messageParams ?? payload.infoParams);
+        const translated = translateBackendKey(key, params);
+        if (translated) return translated;
+
+        const rawMessage =
+            typeof payload.message === 'string' && payload.message.trim()
+                ? payload.message.trim()
+                : typeof payload.info === 'string' && payload.info.trim()
+                  ? payload.info.trim()
+                  : undefined;
+        if (rawMessage) return rawMessage;
+    }
+    return fallback;
+}
+
 /**
  * User-facing message for a rejected `apiFetch` call.
  *
- * Returns specific timeout/network wording for transport errors, prefers explicit backend or thrown
- * error messages when available, and falls back to `fallback` for raw Axios HTTP errors.
+ * Returns specific timeout/network wording for transport errors, prefers localized backend
+ * `messageKey` or explicit backend/thrown messages when available, and falls back to `fallback`.
  */
 export function requestErrorMessage(error: unknown, fallback: string): string {
     if (isAxiosError(error)) {
         if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
-            return '请求超时，请稍后重试';
+            return i18n.global.t('common.status.timeout');
         }
-        if (!error.response) return '网络连接失败，请检查网络';
-        const responseMessage = (error.response.data as { message?: unknown } | undefined)?.message;
-        if (typeof responseMessage === 'string' && responseMessage.trim()) {
-            return responseMessage.trim();
-        }
-        return fallback;
+        if (!error.response) return i18n.global.t('common.status.networkError');
+        return resolveBackendMessage(
+            error.response.data as BackendMessagePayload | undefined,
+            fallback
+        );
     }
     if (error instanceof Error && error.message.trim()) {
         return error.message.trim();

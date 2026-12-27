@@ -1,0 +1,10 @@
+{
+    "title": "剪贴板详情",
+    "notFoundTitle": "该剪贴板尚未被收录",
+    "notFoundDesc": "本站还没有归档这份剪贴板，可以立即提交保存。",
+    "unavailableTitle": "剪贴板不可查看",
+    "unavailableFallback": "剪贴板不可查看",
+    "deletedBanner": "该剪贴板已删除。",
+    "refreshFailed": "剪贴板刷新失败",
+    "saveNow": "立即保存"
+}

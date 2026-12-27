@@ -6,6 +6,7 @@ import { TaskType } from '@/shared/task';
 import { requiresRole } from '@/middlewares/authorization';
 import { UserRole } from '@/shared/permission';
 import { sanitizePublicTaskResult } from '@/utils/task-result-sanitizer';
+import { backendMsg } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/task' });
 
@@ -16,15 +17,15 @@ router.post('/create', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
     };
     const target = payload.target;
     if (typeof type !== 'string' || typeof target !== 'string' || typeof payload !== 'object') {
-        ctx.fail(400, 'Invalid request body');
+        ctx.fail(400, backendMsg('task.invalidRequestBody'));
         return;
     }
     if (!type || !target || !payload) {
-        ctx.fail(400, 'Type and payload are required');
+        ctx.fail(400, backendMsg('task.typeAndPayloadRequired'));
         return;
     }
     if (!Object.values(TaskType).includes(type as TaskType)) {
-        ctx.fail(400, 'Invalid task type');
+        ctx.fail(400, backendMsg('task.invalidType'));
         return;
     }
     try {
@@ -33,7 +34,7 @@ router.post('/create', requiresRole(UserRole.ADMIN), async (ctx: Context) => {
         ctx.success({ taskId: task.id });
     } catch (error) {
         logger.error({ error }, 'Failed to create task');
-        ctx.fail(500, 'Failed to create task');
+        ctx.fail(500, backendMsg('task.createFailed'));
     }
 });
 
@@ -42,7 +43,7 @@ router.get('/query/:id', async (ctx: Context) => {
     try {
         const task = await TaskService.getTaskById(taskId);
         if (!task) {
-            ctx.fail(404, 'Task not found');
+            ctx.fail(404, backendMsg('task.notFound'));
             return;
         }
         ctx.success({
@@ -51,7 +52,7 @@ router.get('/query/:id', async (ctx: Context) => {
         });
     } catch (error) {
         logger.error({ error }, 'Failed to get task status');
-        ctx.fail(500, 'Failed to get task status');
+        ctx.fail(500, backendMsg('task.statusRetrieveFailed'));
     }
 });
 

@@ -5,6 +5,7 @@ import { redisClient } from '@/lib/redis';
 import { logger } from '@/lib/logger';
 import { getClientIp } from '@/middlewares/client-ip';
 import { PeerExportService } from '@/services/peer-export.service';
+import { backendMsg } from '@/shared/message-keys';
 
 const limiter = new RateLimiterRedis({
     storeClient: redisClient,
@@ -30,7 +31,7 @@ export const apiRateLimit = async (ctx: Context, next: Next) => {
     } catch (error) {
         if (error instanceof RateLimiterRes) {
             ctx.set('Retry-After', String(Math.ceil(error.msBeforeNext / 1000) || 1));
-            ctx.fail(429, 'Too Many Requests');
+            ctx.fail(429, backendMsg('rateLimit.exceeded'));
             return;
         }
 

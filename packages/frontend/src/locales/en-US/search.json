@@ -1,0 +1,17 @@
+{
+    "title": "Search",
+    "placeholder": "Search titles, content, problem IDs, or authors...",
+    "submit": "Search",
+    "empty": "No matching articles found",
+    "modes": {
+        "hybrid": "Hybrid",
+        "lexical": "Keyword",
+        "semantic": "Semantic"
+    },
+    "sort": {
+        "relevance": "Relevance",
+        "newest": "Newest",
+        "updated": "Recently Updated",
+        "views": "Most Viewed"
+    }
+}

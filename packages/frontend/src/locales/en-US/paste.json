@@ -1,0 +1,10 @@
+{
+    "title": "Paste",
+    "notFoundTitle": "Paste not archived yet",
+    "notFoundDesc": "This paste has not been archived here yet. You can save it now.",
+    "unavailableTitle": "Paste unavailable",
+    "unavailableFallback": "This paste is currently unavailable",
+    "deletedBanner": "This paste has been deleted.",
+    "refreshFailed": "Failed to refresh paste",
+    "saveNow": "Save Now"
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, defineAsyncComponent, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import {
     useMessage,
@@ -79,13 +80,14 @@ import {
 } from '@/composables/useArticleTransition';
 import { currentRole, isAuthenticated, startCpOAuthLogin } from '@/utils/auth.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
-import { requestErrorMessage } from '@/utils/request';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request';
 import { parsePositiveIntId } from '@/api/archive';
 
 const route = useRoute();
 const router = useRouter();
 const message = useMessage();
 const dialog = useDialog();
+const { t } = useI18n();
 const { autoPanguEnabled } = useAutoPangu();
 const {
     isSaving,
@@ -134,7 +136,7 @@ const forbiddenReason = ref('');
 const notFound = ref(false);
 const unavailableCode = ref(403);
 const unavailableTitle = computed(() =>
-    unavailableCode.value === 404 ? '文章不存在' : '文章不可查看'
+    unavailableCode.value === 404 ? t('article.notFoundTitle') : t('article.unavailableTitle')
 );
 
 const tocItems = ref<TocItem[]>([]);
@@ -170,7 +172,8 @@ function handleArchiveUnavailable(code: number, reason?: string) {
     loading.value = false;
     recLoading.value = false;
     unavailableCode.value = code === 404 ? 404 : 403;
-    forbiddenReason.value = code === 404 ? '文章不存在' : reason || '文章当前不可查看';
+    forbiddenReason.value =
+        code === 404 ? t('article.notFoundTitle') : reason || t('article.unavailableFallback');
     document.title = `${unavailableTitle.value} - 洛谷保存站`;
 }
 
@@ -301,12 +304,12 @@ const loadRelevant = async (request: number) => {
         const res = await getRelevant(articleId);
         if (!isCurrent()) return;
         if (res.code === 403) {
-            handleArchiveUnavailable(res.code, res.message);
+            handleArchiveUnavailable(res.code, resolveBackendMessage(res, ''));
             return;
         }
         if (res.code !== 200) {
             recommended.value = [];
-            recError.value = res.message || '获取相关推荐失败';
+            recError.value = resolveBackendMessage(res, '获取相关推荐失败');
             return;
         }
         recommended.value = res.data || [];
@@ -330,12 +333,12 @@ const loadHistory = async (request: number, fresh = false) => {
         const res = await getArticleHistory(articleId, fresh);
         if (disposed || request !== dataRequest) return;
         if (res.code === 403 || res.code === 404) {
-            handleArchiveUnavailable(res.code, res.message);
+            handleArchiveUnavailable(res.code, resolveBackendMessage(res, ''));
             return;
         }
         if (res.code !== 200 || !res.data) {
             versionHistory.value = [];
-            historyError.value = res.message || '历史版本加载失败';
+            historyError.value = resolveBackendMessage(res, '历史版本加载失败');
             return;
         }
         versionHistory.value = res.data
@@ -365,7 +368,7 @@ let stopTaskListener: (() => void) | null = null;
 
 const getSaveReportTaskId = (response: ApiResponse<CreateWorkflowTemplateResponse>) => {
     if (response.code !== 200 || !response.data?.reportTaskIds?.save) {
-        throw new Error(response.message || '保存请求提交失败');
+        throw new Error(resolveBackendMessage(response, '保存请求提交失败'));
     }
 
     return response.data.reportTaskIds.save;
@@ -462,11 +465,11 @@ const loadData = async (fresh = false) => {
             return;
         }
         if (res.code === 403) {
-            handleArchiveUnavailable(res.code, res.message);
+            handleArchiveUnavailable(res.code, resolveBackendMessage(res, ''));
             return;
         }
         if (res.code !== 200 || !res.data) {
-            articleError.value = res.message || '文章加载失败';
+            articleError.value = resolveBackendMessage(res, '文章加载失败');
             return;
         }
         article.value = res.data.deleted ? { ...res.data, content: undefined } : res.data;
@@ -555,7 +558,7 @@ const handleRestore = () => {
             try {
                 const response = await restoreArticle(articleId);
                 if (response.code !== 200) {
-                    message.error(response.message || '恢复文章失败');
+                    message.error(resolveBackendMessage(response, '恢复文章失败'));
                     return;
                 }
                 message.success(response.data.restored ? '文章已恢复' : '文章已经处于可见状态');
@@ -745,7 +748,7 @@ onMounted(() => {
                                             <template #icon>
                                                 <NIcon :component="ArrowLeft" />
                                             </template>
-                                            返回
+                                            {{ t('common.actions.back') }}
                                         </n-button>
                                         <LuoguSourceButton :path="`/article/${article.id}`" />
                                         <n-button
@@ -757,7 +760,7 @@ onMounted(() => {
                                             <template #icon>
                                                 <NIcon :component="Copy" />
                                             </template>
-                                            源码
+                                            {{ t('common.actions.source') }}
                                         </n-button>
                                         <n-tooltip>
                                             <template #trigger>
@@ -771,10 +774,10 @@ onMounted(() => {
                                                     <template #icon>
                                                         <NIcon :component="WrapText" />
                                                     </template>
-                                                    自动排版
+                                                    {{ t('common.actions.autoPangu') }}
                                                 </n-button>
                                             </template>
-                                            自动在中英文、数字、行内代码、公式与站内链接之间添加空格（点击切换）
+                                            {{ t('common.hints.autoPangu') }}
                                         </n-tooltip>
                                         <n-button
                                             v-if="!article.deleted"
@@ -787,7 +790,11 @@ onMounted(() => {
                                             <template #icon>
                                                 <NIcon :component="RefreshCw" />
                                             </template>
-                                            {{ isUpdating ? '更新中' : '更新' }}
+                                            {{
+                                                isUpdating
+                                                    ? t('common.actions.updating')
+                                                    : t('common.actions.update')
+                                            }}
                                         </n-button>
                                         <n-button
                                             v-if="!article.deleted"
@@ -799,7 +806,7 @@ onMounted(() => {
                                             <template #icon>
                                                 <NIcon :component="Trash2" />
                                             </template>
-                                            删除
+                                            {{ t('common.actions.delete') }}
                                         </n-button>
                                         <n-button
                                             v-if="article.deleted && isAdmin"
@@ -812,7 +819,7 @@ onMounted(() => {
                                             <template #icon>
                                                 <NIcon :component="RotateCcw" />
                                             </template>
-                                            恢复
+                                            {{ t('common.actions.restore') }}
                                         </n-button>
                                     </n-space>
                                 </div>
@@ -825,7 +832,9 @@ onMounted(() => {
                                 >
                                     <template #footer>
                                         <n-space justify="center">
-                                            <n-button secondary @click="goBack">返回</n-button>
+                                            <n-button secondary @click="goBack">{{
+                                                t('common.actions.back')
+                                            }}</n-button>
                                             <LuoguSourceButton
                                                 :path="`/article/${articleId}`"
                                                 size="medium"
@@ -837,12 +846,14 @@ onMounted(() => {
                             <div v-else-if="notFound" class="reading-body">
                                 <n-result
                                     status="404"
-                                    title="该文章尚未被收录"
-                                    description="本站还没有归档这篇文章，可以立即提交保存。"
+                                    :title="t('article.notFoundTitle')"
+                                    :description="t('article.notFoundDesc')"
                                 >
                                     <template #footer>
                                         <n-space justify="center">
-                                            <n-button secondary @click="goBack">返回</n-button>
+                                            <n-button secondary @click="goBack">{{
+                                                t('common.actions.back')
+                                            }}</n-button>
                                             <LuoguSourceButton
                                                 :path="`/article/${articleId}`"
                                                 size="medium"
@@ -853,17 +864,19 @@ onMounted(() => {
                                                 :disabled="isSaving"
                                                 @click="handleSaveMissing"
                                             >
-                                                立即保存
+                                                {{ t('article.saveNow') }}
                                             </n-button>
                                         </n-space>
                                     </template>
                                 </n-result>
                             </div>
                             <div v-else-if="articleError" class="reading-body">
-                                <n-alert type="error" title="文章加载失败">
+                                <n-alert type="error" :title="t('article.unavailableFallback')">
                                     {{ articleError }}
                                     <div class="state-actions">
-                                        <n-button @click="() => loadData(true)">重试</n-button>
+                                        <n-button @click="() => loadData(true)">{{
+                                            t('common.actions.retry')
+                                        }}</n-button>
                                     </div>
                                 </n-alert>
                             </div>

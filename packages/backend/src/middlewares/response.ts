@@ -1,4 +1,12 @@
 import { Context, Next } from 'koa';
+import {
+    BACKEND_MESSAGES,
+    isBackendMessageSpec,
+    resolveBackendMessageKey,
+    type BackendMessageKey,
+    type BackendMessageParams,
+    type BackendMessageSpec
+} from '@/shared/message-keys';
 
 const EDGE_CACHE_PRIVATE = 'private, no-store';
 const EDGE_CACHE_LONG = 'public, s-maxage=300, stale-while-revalidate=300';
@@ -87,27 +95,54 @@ export const responseHelper = async (ctx: Context, next: Next) => {
         ctx.type = 'application/json; charset=utf-8';
         ctx.body = rawJson;
     };
-    ctx.fail = (code: number, msg: string, data: unknown = null) => {
+    ctx.fail = (code: number, msg: string | BackendMessageSpec, data: unknown = null) => {
         ctx.status = 200;
-        const normalized = String(msg ?? '')
-            .replace(/\s+/g, ' ')
-            .trim();
-        ctx.body = {
+        let rawMessage: string;
+        let messageKey: BackendMessageKey | undefined;
+        let messageParams: BackendMessageParams | undefined;
+
+        if (isBackendMessageSpec(msg)) {
+            messageKey = msg.key;
+            messageParams =
+                msg.params && Object.keys(msg.params).length > 0 ? msg.params : undefined;
+            rawMessage = msg.message ?? BACKEND_MESSAGES[msg.key];
+        } else {
+            rawMessage = String(msg ?? '');
+        }
+
+        const normalized = rawMessage.replace(/\s+/g, ' ').trim();
+        const message = normalized || BACKEND_MESSAGES['common.unknownError'];
+        if (!messageKey) {
+            const matched = resolveBackendMessageKey(normalized);
+            if (matched) {
+                messageKey = matched.key;
+                messageParams = matched.params;
+            }
+        }
+
+        const body: Record<string, unknown> = {
             code,
-            message: normalized || 'Unknown error',
+            message,
             data
         };
+        if (messageKey) {
+            body.messageKey = messageKey;
+            if (messageParams && Object.keys(messageParams).length > 0) {
+                body.messageParams = messageParams;
+            }
+        }
+        ctx.body = body;
     };
     try {
         await next();
         if (ctx.status === 404 && !ctx.body) {
-            ctx.fail(404, 'Not Found');
+            ctx.fail(404, { key: 'common.notFound' });
         }
     } catch (err) {
         const error: Error & { status?: number } =
             err instanceof Error ? err : new Error(String(err));
         const status = error.status || 500;
-        ctx.fail(status, error.message || 'Internal Server Error');
+        ctx.fail(status, error.message || { key: 'common.internalServerError' });
         if (status >= 500) ctx.app.emit('error', err, ctx);
     } finally {
         if (!ctx.response?.get?.('Vercel-CDN-Cache-Control')) {

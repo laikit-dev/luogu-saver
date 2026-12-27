@@ -1,0 +1,16 @@
+{
+    "title": "Article",
+    "notFoundTitle": "Article not archived yet",
+    "notFoundDesc": "This article has not been archived here yet. You can save it now.",
+    "unavailableTitle": "Article unavailable",
+    "unavailableFallback": "This article is currently unavailable",
+    "deletedBanner": "This article has been deleted",
+    "related": "Related Articles",
+    "history": "Revision History",
+    "toc": "Contents",
+    "comments": "Comments",
+    "compare": "Compare",
+    "latest": "Latest",
+    "saveNow": "Save Now",
+    "refreshFailed": "Failed to refresh article"
+}

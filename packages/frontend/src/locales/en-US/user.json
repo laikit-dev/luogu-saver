@@ -1,0 +1,14 @@
+{
+    "title": "User Profile",
+    "notArchived": "This user profile has not been archived yet",
+    "tabs": {
+        "profile": "Profile",
+        "articles": "Archived Articles",
+        "history": "Snapshots"
+    },
+    "stats": {
+        "articles": "Articles",
+        "versions": "Revisions",
+        "profiles": "Snapshots"
+    }
+}

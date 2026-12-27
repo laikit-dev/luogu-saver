@@ -1,0 +1,113 @@
+{
+    "common": {
+        "unknownError": "Unknown error",
+        "notFound": "Resource not found",
+        "internalServerError": "Internal server error"
+    },
+    "rateLimit": {
+        "exceeded": "Too many requests, please try again later"
+    },
+    "auth": {
+        "unauthorized": "Please sign in first",
+        "banned": "Your account has been banned",
+        "permissionDenied": "Permission denied",
+        "invalidFrontendOrigin": "Invalid or disallowed frontend origin",
+        "startLoginFailed": "Failed to start sign-in, please try again later",
+        "missingOAuthState": "Missing or invalid OAuth state",
+        "invalidOAuthState": "OAuth state is invalid or expired",
+        "completeLoginFailed": "Failed to complete sign-in, please try again later",
+        "missingExchangeCode": "Missing or invalid exchange code",
+        "invalidExchangeCode": "Exchange code is invalid or expired",
+        "originMismatch": "Request origin mismatch",
+        "invalidReleaseId": "Invalid release ID"
+    },
+    "admin": {
+        "validUidRequired": "A valid user UID is required",
+        "validRoleRequired": "A valid role is required",
+        "cannotChangeOwnRole": "You cannot change your own role",
+        "registeredUserNotFound": "Registered user not found",
+        "validIdRequired": "A valid ID is required"
+    },
+    "token": {
+        "uidRequired": "UID is required",
+        "movedToOAuth": "Token creation has moved to CP OAuth sign-in",
+        "validUidAndRoleRequired": "A valid UID and role are required"
+    },
+    "article": {
+        "notFound": "Article not found",
+        "deleted": "Article has been deleted",
+        "invalidId": "Invalid article ID",
+        "retrieveFailed": "Failed to retrieve article",
+        "relevantRetrieveFailed": "Failed to retrieve related articles",
+        "historyRetrieveFailed": "Failed to retrieve article history",
+        "recentRetrieveFailed": "Failed to retrieve recent articles",
+        "countRetrieveFailed": "Failed to retrieve article count",
+        "commentsRetrieveFailed": "Failed to retrieve comments",
+        "commentsRefreshFailed": "Failed to dispatch comments refresh"
+    },
+    "paste": {
+        "notFound": "Paste not found",
+        "deleted": "Paste has been deleted",
+        "retrieveFailed": "Failed to retrieve paste",
+        "countRetrieveFailed": "Failed to retrieve paste count"
+    },
+    "user": {
+        "invalidId": "Invalid user ID",
+        "notFound": "User not found",
+        "retrieveFailed": "Failed to retrieve user profile",
+        "profileRefreshFailed": "Failed to dispatch profile refresh",
+        "historySettingsRetrieveFailed": "Failed to retrieve profile snapshot settings",
+        "historySettingsUpdateFailed": "Failed to update profile snapshot settings",
+        "recordingEnabledMustBeBoolean": "recordingEnabled must be a boolean",
+        "historyRetrieveFailed": "Failed to retrieve profile snapshots",
+        "invalidIdOrVersion": "Invalid user ID or snapshot version",
+        "profileVersionNotFound": "Profile snapshot version not found",
+        "profileVersionRetrieveFailed": "Failed to retrieve profile snapshot version"
+    },
+    "archive": {
+        "timelineRetrieveFailed": "Failed to retrieve archive timeline",
+        "statsRetrieveFailed": "Failed to retrieve archive statistics",
+        "articlesRetrieveFailed": "Failed to retrieve author articles",
+        "resolveLinksFailed": "Failed to resolve link metadata"
+    },
+    "plaza": {
+        "recommendationsRetrieveFailed": "Failed to retrieve recommendations",
+        "profileRetrieveFailed": "Failed to retrieve interest profile",
+        "profileClearFailed": "Failed to clear interest profile"
+    },
+    "search": {
+        "articlesFailed": "Failed to search articles"
+    },
+    "censorship": {
+        "notFound": "Censorship record not found"
+    },
+    "notification": {
+        "validIdRequired": "A valid notification ID is required"
+    },
+    "task": {
+        "invalidRequestBody": "Invalid request body",
+        "typeAndPayloadRequired": "Task type and payload are required",
+        "invalidType": "Invalid task type",
+        "createFailed": "Failed to create task",
+        "notFound": "Task not found",
+        "statusRetrieveFailed": "Failed to retrieve task status"
+    },
+    "workflow": {
+        "invalidTemplate": "Invalid workflow template",
+        "invalidFlowDefinition": "Invalid workflow definition",
+        "invalidParameters": "Invalid parameters; expected an object",
+        "templateNameRequired": "Template name is required",
+        "idRequired": "Workflow ID is required",
+        "notFound": "Workflow not found"
+    },
+    "luogu": {
+        "articleNotFound": "Article not found on Luogu",
+        "pasteNotFound": "Paste not found on Luogu",
+        "articleUnauthorized": "Article is private or inaccessible",
+        "pasteUnauthorized": "Paste is private or inaccessible",
+        "accessDenied": "Access denied by upstream",
+        "rateLimited": "Too many requests, please try again later",
+        "articleFetchFailed": "Failed to fetch article from Luogu",
+        "pasteFetchFailed": "Failed to fetch paste from Luogu"
+    }
+}

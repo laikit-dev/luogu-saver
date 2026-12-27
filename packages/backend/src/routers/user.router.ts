@@ -8,6 +8,7 @@ import { logger } from '@/lib/logger';
 import { requiresRole } from '@/middlewares/authorization';
 import { UserRole } from '@/shared/permission';
 import { parseArchiveUid } from '@/utils/archive-query';
+import { backendMsg } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/user' });
 
@@ -22,11 +23,11 @@ function parseUid(raw: string): number | null {
 function parseOwnedUid(ctx: Context): number | null {
     const uid = parseUid(ctx.params.id);
     if (uid === null) {
-        ctx.fail(400, 'Invalid user ID');
+        ctx.fail(400, backendMsg('user.invalidId'));
         return null;
     }
     if (ctx.user.luoguUid !== uid) {
-        ctx.fail(403, 'Permission denied');
+        ctx.fail(403, backendMsg('auth.permissionDenied'));
         return null;
     }
     return uid;
@@ -50,13 +51,13 @@ async function dispatchProfileRefresh(uid: number): Promise<string | null> {
 router.get('/query/:id', async (ctx: Context) => {
     const uid = parseUid(ctx.params.id);
     if (uid === null) {
-        ctx.fail(400, 'Invalid user ID');
+        ctx.fail(400, backendMsg('user.invalidId'));
         return;
     }
     try {
         const user = await UserService.getUserById(uid);
         if (!user) {
-            ctx.fail(404, 'User not found');
+            ctx.fail(404, backendMsg('user.notFound'));
             return;
         }
         const stale = UserService.isProfileStale(user);
@@ -79,19 +80,19 @@ router.get('/query/:id', async (ctx: Context) => {
         });
     } catch (error) {
         logger.error({ error, uid }, 'Failed to retrieve user');
-        ctx.fail(500, 'Failed to retrieve user');
+        ctx.fail(500, backendMsg('user.retrieveFailed'));
     }
 });
 
 router.post('/:id/refresh', async (ctx: Context) => {
     const uid = parseUid(ctx.params.id);
     if (uid === null) {
-        ctx.fail(400, 'Invalid user ID');
+        ctx.fail(400, backendMsg('user.invalidId'));
         return;
     }
     const taskId = await dispatchProfileRefresh(uid);
     if (!taskId) {
-        ctx.fail(500, 'Failed to dispatch profile refresh');
+        ctx.fail(500, backendMsg('user.profileRefreshFailed'));
         return;
     }
     ctx.success({ taskId });
@@ -103,13 +104,13 @@ router.get('/history/:id/settings', requiresRole(UserRole.USER), async (ctx: Con
     try {
         const settings = await UserProfileHistoryService.getSettings(uid);
         if (!settings) {
-            ctx.fail(404, 'User not found');
+            ctx.fail(404, backendMsg('user.notFound'));
             return;
         }
         ctx.success(settings);
     } catch (error) {
         logger.error({ error, uid }, 'Failed to retrieve profile history settings');
-        ctx.fail(500, 'Failed to retrieve profile history settings');
+        ctx.fail(500, backendMsg('user.historySettingsRetrieveFailed'));
     }
 });
 
@@ -118,7 +119,7 @@ router.post('/history/:id/settings', requiresRole(UserRole.USER), async (ctx: Co
     if (uid === null) return;
     const body = ctx.request.body as { recordingEnabled?: unknown } | null | undefined;
     if (!body || typeof body.recordingEnabled !== 'boolean') {
-        ctx.fail(400, 'recordingEnabled must be a boolean');
+        ctx.fail(400, backendMsg('user.recordingEnabledMustBeBoolean'));
         return;
     }
     try {
@@ -127,32 +128,32 @@ router.post('/history/:id/settings', requiresRole(UserRole.USER), async (ctx: Co
             body.recordingEnabled
         );
         if (!settings) {
-            ctx.fail(404, 'User not found');
+            ctx.fail(404, backendMsg('user.notFound'));
             return;
         }
         ctx.success(settings);
     } catch (error) {
         logger.error({ error, uid }, 'Failed to update profile history settings');
-        ctx.fail(500, 'Failed to update profile history settings');
+        ctx.fail(500, backendMsg('user.historySettingsUpdateFailed'));
     }
 });
 
 router.get('/history/:id', async (ctx: Context) => {
     const uid = parseUid(ctx.params.id);
     if (uid === null) {
-        ctx.fail(400, 'Invalid user ID');
+        ctx.fail(400, backendMsg('user.invalidId'));
         return;
     }
     try {
         const history = await UserProfileHistoryService.listVersions(uid);
         if (!history) {
-            ctx.fail(404, 'User not found');
+            ctx.fail(404, backendMsg('user.notFound'));
             return;
         }
         ctx.success(history);
     } catch (error) {
         logger.error({ error, uid }, 'Failed to retrieve profile history');
-        ctx.fail(500, 'Failed to retrieve profile history');
+        ctx.fail(500, backendMsg('user.historyRetrieveFailed'));
     }
 });
 
@@ -160,19 +161,19 @@ router.get('/history/:id/:version', async (ctx: Context) => {
     const uid = parseUid(ctx.params.id);
     const version = parseUid(ctx.params.version);
     if (uid === null || version === null) {
-        ctx.fail(400, 'Invalid user ID or profile version');
+        ctx.fail(400, backendMsg('user.invalidIdOrVersion'));
         return;
     }
     try {
         const history = await UserProfileHistoryService.getVersion(uid, version);
         if (!history) {
-            ctx.fail(404, 'Profile version not found');
+            ctx.fail(404, backendMsg('user.profileVersionNotFound'));
             return;
         }
         ctx.success(history);
     } catch (error) {
         logger.error({ error, uid, version }, 'Failed to retrieve profile version');
-        ctx.fail(500, 'Failed to retrieve profile version');
+        ctx.fail(500, backendMsg('user.profileVersionRetrieveFailed'));
     }
 });
 

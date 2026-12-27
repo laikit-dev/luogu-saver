@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
 import { isCancel } from 'axios';
 import {
-    dateZhCN,
     NAlert,
     NButton,
     NConfigProvider,
@@ -41,7 +41,8 @@ import { searchArticles, type ArticleSearchHit, type ArticleSearchSort } from '@
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { formatDate } from '@/utils/render.ts';
 import { getCategoryTagStyle } from '@/utils/article.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
+import { useLocale } from '@/composables/useLocale.ts';
 import {
     composeSearchQuery,
     DEFAULT_SEARCH_LIMIT,
@@ -60,6 +61,8 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+const { t } = useI18n();
+const { naiveDateLocale } = useLocale();
 
 const query = ref('');
 const categories = ref<number[]>([]);
@@ -261,7 +264,7 @@ async function loadSearch() {
 
         if (response.code !== 200) {
             clearResults();
-            error.value = response.message || '搜索失败';
+            error.value = resolveBackendMessage(response, '搜索失败');
             return;
         }
 
@@ -380,7 +383,7 @@ onUnmounted(() => {
 
 <template>
     <div class="search-page">
-        <CardTitle title="搜索" :icon="Search" class="search-header" />
+        <CardTitle :title="t('search.title')" :icon="Search" class="search-header" />
 
         <Card class="search-controls">
             <div class="search-main-row">
@@ -388,8 +391,8 @@ onUnmounted(() => {
                     v-model:value="query"
                     class="search-keyword-input"
                     clearable
-                    aria-label="搜索关键词"
-                    placeholder="搜索标题、摘要、正文、作者名或标签（支持 uid:123456）"
+                    :aria-label="t('search.title')"
+                    :placeholder="t('search.placeholder')"
                     @keydown.enter="handleSearch"
                     @clear="handleSearch"
                 >
@@ -419,7 +422,7 @@ onUnmounted(() => {
                     <template #icon>
                         <n-icon :component="Search" />
                     </template>
-                    搜索
+                    {{ t('search.submit') }}
                 </n-button>
             </div>
 
@@ -527,7 +530,7 @@ onUnmounted(() => {
                     <div class="advanced-panel" role="region" aria-label="高级筛选条件">
                         <div class="advanced-field advanced-date">
                             <label class="advanced-label">更新时间</label>
-                            <n-config-provider abstract :date-locale="dateZhCN">
+                            <n-config-provider abstract :date-locale="naiveDateLocale">
                                 <n-date-picker
                                     v-model:value="updatedRange"
                                     type="daterange"
@@ -698,7 +701,9 @@ onUnmounted(() => {
         <n-alert v-if="error" type="error" class="search-error">
             {{ error }}
             <div class="search-error-actions">
-                <n-button :disabled="loading" @click="loadSearch">重试</n-button>
+                <n-button :disabled="loading" @click="loadSearch">{{
+                    t('common.actions.retry')
+                }}</n-button>
             </div>
         </n-alert>
 

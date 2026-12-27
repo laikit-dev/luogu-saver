@@ -1,0 +1,14 @@
+{
+    "title": "用户主页",
+    "notArchived": "该用户主页尚未收录",
+    "tabs": {
+        "profile": "个人主页",
+        "articles": "归档文章",
+        "history": "历史快照"
+    },
+    "stats": {
+        "articles": "文章",
+        "versions": "修订",
+        "profiles": "快照"
+    }
+}

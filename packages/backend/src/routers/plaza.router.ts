@@ -7,6 +7,7 @@ import { RecommendationService } from '@/services/recommendation.service';
 import { createDisabledInterestProfile } from '@/services/recommendation-profile';
 import { getConsentedDeviceId, resolveRecommendationSubject } from '@/middlewares/tracking';
 import { logger } from '@/lib/logger';
+import { backendMsg } from '@/shared/message-keys';
 
 const MAX_EXCLUDED_ARTICLES = 200;
 
@@ -56,7 +57,7 @@ router.get('/get', async (ctx: Context) => {
         );
     } catch (error) {
         logger.error({ error }, 'Failed to retrieve recommendations');
-        ctx.fail(500, 'Failed to retrieve recommendations');
+        ctx.fail(500, backendMsg('plaza.recommendationsRetrieveFailed'));
     }
 });
 
@@ -74,7 +75,7 @@ router.get('/profile', async (ctx: Context) => {
         ctx.success(await RecommendationService.getInterestProfileSummary(subject));
     } catch (error) {
         logger.error({ error }, 'Failed to retrieve interest profile');
-        ctx.fail(500, 'Failed to retrieve interest profile');
+        ctx.fail(500, backendMsg('plaza.profileRetrieveFailed'));
     }
 });
 
@@ -93,7 +94,7 @@ router.delete('/profile', async (ctx: Context) => {
         ctx.success({ cleared: true });
     } catch (error) {
         logger.error({ error }, 'Failed to clear interest profile');
-        ctx.fail(500, 'Failed to clear interest profile');
+        ctx.fail(500, backendMsg('plaza.profileClearFailed'));
     }
 });
 

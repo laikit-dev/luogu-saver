@@ -1,0 +1,10 @@
+{
+    "title": "Judgement Log",
+    "subtitle": "Browse archived Luogu user permission changes and judgement records",
+    "status": {
+        "record": "Permission Record",
+        "change": "Permission Changed",
+        "revoked": "Permission Revoked",
+        "added": "Permission Granted"
+    }
+}

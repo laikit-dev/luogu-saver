@@ -20,6 +20,7 @@ import {
     setHotResponseJson
 } from '@/utils/lru-cache';
 import { clampInt } from '@/utils/number';
+import { backendMsg } from '@/shared/message-keys';
 
 const RECENT_ARTICLES_HOT_CACHE_TTL_MS = 10_000;
 
@@ -32,17 +33,17 @@ async function getViewableArticle(
     // serving the cached article body so soft-deleted articles can never leak via stale cache.
     const meta = await ArticleService.getArticleAccessMeta(articleId);
     if (!meta) {
-        ctx.fail(404, 'Article not found');
+        ctx.fail(404, backendMsg('article.notFound'));
         return null;
     }
     if (meta.deleted && !(allowDeletedForAdmin && hasRole(ctx.user?.role, UserRole.MODERATOR))) {
-        ctx.fail(403, meta.deleteReason || 'Article has been deleted');
+        ctx.fail(403, meta.deleteReason || backendMsg('article.deleted'));
         return null;
     }
 
     const article = await ArticleService.getArticleById(articleId);
     if (!article) {
-        ctx.fail(404, 'Article not found');
+        ctx.fail(404, backendMsg('article.notFound'));
         return null;
     }
     article.deleted = meta.deleted;
@@ -57,11 +58,11 @@ async function getViewableArticleMeta(
 ): Promise<ArticleAccessMeta | null> {
     const article = await ArticleService.getArticleAccessMeta(articleId);
     if (!article) {
-        ctx.fail(404, 'Article not found');
+        ctx.fail(404, backendMsg('article.notFound'));
         return null;
     }
     if (article.deleted) {
-        ctx.fail(403, article.deleteReason || 'Article has been deleted');
+        ctx.fail(403, article.deleteReason || backendMsg('article.deleted'));
         return null;
     }
     return article;
@@ -94,7 +95,7 @@ router.get('/query/:id', async (ctx: Context) => {
         ctx.success(article);
     } catch (error) {
         logger.error({ error, articleId: ctx.params.id }, 'Failed to retrieve article');
-        ctx.fail(500, 'Failed to retrieve article');
+        ctx.fail(500, backendMsg('article.retrieveFailed'));
     }
 });
 
@@ -108,7 +109,7 @@ router.get('/relevant/:id', async (ctx: Context) => {
         );
     } catch (error) {
         logger.error({ error, articleId: ctx.params.id }, 'Failed to retrieve relevant articles');
-        ctx.fail(500, 'Failed to retrieve relevant articles');
+        ctx.fail(500, backendMsg('article.relevantRetrieveFailed'));
     }
 });
 
@@ -120,7 +121,7 @@ router.get('/history/:id', async (ctx: Context) => {
         ctx.success(history);
     } catch (error) {
         logger.error({ error, articleId: ctx.params.id }, 'Failed to retrieve article history');
-        ctx.fail(500, 'Failed to retrieve article history');
+        ctx.fail(500, backendMsg('article.historyRetrieveFailed'));
     }
 });
 
@@ -158,7 +159,7 @@ router.get('/recent', async (ctx: Context) => {
         ctx.success(sanitizedArticles);
     } catch (error) {
         logger.error({ error }, 'Failed to retrieve recent articles');
-        ctx.fail(500, 'Failed to retrieve recent articles');
+        ctx.fail(500, backendMsg('article.recentRetrieveFailed'));
     }
 });
 
@@ -168,14 +169,14 @@ router.get('/count', async (ctx: Context) => {
         ctx.success({ count });
     } catch (error) {
         logger.error({ error }, 'Failed to retrieve article count');
-        ctx.fail(500, 'Failed to retrieve article count');
+        ctx.fail(500, backendMsg('article.countRetrieveFailed'));
     }
 });
 
 router.get('/comments/:id', async (ctx: Context) => {
     const lid = ctx.params.id;
     if (!/^[A-Za-z0-9]{1,8}$/.test(lid)) {
-        ctx.fail(400, 'Invalid article ID');
+        ctx.fail(400, backendMsg('article.invalidId'));
         return;
     }
 
@@ -219,14 +220,14 @@ router.get('/comments/:id', async (ctx: Context) => {
         });
     } catch (error) {
         logger.error({ error, lid }, 'Failed to retrieve comments');
-        ctx.fail(500, 'Failed to retrieve comments');
+        ctx.fail(500, backendMsg('article.commentsRetrieveFailed'));
     }
 });
 
 router.post('/comments/:id/refresh', async (ctx: Context) => {
     const lid = ctx.params.id;
     if (!/^[A-Za-z0-9]{1,8}$/.test(lid)) {
-        ctx.fail(400, 'Invalid article ID');
+        ctx.fail(400, backendMsg('article.invalidId'));
         return;
     }
     try {
@@ -234,13 +235,13 @@ router.post('/comments/:id/refresh', async (ctx: Context) => {
 
         const taskId = await dispatchCommentsRefresh(lid);
         if (!taskId) {
-            ctx.fail(500, 'Failed to dispatch comments refresh');
+            ctx.fail(500, backendMsg('article.commentsRefreshFailed'));
             return;
         }
         ctx.success({ taskId });
     } catch (error) {
         logger.error({ error, lid }, 'Failed to refresh comments');
-        ctx.fail(500, 'Failed to dispatch comments refresh');
+        ctx.fail(500, backendMsg('article.commentsRefreshFailed'));
     }
 });
 

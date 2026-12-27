@@ -17,6 +17,7 @@ import {
 } from '@/utils/enhanced-links-dom';
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useAutoPangu } from '@/composables/useAutoPangu';
+import { useLocale } from '@/composables/useLocale';
 import {
     isPlainLeftClick,
     openLuoguContentLink,
@@ -44,6 +45,7 @@ const router = useRouter();
 const message = useMessage();
 const reducedMotion = useReducedMotion();
 const { autoPanguEnabled } = useAutoPangu();
+const { effectiveLocale } = useLocale();
 const { mode: luoguLinkOpenMode } = useLuoguLinkOpenPreference();
 const { lightShikiTheme, darkShikiTheme } = useCodeTheme();
 const contentRef = ref<HTMLElement | null>(null);
@@ -231,7 +233,7 @@ const postProcessDom = async (version: number) => {
     if (archivePaths.length > 0) {
         scheduleLuoguImageArchive(archivePaths);
     }
-    if (autoPanguEnabled.value) {
+    if (autoPanguEnabled.value && effectiveLocale.value.startsWith('zh')) {
         applyPanguToElement(root);
     }
     emit('rendered', extractTocFromElement(root));
@@ -335,7 +337,10 @@ const reapplyDomPostProcessing = async () => {
 };
 
 watch([() => props.content, lightShikiTheme, darkShikiTheme], () => void renderContent());
-watch([() => props.headingOffset, autoPanguEnabled], () => void reapplyDomPostProcessing());
+watch(
+    [() => props.headingOffset, autoPanguEnabled, effectiveLocale],
+    () => void reapplyDomPostProcessing()
+);
 watch(luoguLinkOpenMode, nextMode => {
     if (contentRef.value) {
         syncLuoguContentLinkTargets(contentRef.value, nextMode);

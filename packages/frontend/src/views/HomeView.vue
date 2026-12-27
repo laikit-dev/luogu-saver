@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { NButton, NEmpty, NIcon, NInput, NStatistic } from 'naive-ui';
 import { ArrowRight, Clipboard, Megaphone, Newspaper, Search } from 'lucide-vue-next';
@@ -25,6 +26,7 @@ const searchText = ref('');
 
 const themeVars = inject(uiThemeKey)!;
 const router = useRouter();
+const { t } = useI18n();
 const reducedMotion = useReducedMotion();
 const activeCountFrames = new Set<number>();
 
@@ -191,7 +193,7 @@ function handleSearch() {
                         :component="LuoguLogo"
                         :color="themeVars.primaryColor"
                     />
-                    <h1>洛谷保存站</h1>
+                    <h1>{{ t('home.title') }}</h1>
                 </div>
             </div>
 
@@ -200,8 +202,8 @@ function handleSearch() {
                 class="home-search ui-stagger-item"
                 :style="{ '--stagger-index': 1 }"
                 size="large"
-                aria-label="搜索"
-                placeholder="输入链接、文章 ID、关键词或用户名"
+                :aria-label="t('nav.sidebar.search')"
+                :placeholder="t('home.searchPlaceholder')"
                 @keydown.enter="handleSearch"
             >
                 <template #prefix>
@@ -212,7 +214,7 @@ function handleSearch() {
                         type="primary"
                         size="small"
                         class="home-search-button"
-                        aria-label="搜索"
+                        :aria-label="t('nav.sidebar.search')"
                         @click="handleSearch"
                     >
                         <template #icon>
@@ -267,7 +269,10 @@ function handleSearch() {
                                     :color="themeVars.primaryColor"
                                 />
                             </span>
-                            <n-statistic label="文章总数" :value="articleCount ?? '—'" />
+                            <n-statistic
+                                :label="t('home.stats.articles')"
+                                :value="articleCount ?? '—'"
+                            />
                         </div>
                     </Card>
                     <Card class="stat-card ui-stagger-item" :style="{ '--stagger-index': 4 }">
@@ -279,7 +284,10 @@ function handleSearch() {
                                     :color="themeVars.primaryColor"
                                 />
                             </span>
-                            <n-statistic label="剪贴板总数" :value="pasteCount ?? '—'" />
+                            <n-statistic
+                                :label="t('home.stats.pastes')"
+                                :value="pasteCount ?? '—'"
+                            />
                         </div>
                     </Card>
                 </div>

@@ -1,0 +1,13 @@
+{
+    "title": "洛谷保存站",
+    "subtitle": "归档并检索洛谷专栏文章、题解、剪贴板与陶片放逐记录",
+    "recentArticles": "近期归档文章",
+    "quickSave": "快速保存",
+    "saveArticle": "保存文章",
+    "savePaste": "保存剪贴板",
+    "searchPlaceholder": "搜索文章、题解或剪贴板...",
+    "stats": {
+        "articles": "已归档文章",
+        "pastes": "已归档剪贴板"
+    }
+}

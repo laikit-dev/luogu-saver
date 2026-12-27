@@ -29,7 +29,7 @@ import {
     type WorkflowTaskNode
 } from '@/api/workflow';
 import { formatDate } from '@/utils/render';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { markStarPromptEligible } from '@/composables/useStarPrompt.ts';
 
 type TaskLayer = {
@@ -164,8 +164,8 @@ async function loadWorkflow(showSpinner = false) {
         if (response.code !== 200 || !response.data) {
             errorMessage.value =
                 response.code === 404
-                    ? '工作流不存在或已被清理'
-                    : response.message || '工作流加载失败';
+                    ? resolveBackendMessage(response, '工作流不存在或已被清理')
+                    : resolveBackendMessage(response, '工作流加载失败');
             workflow.value = null;
             return;
         }
@@ -413,7 +413,7 @@ onUnmounted(() => {
                                     v-if="task.status === 'failed' && task.info"
                                     class="node-error"
                                 >
-                                    {{ task.info }}
+                                    {{ resolveBackendMessage(task, task.info) }}
                                 </div>
 
                                 <n-tooltip trigger="hover">
@@ -424,7 +424,9 @@ onUnmounted(() => {
                                     </template>
                                     <div class="tooltip-content">
                                         <div v-if="task.taskId">{{ task.taskId }}</div>
-                                        <div v-if="task.info">{{ task.info }}</div>
+                                        <div v-if="task.info">
+                                            {{ resolveBackendMessage(task, task.info) }}
+                                        </div>
                                     </div>
                                 </n-tooltip>
                             </article>

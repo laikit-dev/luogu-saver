@@ -5,6 +5,7 @@ import { AuthService, type StoredOAuthState } from '@/services/auth.service';
 import { RegisteredUserService } from '@/services/registered-user.service';
 import { normalizeUserRole } from '@/shared/permission';
 import { logger } from '@/lib/logger';
+import { backendMsg } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/auth' });
 
@@ -26,7 +27,7 @@ function getFrontendCallbackUrl(
 router.get('/cp/login', async (ctx: Context) => {
     const frontendOrigin = ctx.query.frontendOrigin;
     if (!AuthService.isAllowedFrontendOrigin(frontendOrigin)) {
-        ctx.fail(400, 'Invalid or disallowed frontend origin');
+        ctx.fail(400, backendMsg('auth.invalidFrontendOrigin'));
         return;
     }
 
@@ -34,14 +35,14 @@ router.get('/cp/login', async (ctx: Context) => {
         ctx.redirect(await AuthService.createAuthorizationUrl(ctx.query.redirect, frontendOrigin));
     } catch (error) {
         logger.error({ error }, 'Failed to create CP OAuth authorization URL');
-        ctx.fail(500, error instanceof Error ? error.message : 'Failed to start CP OAuth login');
+        ctx.fail(500, error instanceof Error ? error.message : backendMsg('auth.startLoginFailed'));
     }
 });
 
 router.get('/cp/callback', async (ctx: Context) => {
     const state = ctx.query.state;
     if (typeof state !== 'string' || !state) {
-        ctx.fail(400, 'Missing or invalid OAuth state');
+        ctx.fail(400, backendMsg('auth.missingOAuthState'));
         return;
     }
 
@@ -50,12 +51,12 @@ router.get('/cp/callback', async (ctx: Context) => {
         storedState = await AuthService.consumeState(state);
     } catch (error) {
         logger.error({ error }, 'Failed to consume CP OAuth state');
-        ctx.fail(500, 'Failed to complete CP OAuth login');
+        ctx.fail(500, backendMsg('auth.completeLoginFailed'));
         return;
     }
 
     if (!storedState) {
-        ctx.fail(400, 'Invalid or expired OAuth state');
+        ctx.fail(400, backendMsg('auth.invalidOAuthState'));
         return;
     }
 
@@ -120,7 +121,7 @@ router.post('/cp/exchange', async (ctx: Context) => {
     const body = (ctx.request.body || {}) as { code?: unknown };
     const code = typeof body.code === 'string' ? body.code.trim() : '';
     if (!code) {
-        ctx.fail(400, 'Missing or invalid exchange code');
+        ctx.fail(400, backendMsg('auth.missingExchangeCode'));
         return;
     }
 
@@ -129,18 +130,18 @@ router.post('/cp/exchange', async (ctx: Context) => {
         stored = await AuthService.consumeExchangeCode(code);
     } catch (error) {
         logger.error({ error }, 'Failed to consume CP OAuth exchange code');
-        ctx.fail(500, 'Failed to complete CP OAuth login');
+        ctx.fail(500, backendMsg('auth.completeLoginFailed'));
         return;
     }
 
     if (!stored) {
-        ctx.fail(400, 'Invalid or expired exchange code');
+        ctx.fail(400, backendMsg('auth.invalidExchangeCode'));
         return;
     }
 
     const requestOrigin = ctx.headers.origin;
     if (typeof requestOrigin === 'string' && requestOrigin !== stored.frontendOrigin) {
-        ctx.fail(403, 'Origin mismatch');
+        ctx.fail(403, backendMsg('auth.originMismatch'));
         return;
     }
     const registeredUser = await RegisteredUserService.getById(stored.uid);
@@ -154,7 +155,7 @@ router.post('/cp/exchange', async (ctx: Context) => {
 
 router.get('/me', async (ctx: Context) => {
     if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
+        ctx.fail(401, backendMsg('auth.unauthorized'));
         return;
     }
 
@@ -168,7 +169,7 @@ router.get('/me', async (ctx: Context) => {
 
 router.post('/logout', async (ctx: Context) => {
     if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
+        ctx.fail(401, backendMsg('auth.unauthorized'));
         return;
     }
 
@@ -178,14 +179,14 @@ router.post('/logout', async (ctx: Context) => {
 
 router.post('/whats-new/dismiss', async (ctx: Context) => {
     if (!ctx.user || ctx.user.id === undefined) {
-        ctx.fail(401, 'Unauthorized');
+        ctx.fail(401, backendMsg('auth.unauthorized'));
         return;
     }
 
     const body = (ctx.request.body || {}) as { releaseId?: unknown };
     const releaseId = typeof body.releaseId === 'string' ? body.releaseId.trim() : '';
     if (!releaseId || releaseId.length > 64) {
-        ctx.fail(400, 'Invalid releaseId');
+        ctx.fail(400, backendMsg('auth.invalidReleaseId'));
         return;
     }
 

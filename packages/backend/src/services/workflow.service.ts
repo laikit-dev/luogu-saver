@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { isDuplicateKeyError } from '@/utils/db-errors';
 import { getRandomString } from '@/utils/string';
 import { sanitizePublicTaskResult } from '@/utils/task-result-sanitizer';
+import { resolveBackendMessageKey } from '@/shared/message-keys';
 
 type WorkflowCreateOptions = {
     priority?: number;
@@ -199,6 +200,8 @@ export class WorkflowService {
         const tasks = (workflow.definition as WorkflowDefinition).tasks.map(taskDef => {
             const task = taskByName.get(taskDef.name);
             const fathers = taskDef.fathers || [];
+            const info = task ? this.formatTaskInfo(task) : null;
+            const resolvedInfo = resolveBackendMessageKey(info);
             return {
                 taskId: task?.id || null,
                 taskName: taskDef.name,
@@ -213,7 +216,13 @@ export class WorkflowService {
                 ),
                 track: taskDef.track === true,
                 report: taskDef.report === true,
-                info: task ? this.formatTaskInfo(task) : null
+                info,
+                ...(resolvedInfo
+                    ? {
+                          infoKey: resolvedInfo.key,
+                          ...(resolvedInfo.params ? { infoParams: resolvedInfo.params } : {})
+                      }
+                    : {})
             };
         });
 

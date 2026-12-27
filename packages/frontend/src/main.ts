@@ -9,6 +9,8 @@ import { initMotionPreference } from './composables/useMotionPreference.ts';
 import { initReadingFont } from './composables/useReadingFont.ts';
 import { initSurfaceStyle } from './composables/useSurfaceStyle.ts';
 import { initGrayscaleMode } from './composables/useGrayscaleMode.ts';
+import { initLocale } from './composables/useLocale.ts';
+import { i18n } from './i18n';
 
 import router from './routers';
 import { installCdnFallbackHandlers } from './utils/cdn-fallback.ts';
@@ -55,10 +57,12 @@ initMotionPreference();
 initReadingFont();
 initSurfaceStyle();
 initGrayscaleMode();
+initLocale();
 prefetchInitialContentRoute();
 installCdnFallbackHandlers(router);
 
 const app = createApp(App);
+app.use(i18n);
 app.use(router);
 app.mount('#app');
 delete document.documentElement.dataset.bootTheme;

@@ -5,6 +5,7 @@ const router = new Router<DefaultState, Context>({ prefix: '/censorship' });
 
 import { CensorshipService } from '@/services/censorship.service';
 import { CensorTarget } from '@/shared/task';
+import { backendMsg } from '@/shared/message-keys';
 
 router.get('/query/:type/:id', async (ctx: Context) => {
     const { type, id } = ctx.params;
@@ -15,7 +16,7 @@ router.get('/query/:type/:id', async (ctx: Context) => {
     }
     const censorships = await CensorshipService.getLatestCensorshipByTypeAndId(type, id);
     if (!censorships) {
-        ctx.fail(404, 'Censorship not found');
+        ctx.fail(404, backendMsg('censorship.notFound'));
         return;
     }
 

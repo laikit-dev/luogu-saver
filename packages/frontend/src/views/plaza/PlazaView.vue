@@ -19,6 +19,7 @@ import {
     ChevronRight
 } from 'lucide-vue-next';
 import { RouterLink, useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
 
 import {
     getInterestProfile,
@@ -43,10 +44,11 @@ import {
     getTagStyle
 } from '@/utils/article.ts';
 import { formatDate } from '@/utils/render.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { trackingAllowed } from '@/utils/tracking-consent.ts';
 
 const router = useRouter();
+const { t } = useI18n();
 const reducedMotion = useReducedMotion();
 const { surfaceStyle } = useSurfaceStyle();
 const isFlat = computed(() => surfaceStyle.value === 'flat');
@@ -135,7 +137,7 @@ const loadMore = async () => {
         const response = await getRecommendations(excludedArticleIds);
         if (id !== requestId) return;
         if (response.code !== 200) {
-            error.value = response.message || '推荐文章加载失败';
+            error.value = resolveBackendMessage(response, '推荐文章加载失败');
             return;
         }
 
@@ -265,13 +267,13 @@ onUnmounted(() => {
 
 <template>
     <div class="plaza-page" :class="{ 'is-flat': isFlat }">
-        <CardTitle title="文章广场" :icon="Globe2" class="feed-header">
+        <CardTitle :title="t('plaza.title')" :icon="Globe2" class="feed-header">
             <template #extra>
                 <n-button size="small" secondary @click="openProfileDrawer">
                     <template #icon>
                         <n-icon :component="Sparkles" />
                     </template>
-                    我的兴趣画像
+                    {{ t('plaza.interestProfile') }}
                 </n-button>
             </template>
         </CardTitle>
@@ -447,12 +449,12 @@ onUnmounted(() => {
             <n-alert v-else-if="error" type="error" class="error-state">
                 {{ error }}
                 <div class="error-actions">
-                    <n-button @click="loadMore">重试</n-button>
+                    <n-button @click="loadMore">{{ t('common.actions.retry') }}</n-button>
                 </div>
             </n-alert>
 
             <n-empty v-else-if="noMore && articles.length" description="已经到底了" />
-            <n-empty v-else-if="noMore" description="暂无推荐文章" />
+            <n-empty v-else-if="noMore" :description="t('plaza.empty')" />
         </div>
 
         <InterestProfileDrawer

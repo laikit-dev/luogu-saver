@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, inject, reactive, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { NBadge, NIcon, NPopover, NSpin, NTooltip, useDialog, useMessage } from 'naive-ui';
 import {
@@ -45,7 +46,7 @@ import { refreshUserProfile } from '@/api/user';
 import { setPendingProfileSyncTask } from '@/composables/useProfileSyncTask.ts';
 import { useWhatsNew } from '@/composables/useWhatsNew.ts';
 import { uiThemeModeKey, type UiThemeMode } from '@/styles/theme/themeKeys.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 
 const props = withDefaults(
     defineProps<{
@@ -79,6 +80,33 @@ const route = useRoute();
 const router = useRouter();
 const dialog = useDialog();
 const message = useMessage();
+const { t } = useI18n();
+
+const NAV_GROUP_LABEL_KEYS: Record<string, string> = {
+    browse: 'nav.sidebar.sections.browse',
+    community: 'nav.sidebar.sections.community',
+    tools: 'nav.sidebar.sections.tools',
+    system: 'nav.sidebar.sections.system'
+};
+
+const NAV_ITEM_LABEL_KEYS: Record<string, string> = {
+    home: 'nav.sidebar.home',
+    search: 'nav.sidebar.search',
+    plaza: 'nav.sidebar.plaza',
+    judgement: 'nav.sidebar.judgement',
+    statistic: 'nav.sidebar.statistic',
+    'solution-formatter': 'nav.sidebar.solutionFixer'
+};
+
+function getNavGroupLabel(key: string, fallback: string): string {
+    const i18nKey = NAV_GROUP_LABEL_KEYS[key];
+    return i18nKey ? t(i18nKey) : fallback;
+}
+
+function getNavItemLabel(key: string, fallback: string): string {
+    const i18nKey = NAV_ITEM_LABEL_KEYS[key];
+    return i18nKey ? t(i18nKey) : fallback;
+}
 const uiThemeMode = inject(uiThemeModeKey, null);
 const syncingProfile = ref(false);
 const { isEntryVisible, hasUnreadRelease, hasUnreadAreaEntry } = useWhatsNew();
@@ -221,7 +249,7 @@ async function handleSyncProfile() {
     try {
         const res = await refreshUserProfile(luoguUid);
         if (res.code !== 200 || !res.data?.taskId) {
-            throw new Error(res.message || '个人主页同步提交失败');
+            throw new Error(resolveBackendMessage(res, '个人主页同步提交失败'));
         }
         setPendingProfileSyncTask(Number(luoguUid), res.data.taskId);
         accountPopoverOpen.value = false;
@@ -271,11 +299,11 @@ function handleLogoutClick() {
                 @click="emit('navigate')"
             >
                 <n-icon class="brand-logo" :component="LuoguLogo" />
-                <span v-if="!collapsed" class="brand-text">洛谷保存站</span>
+                <span v-if="!collapsed" class="brand-text">{{ t('common.siteName') }}</span>
             </router-link>
             <div v-else class="brand-lockup">
                 <n-icon class="brand-logo" :component="LuoguLogo" />
-                <span v-if="!collapsed" class="brand-text">洛谷保存站</span>
+                <span v-if="!collapsed" class="brand-text">{{ t('common.siteName') }}</span>
             </div>
 
             <n-tooltip v-if="mode === 'desktop' && !collapsed" placement="right">
@@ -283,13 +311,13 @@ function handleLogoutClick() {
                     <button
                         type="button"
                         class="header-icon-btn"
-                        aria-label="收起侧边栏"
+                        :aria-label="t('nav.sidebar.collapse')"
                         @click="emit('toggle-collapse')"
                     >
                         <n-icon :size="18" :component="PanelLeftClose" />
                     </button>
                 </template>
-                收起侧边栏 ([)
+                {{ t('nav.sidebar.collapse') }} ([)
             </n-tooltip>
 
             <button
@@ -310,13 +338,13 @@ function handleLogoutClick() {
                     <button
                         type="button"
                         class="rail-control-btn"
-                        aria-label="展开侧边栏"
+                        :aria-label="t('nav.sidebar.expand')"
                         @click="emit('toggle-collapse')"
                     >
                         <n-icon :size="18" :component="PanelLeftOpen" />
                     </button>
                 </template>
-                展开侧边栏 ([)
+                {{ t('nav.sidebar.expand') }} ([)
             </n-tooltip>
         </div>
 
@@ -327,7 +355,9 @@ function handleLogoutClick() {
                 :key="group.key"
                 class="nav-group"
             >
-                <div v-if="!collapsed" class="nav-group-label">{{ group.label }}</div>
+                <div v-if="!collapsed" class="nav-group-label">
+                    {{ getNavGroupLabel(group.key, group.label) }}
+                </div>
                 <div
                     v-else-if="groupIndex > 0"
                     class="rail-divider"
@@ -499,13 +529,15 @@ function handleLogoutClick() {
                                     rel="noopener noreferrer"
                                     class="nav-link"
                                     :aria-label="
-                                        collapsed ? `${item.label}（站外链接）` : undefined
+                                        collapsed
+                                            ? `${getNavItemLabel(item.key, item.label)}（站外链接）`
+                                            : undefined
                                     "
                                     @click="handleExternalClick()"
                                 >
                                     <n-icon :size="18" :component="item.icon" class="nav-icon" />
                                     <span v-if="!collapsed" class="nav-label">{{
-                                        item.label
+                                        getNavItemLabel(item.key, item.label)
                                     }}</span>
                                     <n-icon
                                         v-if="!collapsed && item.external"
@@ -515,7 +547,7 @@ function handleLogoutClick() {
                                     />
                                 </a>
                             </template>
-                            {{ item.label }}（站外）
+                            {{ getNavItemLabel(item.key, item.label) }}（站外）
                         </n-tooltip>
 
                         <!-- Internal Route Leaf -->
@@ -525,13 +557,17 @@ function handleLogoutClick() {
                                     :to="item.to"
                                     class="nav-link"
                                     :class="{ 'is-active': isLeafActive(item) }"
-                                    :aria-label="collapsed ? item.label : undefined"
+                                    :aria-label="
+                                        collapsed
+                                            ? getNavItemLabel(item.key, item.label)
+                                            : undefined
+                                    "
                                     :aria-current="isLeafActive(item) ? 'page' : undefined"
                                     @click="emit('navigate')"
                                 >
                                     <n-icon :size="18" :component="item.icon" class="nav-icon" />
                                     <span v-if="!collapsed" class="nav-label">{{
-                                        item.label
+                                        getNavItemLabel(item.key, item.label)
                                     }}</span>
                                     <kbd
                                         v-if="!collapsed && mode === 'desktop' && item.shortcut"
@@ -542,7 +578,11 @@ function handleLogoutClick() {
                                     </kbd>
                                 </router-link>
                             </template>
-                            {{ item.shortcut ? `${item.label} (${item.shortcut})` : item.label }}
+                            {{
+                                item.shortcut
+                                    ? `${getNavItemLabel(item.key, item.label)} (${item.shortcut})`
+                                    : getNavItemLabel(item.key, item.label)
+                            }}
                         </n-tooltip>
                     </li>
                 </ul>
@@ -566,7 +606,9 @@ function handleLogoutClick() {
                             :component="Sparkles"
                             class="utility-icon"
                         />
-                        <span v-if="!collapsed" class="utility-label">更新速览</span>
+                        <span v-if="!collapsed" class="utility-label">{{
+                            t('nav.sidebar.whatsNew')
+                        }}</span>
                         <span
                             v-if="hasUnreadRelease"
                             class="utility-new-dot"
@@ -608,7 +650,9 @@ function handleLogoutClick() {
                             </n-badge>
                             <template v-else>
                                 <n-icon :size="15" :component="Bell" class="utility-icon" />
-                                <span class="utility-label">通知</span>
+                                <span class="utility-label">{{
+                                    t('nav.sidebar.notifications')
+                                }}</span>
                                 <span
                                     v-if="unreadNotificationCount > 0"
                                     class="utility-badge"
@@ -643,7 +687,9 @@ function handleLogoutClick() {
                                 :component="Palette"
                                 class="utility-icon"
                             />
-                            <span v-if="!collapsed" class="utility-label">主题</span>
+                            <span v-if="!collapsed" class="utility-label">{{
+                                t('nav.sidebar.theme')
+                            }}</span>
                             <span
                                 v-if="hasThemeUpdates"
                                 class="utility-new-dot"
@@ -675,7 +721,9 @@ function handleLogoutClick() {
                                 :component="Settings"
                                 class="utility-icon"
                             />
-                            <span v-if="!collapsed" class="utility-label">设置</span>
+                            <span v-if="!collapsed" class="utility-label">{{
+                                t('nav.sidebar.settings')
+                            }}</span>
                             <span
                                 v-if="hasSettingsUpdates"
                                 class="utility-new-dot"
@@ -701,7 +749,9 @@ function handleLogoutClick() {
                                 :component="Info"
                                 class="utility-icon"
                             />
-                            <span v-if="!collapsed" class="utility-label">关于</span>
+                            <span v-if="!collapsed" class="utility-label">{{
+                                t('nav.sidebar.about')
+                            }}</span>
                         </router-link>
                     </template>
                     关于
@@ -896,7 +946,7 @@ function handleLogoutClick() {
                             @click="handleAccountNavigate"
                         >
                             <n-icon :size="16" :component="ShieldCheck" class="nav-icon" />
-                            <span>管理后台</span>
+                            <span>{{ t('nav.sidebar.admin') }}</span>
                         </router-link>
 
                         <div class="popover-divider" role="separator"></div>

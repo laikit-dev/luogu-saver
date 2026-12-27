@@ -10,6 +10,7 @@ import {
 import { logger } from '@/lib/logger';
 import { clampInt } from '@/utils/number';
 import { publicAuthorCache, type PublicAuthorSummary } from '@/utils/lru-cache';
+import { backendMsg } from '@/shared/message-keys';
 
 const PUBLIC_AUTHOR_L1_TTL_MS = 30_000;
 const PUBLIC_AUTHOR_REDIS_TTL_SECONDS = 300;
@@ -255,7 +256,7 @@ router.get('/articles', async (ctx: Context) => {
         });
     } catch (error) {
         logger.error({ error }, 'Failed to search articles');
-        ctx.fail(500, error instanceof Error ? error.message : 'Failed to search articles');
+        ctx.fail(500, error instanceof Error ? error.message : backendMsg('search.articlesFailed'));
     }
 });
 

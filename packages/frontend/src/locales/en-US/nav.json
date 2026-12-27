@@ -1,0 +1,30 @@
+{
+    "sidebar": {
+        "label": "Site sidebar",
+        "collapse": "Collapse sidebar",
+        "expand": "Expand sidebar",
+        "home": "Home",
+        "plaza": "Plaza",
+        "search": "Search",
+        "judgement": "Judgement",
+        "statistic": "Statistics",
+        "workflow": "Workflows",
+        "about": "About",
+        "settings": "Settings",
+        "admin": "Admin",
+        "bookmarks": "Bookmarks",
+        "notifications": "Notifications",
+        "theme": "Theme",
+        "whatsNew": "What's New",
+        "solutionFixer": "Solution Fixer",
+        "sections": {
+            "browse": "Browse",
+            "community": "Community",
+            "tools": "Tools",
+            "system": "System"
+        }
+    },
+    "mobile": {
+        "openMenu": "Open navigation menu"
+    }
+}

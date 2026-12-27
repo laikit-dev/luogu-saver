@@ -10,6 +10,7 @@ import { AnnouncementService } from '@/services/announcement.service';
 import { SiteNotificationService } from '@/services/site-notification.service';
 import { AdvertisementService } from '@/services/advertisement.service';
 import { DeletionRequestService } from '@/services/deletion-request.service';
+import { backendMsg } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/admin' });
 
@@ -34,23 +35,23 @@ router.patch('/users/:uid/role', requiresRole(UserRole.ADMIN), async (ctx: Conte
     const { role } = ctx.request.body as { role?: unknown };
 
     if (!Number.isInteger(uid) || uid <= 0) {
-        ctx.fail(400, 'Valid uid is required');
+        ctx.fail(400, backendMsg('admin.validUidRequired'));
         return;
     }
 
     if (!isValidUserRole(role)) {
-        ctx.fail(400, 'Valid role is required');
+        ctx.fail(400, backendMsg('admin.validRoleRequired'));
         return;
     }
 
     if (uid === ctx.user.id) {
-        ctx.fail(400, 'Cannot change your own role');
+        ctx.fail(400, backendMsg('admin.cannotChangeOwnRole'));
         return;
     }
 
     const registeredUser = await RegisteredUser.findOne({ where: { id: uid } });
     if (!registeredUser) {
-        ctx.fail(404, 'Registered user not found');
+        ctx.fail(404, backendMsg('admin.registeredUserNotFound'));
         return;
     }
 
@@ -157,7 +158,7 @@ router.post(
     async (ctx: Context) => {
         const id = Number(ctx.params.id);
         if (!Number.isInteger(id) || id <= 0) {
-            ctx.fail(400, 'Valid id is required');
+            ctx.fail(400, backendMsg('admin.validIdRequired'));
             return;
         }
 
@@ -173,7 +174,7 @@ router.post(
     async (ctx: Context) => {
         const id = Number(ctx.params.id);
         if (!Number.isInteger(id) || id <= 0) {
-            ctx.fail(400, 'Valid id is required');
+            ctx.fail(400, backendMsg('admin.validIdRequired'));
             return;
         }
 

@@ -19,6 +19,8 @@ export interface WorkflowTaskNode {
     track: boolean;
     report: boolean;
     info: string | null;
+    infoKey?: string;
+    infoParams?: Record<string, string | number>;
 }
 
 export interface WorkflowDetailResponse {

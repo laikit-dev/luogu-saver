@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { NBadge, NIcon } from 'naive-ui';
 import { Bell, Menu, Search } from 'lucide-vue-next';
 import LuoguLogo from '@/components/icons/LuoguLogo.vue';
 import { isAuthenticated } from '@/utils/auth.ts';
+
+const { t } = useI18n();
 
 withDefaults(
     defineProps<{
@@ -29,7 +32,7 @@ const emit = defineEmits<{
             <button
                 type="button"
                 class="topbar-icon-btn"
-                aria-label="打开导航菜单"
+                :aria-label="t('nav.mobile.openMenu')"
                 :aria-expanded="drawerOpen"
                 @click="emit('open-drawer')"
             >
@@ -43,11 +46,11 @@ const emit = defineEmits<{
                 aria-label="返回首页"
             >
                 <n-icon class="topbar-logo" :component="LuoguLogo" />
-                <span class="topbar-title">洛谷保存站</span>
+                <span class="topbar-title">{{ t('common.siteName') }}</span>
             </router-link>
             <div v-else class="topbar-brand">
                 <n-icon class="topbar-logo" :component="LuoguLogo" />
-                <span class="topbar-title">洛谷保存站</span>
+                <span class="topbar-title">{{ t('common.siteName') }}</span>
             </div>
         </div>
 
@@ -56,7 +59,7 @@ const emit = defineEmits<{
                 to="/search"
                 class="topbar-icon-btn"
                 :class="{ 'is-active': activeKey === 'search' }"
-                aria-label="搜索"
+                :aria-label="t('nav.sidebar.search')"
                 :aria-current="activeKey === 'search' ? 'page' : undefined"
             >
                 <n-icon :size="19" :component="Search" />

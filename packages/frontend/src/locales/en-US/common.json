@@ -1,0 +1,30 @@
+{
+    "siteName": "Luogu Saver",
+    "actions": {
+        "back": "Back",
+        "retry": "Retry",
+        "refresh": "Refresh",
+        "update": "Update",
+        "updating": "Updating",
+        "delete": "Delete",
+        "restore": "Restore",
+        "save": "Save",
+        "cancel": "Cancel",
+        "confirm": "Confirm",
+        "close": "Close",
+        "source": "Source",
+        "copy": "Copy",
+        "autoPangu": "Auto Typography"
+    },
+    "hints": {
+        "autoPangu": "Automatically add spacing between CJK, Latin text, numbers, inline code, math, and inline links (click to toggle)"
+    },
+    "status": {
+        "loading": "Loading...",
+        "rendering": "Rendering...",
+        "empty": "No content",
+        "networkError": "Network connection failed, please check your connection",
+        "timeout": "Request timed out, please try again later",
+        "unknownError": "Request failed, please try again later"
+    }
+}

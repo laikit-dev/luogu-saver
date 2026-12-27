@@ -1,0 +1,16 @@
+{
+    "title": "Settings",
+    "language": {
+        "title": "Language",
+        "desc": "Switch interface and error message language (archived article content stays in its original language).",
+        "options": {
+            "auto": "Follow system",
+            "zhCN": "简体中文",
+            "enUS": "English"
+        }
+    },
+    "autoPangu": {
+        "title": "Auto Typography",
+        "desc": "Automatically add spacing between CJK, Latin text, numbers, inline code, inline math, and inline links when reading articles and pastes (powered by pangu.js)."
+    }
+}

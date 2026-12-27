@@ -49,9 +49,13 @@ The middleware order SHALL satisfy these constraints:
 
 ## 5. Response Helper
 
-`ctx.fail(code, message, data?)` SHALL return HTTP 200 with body `{ code, message, data }`.
+`ctx.fail(code, message, data?)` SHALL return HTTP 200 with body `{ code, message, data }`, plus optional localization fields `messageKey` and `messageParams` (so the backend needs zero i18n runtime while exposing 100% translatable error keys to clients):
 
-The returned `message` SHALL collapse consecutive whitespace sequences to a single ASCII space, trim leading and trailing whitespace, and fall back to `Unknown error` when empty. `ctx.fail` SHALL NOT truncate API error messages to 80 characters.
+1. `message` accepts either a plain `string` or a `BackendMessageSpec` (`{ key: BackendMessageKey; params?: Record<string, string | number>; message?: string }`) created via `backendMsg(key, params?)`.
+2. The returned `message` SHALL collapse consecutive whitespace sequences to a single ASCII space, trim leading and trailing whitespace, and fall back to `Unknown error` when empty. `ctx.fail` SHALL NOT truncate API error messages to 80 characters.
+3. When a `BackendMessageSpec` is supplied, OR when a plain `string` matches a canonical entry or known Luogu task message pattern via `resolveBackendMessageKey(normalized)`, the response body SHALL include `messageKey` (and `messageParams` when non-empty).
+4. When no canonical key matches (for example, admin-authored custom `deleteReason` text or arbitrary validation messages), `messageKey` and `messageParams` SHALL be omitted.
+5. `Workflow` query responses (`GET /workflow/query/:id`) SHALL similarly attach optional `infoKey` and `infoParams` on each task node whose `info` matches `resolveBackendMessageKey(task.info)`, preserving the stored `info` string without requiring a database schema migration.
 
 ### 5.1 Vercel Edge Cache Control Header
 

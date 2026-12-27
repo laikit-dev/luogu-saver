@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { goBackIgnoringHash } from '@/utils/navigation-history';
 import {
@@ -55,7 +56,7 @@ const DeletionRequestModal = defineAsyncComponent(
 );
 const SourceCodeModal = defineAsyncComponent(() => import('@/components/SourceCodeModal.vue'));
 import { formatDate } from '@/utils/render';
-import { requestErrorMessage } from '@/utils/request';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request';
 import { currentRole, isAuthenticated, startCpOAuthLogin } from '@/utils/auth.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
 
@@ -63,6 +64,7 @@ const route = useRoute();
 const router = useRouter();
 const message = useMessage();
 const dialog = useDialog();
+const { t } = useI18n();
 const { autoPanguEnabled } = useAutoPangu();
 const {
     isSaving,
@@ -156,7 +158,7 @@ const triggerRefresh = () => {
 
 const getSaveReportTaskId = (response: ApiResponse<CreateWorkflowTemplateResponse>) => {
     if (response.code !== 200 || !response.data?.reportTaskIds?.save) {
-        throw new Error(response.message || '保存请求提交失败');
+        throw new Error(resolveBackendMessage(response, '保存请求提交失败'));
     }
 
     return response.data.reportTaskIds.save;
@@ -247,12 +249,12 @@ const loadData = async (fresh = false) => {
         }
         if (res.code === 403) {
             paste.value = null;
-            forbiddenReason.value = res.message || '剪贴板不可查看';
+            forbiddenReason.value = resolveBackendMessage(res, t('paste.unavailableFallback'));
             document.title = '剪贴板不可查看 - 洛谷保存站';
             return;
         }
         if (res.code !== 200 || !res.data) {
-            loadError.value = res.message || '剪贴板加载失败';
+            loadError.value = resolveBackendMessage(res, '剪贴板加载失败');
             return;
         }
 
@@ -329,7 +331,7 @@ const handleRestore = () => {
             try {
                 const response = await restorePaste(pasteId);
                 if (response.code !== 200) {
-                    throw new Error(response.message || '恢复剪贴板失败');
+                    throw new Error(resolveBackendMessage(response, '恢复剪贴板失败'));
                 }
                 message.success(response.data.restored ? '剪贴板已恢复' : '剪贴板已经处于可见状态');
                 await loadData(true);
@@ -394,7 +396,7 @@ const handleRestore = () => {
                                             <template #icon>
                                                 <NIcon :component="ArrowLeft" />
                                             </template>
-                                            返回
+                                            {{ t('common.actions.back') }}
                                         </n-button>
                                         <LuoguSourceButton :path="`/paste/${paste.id}`" />
                                         <n-button
@@ -406,7 +408,7 @@ const handleRestore = () => {
                                             <template #icon>
                                                 <NIcon :component="Copy" />
                                             </template>
-                                            源码
+                                            {{ t('common.actions.source') }}
                                         </n-button>
                                         <n-tooltip>
                                             <template #trigger>
@@ -420,10 +422,10 @@ const handleRestore = () => {
                                                     <template #icon>
                                                         <NIcon :component="WrapText" />
                                                     </template>
-                                                    自动排版
+                                                    {{ t('common.actions.autoPangu') }}
                                                 </n-button>
                                             </template>
-                                            自动在中英文、数字、行内代码、公式与站内链接之间添加空格（点击切换）
+                                            {{ t('common.hints.autoPangu') }}
                                         </n-tooltip>
                                         <n-button
                                             v-if="!paste.deleted"
@@ -436,7 +438,11 @@ const handleRestore = () => {
                                             <template #icon>
                                                 <NIcon :component="RefreshCw" />
                                             </template>
-                                            {{ isUpdating ? '更新中' : '更新' }}
+                                            {{
+                                                isUpdating
+                                                    ? t('common.actions.updating')
+                                                    : t('common.actions.update')
+                                            }}
                                         </n-button>
                                         <n-button
                                             v-if="!paste.deleted"
@@ -448,7 +454,7 @@ const handleRestore = () => {
                                             <template #icon>
                                                 <NIcon :component="Trash2" />
                                             </template>
-                                            删除
+                                            {{ t('common.actions.delete') }}
                                         </n-button>
                                         <n-button
                                             v-if="paste.deleted && isAdmin"
@@ -461,7 +467,7 @@ const handleRestore = () => {
                                             <template #icon>
                                                 <NIcon :component="RotateCcw" />
                                             </template>
-                                            恢复
+                                            {{ t('common.actions.restore') }}
                                         </n-button>
                                         <ViewModeSwitch
                                             :model-value="viewMode"
@@ -473,24 +479,28 @@ const handleRestore = () => {
                                 <n-alert
                                     v-if="loadError"
                                     type="error"
-                                    title="剪贴板刷新失败"
+                                    :title="t('paste.refreshFailed')"
                                     class="refresh-alert"
                                 >
                                     {{ loadError }}
                                     <div class="state-actions">
-                                        <n-button @click="() => loadData(true)">重试</n-button>
+                                        <n-button @click="() => loadData(true)">{{
+                                            t('common.actions.retry')
+                                        }}</n-button>
                                     </div>
                                 </n-alert>
                             </template>
                             <div v-else-if="forbiddenReason" class="reading-body">
                                 <n-result
                                     status="403"
-                                    title="剪贴板不可查看"
+                                    :title="t('paste.unavailableTitle')"
                                     :description="forbiddenReason"
                                 >
                                     <template #footer>
                                         <n-space justify="center">
-                                            <n-button secondary @click="goBack">返回</n-button>
+                                            <n-button secondary @click="goBack">{{
+                                                t('common.actions.back')
+                                            }}</n-button>
                                             <LuoguSourceButton
                                                 :path="`/paste/${pasteId}`"
                                                 size="medium"
@@ -502,12 +512,14 @@ const handleRestore = () => {
                             <div v-else-if="notFound" class="reading-body">
                                 <n-result
                                     status="404"
-                                    title="该剪贴板尚未被收录"
-                                    description="本站还没有归档这个剪贴板，可以立即提交保存。"
+                                    :title="t('paste.notFoundTitle')"
+                                    :description="t('paste.notFoundDesc')"
                                 >
                                     <template #footer>
                                         <n-space justify="center">
-                                            <n-button secondary @click="goBack">返回</n-button>
+                                            <n-button secondary @click="goBack">{{
+                                                t('common.actions.back')
+                                            }}</n-button>
                                             <LuoguSourceButton
                                                 :path="`/paste/${pasteId}`"
                                                 size="medium"
@@ -518,17 +530,19 @@ const handleRestore = () => {
                                                 :disabled="isSaving"
                                                 @click="handleSaveMissing"
                                             >
-                                                立即保存
+                                                {{ t('paste.saveNow') }}
                                             </n-button>
                                         </n-space>
                                     </template>
                                 </n-result>
                             </div>
                             <div v-else-if="loadError" class="reading-body">
-                                <n-alert type="error" title="剪贴板加载失败">
+                                <n-alert type="error" :title="t('paste.unavailableFallback')">
                                     {{ loadError }}
                                     <div class="state-actions">
-                                        <n-button @click="() => loadData(true)">重试</n-button>
+                                        <n-button @click="() => loadData(true)">{{
+                                            t('common.actions.retry')
+                                        }}</n-button>
                                     </div>
                                 </n-alert>
                             </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import {
     NAlert,
     NButton,
@@ -57,6 +58,7 @@ import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
 import { useGrayscaleMode } from '@/composables/useGrayscaleMode.ts';
 import { useAutoPangu } from '@/composables/useAutoPangu.ts';
+import { useLocale } from '@/composables/useLocale.ts';
 import { useWhatsNew } from '@/composables/useWhatsNew.ts';
 import {
     probeCdnLatencies,
@@ -69,6 +71,13 @@ import { THEME_MODE_OPTIONS } from '@/styles/theme/defaultPreset.ts';
 
 const message = useMessage();
 const dialog = useDialog();
+const { t } = useI18n();
+const { localePreference } = useLocale();
+const localeOptions = computed(() => [
+    { label: t('settings.language.options.auto'), value: 'auto' },
+    { label: t('settings.language.options.zhCN'), value: 'zh-CN' },
+    { label: t('settings.language.options.enUS'), value: 'en-US' }
+]);
 const uiThemePreset = inject(uiThemePresetKey)!;
 const uiThemeMode = inject(uiThemeModeKey)!;
 const themeModeOptions = [...THEME_MODE_OPTIONS];
@@ -412,6 +421,24 @@ onMounted(() => {
 
             <Card title="外观" :icon="Palette" class="settings-card">
                 <div class="setting-list">
+                    <div class="setting-row">
+                        <div>
+                            <div id="language-setting-title" class="setting-title">
+                                {{ t('settings.language.title') }}
+                            </div>
+                            <div id="language-setting-desc" class="setting-desc">
+                                {{ t('settings.language.desc') }}
+                            </div>
+                        </div>
+                        <n-select
+                            v-model:value="localePreference"
+                            :options="localeOptions"
+                            class="source-select"
+                            aria-labelledby="language-setting-title"
+                            aria-describedby="language-setting-desc"
+                        />
+                    </div>
+
                     <div class="setting-block">
                         <div>
                             <div id="theme-preset-setting-title" class="setting-title">
@@ -542,14 +569,13 @@ onMounted(() => {
                                 id="auto-pangu-setting-title"
                                 class="setting-title setting-title-with-badge"
                             >
-                                <span>文章自动排版</span>
+                                <span>{{ t('settings.autoPangu.title') }}</span>
                                 <span v-if="isFeatureNew('auto-pangu')" class="feature-new-tag">
                                     新
                                 </span>
                             </div>
                             <div id="auto-pangu-setting-desc" class="setting-desc">
-                                阅读文章与剪贴板时自动在中英文、数字、行内代码、行内公式与站内链接之间添加空格（基于
-                                pangu.js）。
+                                {{ t('settings.autoPangu.desc') }}
                             </div>
                         </div>
                         <n-switch

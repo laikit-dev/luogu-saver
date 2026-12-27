@@ -1,6 +1,7 @@
 import Router from 'koa-router';
 import { Context, DefaultState } from 'koa';
 import { SiteNotificationService } from '@/services/site-notification.service';
+import { backendMsg } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/notification' });
 
@@ -11,7 +12,7 @@ router.get('/current', async (ctx: Context) => {
 
 router.post('/read', async (ctx: Context) => {
     if (!ctx.user) {
-        ctx.fail(401, 'Unauthorized');
+        ctx.fail(401, backendMsg('auth.unauthorized'));
         return;
     }
 
@@ -21,7 +22,7 @@ router.post('/read', async (ctx: Context) => {
     };
     const parsedNotificationId = Number(notificationId);
     if (!Number.isInteger(parsedNotificationId) || parsedNotificationId <= 0) {
-        ctx.fail(400, 'Valid notificationId is required');
+        ctx.fail(400, backendMsg('notification.validIdRequired'));
         return;
     }
 

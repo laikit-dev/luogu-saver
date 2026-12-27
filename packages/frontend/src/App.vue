@@ -1,5 +1,10 @@
 <template>
-    <n-config-provider :theme="naiveTheme" :locale="zhCN" :theme-overrides="themeOverrides">
+    <n-config-provider
+        :theme="naiveTheme"
+        :locale="naiveLocale"
+        :date-locale="naiveDateLocale"
+        :theme-overrides="themeOverrides"
+    >
         <n-message-provider :theme-overrides="themeOverrides.Message">
             <n-dialog-provider :theme-overrides="themeOverrides.Dialog">
                 <n-layout
@@ -23,7 +28,7 @@
                             'is-collapsed': effectiveDesktopCollapsed,
                             'is-overlay': isDesktopOverlayOpen
                         }"
-                        aria-label="站点侧边栏"
+                        :aria-label="t('nav.sidebar.label')"
                     >
                         <AppSidebarContent
                             mode="desktop"
@@ -46,7 +51,7 @@
                             v-if="isDesktopOverlayOpen"
                             type="button"
                             class="sider-overlay-backdrop"
-                            aria-label="收起侧边栏"
+                            :aria-label="t('nav.sidebar.collapse')"
                             @click="overlayExpanded = false"
                         ></button>
                     </Transition>
@@ -237,6 +242,8 @@ import {
     watch
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
+import { useLocale } from '@/composables/useLocale';
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
 import { applyGrayscaleToDocument, useGrayscaleMode } from '@/composables/useGrayscaleMode';
@@ -252,7 +259,6 @@ import {
     NLayoutContent,
     NLayoutFooter,
     NMessageProvider,
-    zhCN,
     type GlobalThemeOverrides,
     type LayoutInst
 } from 'naive-ui';
@@ -327,6 +333,8 @@ const UserNotificationCenter = defineAsyncComponent(
 );
 const router = useRouter();
 const route = useRoute();
+const { t } = useI18n();
+const { naiveLocale, naiveDateLocale } = useLocale();
 
 // These views read their route id once during setup, so a new id needs a fresh instance.
 const ID_KEYED_ROUTES = ['article-detail', 'paste-detail', 'workflow-tracker'];

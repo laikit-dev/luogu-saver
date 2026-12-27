@@ -1,0 +1,113 @@
+{
+    "common": {
+        "unknownError": "未知错误",
+        "notFound": "请求的资源不存在",
+        "internalServerError": "服务器内部错误"
+    },
+    "rateLimit": {
+        "exceeded": "请求过于频繁，请稍后重试"
+    },
+    "auth": {
+        "unauthorized": "请先登录",
+        "banned": "您的账号已被封禁",
+        "permissionDenied": "权限不足",
+        "invalidFrontendOrigin": "无效或未授权的前端来源",
+        "startLoginFailed": "发起登录失败，请稍后重试",
+        "missingOAuthState": "缺少或无效的 OAuth 状态参数",
+        "invalidOAuthState": "OAuth 状态无效或已过期",
+        "completeLoginFailed": "完成登录失败，请稍后重试",
+        "missingExchangeCode": "缺少或无效的登录凭证码",
+        "invalidExchangeCode": "登录凭证码无效或已过期",
+        "originMismatch": "请求来源不匹配",
+        "invalidReleaseId": "无效的版本标识"
+    },
+    "admin": {
+        "validUidRequired": "请提供有效的用户 UID",
+        "validRoleRequired": "请提供有效的角色",
+        "cannotChangeOwnRole": "不能修改自己的角色",
+        "registeredUserNotFound": "未找到该注册用户",
+        "validIdRequired": "请提供有效的 ID"
+    },
+    "token": {
+        "uidRequired": "请提供 UID",
+        "movedToOAuth": "令牌创建已迁移至 CP OAuth 登录",
+        "validUidAndRoleRequired": "请提供有效的 UID 与角色"
+    },
+    "article": {
+        "notFound": "文章不存在",
+        "deleted": "文章已被删除",
+        "invalidId": "无效的文章 ID",
+        "retrieveFailed": "获取文章失败",
+        "relevantRetrieveFailed": "获取相关文章失败",
+        "historyRetrieveFailed": "获取文章历史版本失败",
+        "recentRetrieveFailed": "获取近期文章失败",
+        "countRetrieveFailed": "获取文章数量失败",
+        "commentsRetrieveFailed": "获取评论失败",
+        "commentsRefreshFailed": "发起评论刷新任务失败"
+    },
+    "paste": {
+        "notFound": "剪贴板不存在",
+        "deleted": "剪贴板已被删除",
+        "retrieveFailed": "获取剪贴板失败",
+        "countRetrieveFailed": "获取剪贴板数量失败"
+    },
+    "user": {
+        "invalidId": "无效的用户 ID",
+        "notFound": "用户不存在",
+        "retrieveFailed": "获取用户信息失败",
+        "profileRefreshFailed": "发起用户主页刷新任务失败",
+        "historySettingsRetrieveFailed": "获取主页快照设置失败",
+        "historySettingsUpdateFailed": "更新主页快照设置失败",
+        "recordingEnabledMustBeBoolean": "recordingEnabled 参数必须是布尔值",
+        "historyRetrieveFailed": "获取主页历史快照失败",
+        "invalidIdOrVersion": "无效的用户 ID 或快照版本号",
+        "profileVersionNotFound": "未找到该主页快照版本",
+        "profileVersionRetrieveFailed": "获取主页快照版本失败"
+    },
+    "archive": {
+        "timelineRetrieveFailed": "获取归档时间线失败",
+        "statsRetrieveFailed": "获取归档统计失败",
+        "articlesRetrieveFailed": "获取作者文章列表失败",
+        "resolveLinksFailed": "解析链接元数据失败"
+    },
+    "plaza": {
+        "recommendationsRetrieveFailed": "获取推荐文章失败",
+        "profileRetrieveFailed": "获取兴趣画像失败",
+        "profileClearFailed": "清空兴趣画像失败"
+    },
+    "search": {
+        "articlesFailed": "搜索文章失败"
+    },
+    "censorship": {
+        "notFound": "未找到审核记录"
+    },
+    "notification": {
+        "validIdRequired": "请提供有效的通知 ID"
+    },
+    "task": {
+        "invalidRequestBody": "无效的请求体",
+        "typeAndPayloadRequired": "缺少任务类型或参数",
+        "invalidType": "无效的任务类型",
+        "createFailed": "创建任务失败",
+        "notFound": "任务不存在",
+        "statusRetrieveFailed": "获取任务状态失败"
+    },
+    "workflow": {
+        "invalidTemplate": "无效的工作流模板",
+        "invalidFlowDefinition": "无效的工作流定义",
+        "invalidParameters": "参数格式错误，需要 JSON 对象",
+        "templateNameRequired": "缺少模板名称",
+        "idRequired": "缺少工作流 ID",
+        "notFound": "工作流不存在"
+    },
+    "luogu": {
+        "articleNotFound": "文章不存在",
+        "pasteNotFound": "剪贴板不存在",
+        "articleUnauthorized": "文章未公开或无权访问",
+        "pasteUnauthorized": "剪贴板未公开或无权访问",
+        "accessDenied": "访问被拒绝",
+        "rateLimited": "请求过于频繁，请稍后重试",
+        "articleFetchFailed": "获取文章失败",
+        "pasteFetchFailed": "获取剪贴板失败"
+    }
+}
