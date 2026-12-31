@@ -12,23 +12,27 @@ const record = {
 };
 
 describe('judgement card pagination', () => {
-    it('keeps a group larger than the page size together across interleaved records', () => {
+    it('starts a new card after an intervening record and keeps a long consecutive run together', () => {
         const records = [
             record,
             { ...record, id: 2, reason: 'Other' },
             ...Array.from({ length: 60 }, (_, i) => ({ ...record, id: i + 3, uid: i + 3 }))
         ];
         expect(paginateJudgementCards(records, { page: 1, limit: 1 })).toEqual({
-            ids: [1, ...Array.from({ length: 60 }, (_, i) => i + 3)],
-            total: 2
+            ids: [1],
+            total: 3
         });
         expect(paginateJudgementCards(records, { page: 2, limit: 1 })).toEqual({
             ids: [2],
-            total: 2
+            total: 3
         });
         expect(paginateJudgementCards(records, { page: 3, limit: 1 })).toEqual({
+            ids: Array.from({ length: 60 }, (_, i) => i + 3),
+            total: 3
+        });
+        expect(paginateJudgementCards(records, { page: 4, limit: 1 })).toEqual({
             ids: [],
-            total: 2
+            total: 3
         });
     });
 
@@ -44,7 +48,7 @@ describe('judgement card pagination', () => {
             { ...record, id: 10, uid: 8, time: 101 }
         ];
         const result = paginateJudgementCards(records, { page: 1, limit: 1 });
-        expect(result).toEqual({ ids: [1, 10], total: 7 });
+        expect(result).toEqual({ ids: [1], total: 8 });
         expect(paginateJudgementCards([], { page: 1, limit: 50 })).toEqual({
             ids: [],
             total: 0

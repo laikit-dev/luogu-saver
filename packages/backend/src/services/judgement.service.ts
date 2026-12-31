@@ -25,6 +25,20 @@ const ALLOWED_CACHED_LIMITS = new Set([10, 20, 50, 100]);
 const JUDGEMENT_BACKFILL_BATCH_SIZE = 5000;
 const CARD_GROUP_HASH_SQL_EXPR =
     "SHA2(CONCAT(revoked_permission, ':', added_permission, ':', IF(reason IS NULL, 'N', CONCAT('S:', HEX(CONVERT(reason USING utf8mb4))))), 256)";
+const CARD_ORDER_SQL = `
+    SELECT id,
+           ROW_NUMBER() OVER chronological AS record_position,
+           COALESCE(card_group_hash, ${CARD_GROUP_HASH_SQL_EXPR}) AS change_hash,
+           LAG(COALESCE(card_group_hash, ${CARD_GROUP_HASH_SQL_EXPR})) OVER chronological AS previous_hash
+    FROM judgement_record
+    WINDOW chronological AS (ORDER BY time DESC, id DESC)
+`;
+const CARD_RUNS_SQL = `
+    SELECT id,
+           MAX(CASE WHEN change_hash = previous_hash THEN 0 ELSE record_position END)
+               OVER (ORDER BY record_position ROWS UNBOUNDED PRECEDING) AS card_key
+    FROM ordered_judgements
+`;
 
 export interface JudgementPaginationQuery {
     page: number;
@@ -100,7 +114,27 @@ function toJudgementListItem(record: JudgementListRecord) {
     };
 }
 
-type JudgementListItem = ReturnType<typeof toJudgementListItem>;
+type JudgementListItem = ReturnType<typeof toJudgementListItem> & {
+    card_group_id?: number;
+    current_name?: string;
+    previous_recorded_names?: string[];
+};
+
+function matchingUidsSql(): string {
+    const sources = [
+        ['judgement_record', 'uid', 'name'],
+        ['`user`', 'id', 'name'],
+        ['user_profile_history', 'user_id', "JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.name'))"]
+    ];
+    return sources
+        .map(
+            ([table, uid, name]) =>
+                `SELECT ${uid} FROM ${table}
+                 WHERE CONVERT(${name} USING utf8mb4) COLLATE utf8mb4_general_ci
+                     LIKE :name ESCAPE '!'`
+        )
+        .join(' UNION ALL ');
+}
 
 interface JudgementListResult {
     items: JudgementListItem[];
@@ -315,11 +349,62 @@ export class JudgementService {
         }
     }
 
+    private static async hydrateSearchNames(items: JudgementListItem[]) {
+        if (items.length === 0) return;
+        const uids = [...new Set(items.map(item => item.uid))];
+        const placeholders = uids.map(() => '?').join(', ');
+        const current = await AppDataSource.query<Array<{ uid: number; name: string }>>(
+            `SELECT selected.uid, COALESCE(profile.name, (
+                     SELECT latest.name FROM judgement_record latest
+                     WHERE latest.uid = selected.uid
+                     ORDER BY latest.time DESC, latest.id DESC LIMIT 1
+                 )) AS name
+                 FROM (SELECT DISTINCT uid FROM judgement_record WHERE uid IN (${placeholders})) selected
+                 LEFT JOIN \`user\` profile ON profile.id = selected.uid`,
+            uids
+        );
+        const currentByUid = new Map(current.map(row => [row.uid, row.name]));
+        const namesByRecord = new Map<number, string[]>();
+        for (const item of items) {
+            item.current_name = currentByUid.get(item.uid) ?? item.name;
+            item.previous_recorded_names = [];
+            namesByRecord.set(item.id, item.previous_recorded_names);
+        }
+
+        const ids = [...namesByRecord.keys()];
+        const previous = await AppDataSource.query<Array<{ record_id: number; name: string }>>(
+            `SELECT record_id, name
+             FROM (
+                 SELECT selected.id AS record_id, earlier.name, earlier.time, earlier.id,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY selected.id, BINARY earlier.name
+                            ORDER BY earlier.time DESC, earlier.id DESC
+                        ) AS name_rank
+                 FROM judgement_record selected
+                 INNER JOIN judgement_record earlier
+                     ON earlier.uid = selected.uid AND (
+                         earlier.time < selected.time OR
+                         (earlier.time = selected.time AND earlier.id < selected.id)
+                     )
+                 WHERE selected.id IN (${ids.map(() => '?').join(', ')})
+                   AND BINARY earlier.name <> BINARY selected.name
+                   AND BINARY earlier.name <> '#SUSPENDED#'
+             ) ranked_names
+             WHERE name_rank = 1
+             ORDER BY record_id, time DESC, id DESC`,
+            ids
+        );
+        for (const row of previous) {
+            namesByRecord.get(row.record_id)?.push(row.name);
+        }
+    }
+
     private static async loadCacheableList(
         query: JudgementQuery
     ): Promise<CachedJudgementListEntry> {
         const version = await this.getCacheVersion();
-        const redisCacheKey = `judgement:list:v${version}:${query.group ?? 'table'}:${query.page}:${query.limit}`;
+        const mode = query.group === 'card' ? 'card-runs' : 'table';
+        const redisCacheKey = `judgement:list:v${version}:${mode}:${query.page}:${query.limit}`;
         try {
             const raw = await redisClient.get(redisCacheKey);
             if (raw && raw.startsWith('{') && raw.endsWith('}')) {
@@ -381,10 +466,7 @@ export class JudgementService {
         }
     }
 
-    private static async executeListQuery(
-        query: JudgementQuery,
-        retriedAfterBackfill: boolean = false
-    ): Promise<JudgementListResult> {
+    private static async executeListQuery(query: JudgementQuery): Promise<JudgementListResult> {
         const builder = JudgementRecord.getRepository()
             .createQueryBuilder('record')
             .select([
@@ -401,9 +483,12 @@ export class JudgementService {
             ]);
 
         if (query.uids.length) builder.andWhere('record.uid IN (:...uids)', { uids: query.uids });
-        if (query.name) {
-            builder.andWhere("record.name LIKE :name ESCAPE '!'", {
-                name: `%${query.name.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%`
+        const namePattern = query.name
+            ? `%${query.name.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%`
+            : undefined;
+        if (namePattern) {
+            builder.andWhere(`record.uid IN (${matchingUidsSql()})`, {
+                name: namePattern
             });
         }
         if (query.reason) {
@@ -434,81 +519,74 @@ export class JudgementService {
             );
         });
 
-        let records: JudgementRecord[];
+        let items: JudgementListItem[];
         let total: number;
+        const offset = (query.page - 1) * query.limit;
         if (query.group === 'card') {
-            const offset = (query.page - 1) * query.limit;
-            // Grouping on the indexed persisted `card_group_hash` avoids per-row charset conversion
-            // and replaces the N-way OR hydration scan with an index range lookup on (card_group_hash, time, id).
-            const groupOrderExpr =
-                'MAX(CAST(record.time AS UNSIGNED) * 4294967296 + CAST(record.id AS UNSIGNED))';
-            const pageGroupsQb = builder
+            // Apply filters after identifying runs so hidden records can still end a card.
+            const matchingRecords = builder
                 .clone()
-                .select('record.card_group_hash', 'cardGroupHash')
-                .addSelect(groupOrderExpr, 'sortKey')
-                .addSelect('COUNT(*) OVER()', 'total')
-                .groupBy('record.card_group_hash')
-                .orderBy(groupOrderExpr, 'DESC')
-                .limit(query.limit)
-                .offset(offset);
+                .select('record.id', 'id')
+                .addSelect('card_runs.card_key', 'card_key')
+                .innerJoin('card_runs', 'card_runs', 'card_runs.id = record.id');
 
-            const pageGroups = await pageGroupsQb.getRawMany<{
-                cardGroupHash: string | null;
-                total: string | number;
-            }>();
-
-            // Self-heal if unbackfilled rows (e.g. from a rolling upgrade or raw insert) surface as NULL,
-            // since GROUP BY NULL merges distinct reasons and `IN (NULL)` silently drops them.
-            if (!retriedAfterBackfill && pageGroups.some(group => !group.cardGroupHash)) {
-                await this.backfillCardGroupHashes();
-                return this.executeListQuery(query, true);
-            }
-
-            total = Number(pageGroups[0]?.total ?? 0);
-            if (pageGroups.length === 0) {
-                // A window total disappears with an out-of-range page; count only in this case.
-                const [groupSubSql, groupSubParams] = pageGroupsQb
-                    .clone()
-                    .select('1', 'g')
-                    .orderBy()
-                    .limit(undefined)
-                    .offset(undefined)
-                    .getQueryAndParameters();
-                const countRows: Array<{ total: string | number }> =
-                    await JudgementRecord.getRepository().query(
-                        `SELECT COUNT(*) AS total FROM (${groupSubSql}) AS card_groups`,
-                        groupSubParams
-                    );
-                total = Number(countRows[0]?.total ?? 0);
-                records = [];
-            } else {
-                const hashes = pageGroups
-                    .map(group => group.cardGroupHash)
-                    .filter((hash): hash is string => Boolean(hash));
-                records = hashes.length
-                    ? await builder
-                          .clone()
-                          .andWhere('record.card_group_hash IN (:...cardGroupHashes)', {
-                              cardGroupHashes: hashes
-                          })
-                          .leftJoin('record.fetchLog', 'fetchLog')
-                          .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
-                          .orderBy('record.time', 'DESC')
-                          .addOrderBy('record.id', 'DESC')
-                          .getMany()
-                    : [];
-            }
-        } else {
-            [records, total] = await builder
+            const { entities, raw } = await builder
+                .addCommonTableExpression(CARD_ORDER_SQL, 'ordered_judgements')
+                .addCommonTableExpression(CARD_RUNS_SQL, 'card_runs')
+                .addCommonTableExpression(matchingRecords, 'matching_records')
+                .addCommonTableExpression(
+                    `SELECT id, card_key, DENSE_RANK() OVER (ORDER BY card_key) AS card_number
+                     FROM matching_records`,
+                    'ranked_records'
+                )
+                .addCommonTableExpression(
+                    `SELECT id, card_key, card_number, MAX(card_number) OVER () AS total
+                     FROM ranked_records`,
+                    'counted_records'
+                )
+                .innerJoin('counted_records', 'counted_records', 'counted_records.id = record.id')
+                .where(
+                    'counted_records.card_number > :offset AND counted_records.card_number <= :end',
+                    {
+                        offset,
+                        end: offset + query.limit
+                    }
+                )
+                .addSelect('counted_records.card_key', 'cardGroupId')
+                .addSelect('counted_records.total', 'total')
+                .leftJoin('record.fetchLog', 'fetchLog')
+                .addSelect(['fetchLog.id', 'fetchLog.fetchedAt'])
                 .orderBy('record.time', 'DESC')
                 .addOrderBy('record.id', 'DESC')
-                .skip((query.page - 1) * query.limit)
+                .getRawAndEntities<{ cardGroupId: string | number; total: string | number }>();
+
+            total = Number(raw[0]?.total ?? 0);
+            items = entities.map((record, index) => ({
+                ...toJudgementListItem(record),
+                card_group_id: Number(raw[index].cardGroupId)
+            }));
+            if (raw.length === 0) {
+                const count = await matchingRecords
+                    .addCommonTableExpression(CARD_ORDER_SQL, 'ordered_judgements')
+                    .addCommonTableExpression(CARD_RUNS_SQL, 'card_runs')
+                    .select('COUNT(DISTINCT card_runs.card_key)', 'total')
+                    .getRawOne<{ total: string | number }>();
+                total = Number(count?.total ?? 0);
+            }
+        } else {
+            const [records, recordTotal] = await builder
+                .orderBy('record.time', 'DESC')
+                .addOrderBy('record.id', 'DESC')
+                .skip(offset)
                 .take(query.limit)
                 .getManyAndCount();
             await this.hydrateFetchLogs(records);
+            total = recordTotal;
+            items = records.map(toJudgementListItem);
         }
+        if (namePattern) await this.hydrateSearchNames(items);
         return {
-            items: records.map(toJudgementListItem),
+            items,
             pagination: {
                 page: query.page,
                 limit: query.limit,

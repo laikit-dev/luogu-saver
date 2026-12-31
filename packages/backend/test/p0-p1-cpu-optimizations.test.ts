@@ -12,8 +12,8 @@ const mocks = vi.hoisted(() => ({
     userFind: vi.fn(),
     indexSearch: vi.fn(),
     judgementQuery: vi.fn(),
-    judgementGetRawMany: vi.fn(),
-    judgementGetMany: vi.fn(),
+    judgementGetRawAndEntities: vi.fn(),
+    judgementGetRawOne: vi.fn(),
     judgementCount: vi.fn(),
     fetchLogCount: vi.fn(),
     fetchLogFindOne: vi.fn(),
@@ -88,14 +88,14 @@ vi.mock('@/entities/judgement-record', async importOriginal => {
             select: vi.fn().mockReturnThis(),
             addSelect: vi.fn().mockReturnThis(),
             andWhere: vi.fn().mockReturnThis(),
-            groupBy: vi.fn().mockReturnThis(),
+            where: vi.fn().mockReturnThis(),
             orderBy: vi.fn().mockReturnThis(),
             addOrderBy: vi.fn().mockReturnThis(),
             leftJoin: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            offset: vi.fn().mockReturnThis(),
-            getRawMany: mocks.judgementGetRawMany,
-            getMany: mocks.judgementGetMany,
+            innerJoin: vi.fn().mockReturnThis(),
+            addCommonTableExpression: vi.fn().mockReturnThis(),
+            getRawAndEntities: mocks.judgementGetRawAndEntities,
+            getRawOne: mocks.judgementGetRawOne,
             clone: () => makeQb()
         };
         return qb;
@@ -264,28 +264,25 @@ describe('Judgement card_group_hash and caching', () => {
     });
 
     it('caches unfiltered default card pagination and invalidates when version advances', async () => {
-        const hash = createJudgementCardGroupHash({
-            revokedPermission: 1,
-            addedPermission: 0,
-            reason: 'Spam'
-        });
         const now = new Date('2026-11-01T00:00:00.000Z');
-        mocks.judgementGetRawMany.mockResolvedValue([{ cardGroupHash: hash, total: '1' }]);
-        mocks.judgementGetMany.mockResolvedValue([
-            {
-                id: 1,
-                uid: 42,
-                name: 'Alice',
-                reason: 'Spam',
-                revokedPermission: 1,
-                addedPermission: 0,
-                time: 1700000000,
-                userSnapshot: { uid: 42, name: 'Alice' },
-                fetchLogId: 7,
-                fetchLog: { fetchedAt: now },
-                createdAt: now
-            }
-        ]);
+        mocks.judgementGetRawAndEntities.mockResolvedValue({
+            raw: [{ cardGroupId: '1', total: '1' }],
+            entities: [
+                {
+                    id: 1,
+                    uid: 42,
+                    name: 'Alice',
+                    reason: 'Spam',
+                    revokedPermission: 1,
+                    addedPermission: 0,
+                    time: 1700000000,
+                    userSnapshot: { uid: 42, name: 'Alice' },
+                    fetchLogId: 7,
+                    fetchLog: { fetchedAt: now },
+                    createdAt: now
+                }
+            ]
+        });
 
         const baseQuery = {
             page: 1,
@@ -299,14 +296,14 @@ describe('Judgement card_group_hash and caching', () => {
 
         const firstJson = await JudgementService.listResponseJson(baseQuery);
         expect(firstJson).toContain('"Spam"');
-        expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(mocks.judgementGetRawAndEntities).toHaveBeenCalledTimes(1);
         // Should read version once and list key once (no duplicate Redis get across listResponseJson -> list).
         expect(mocks.redisGet).toHaveBeenCalledTimes(2);
 
         // Second call hits in-process hot JSON cache with zero Redis/DB work.
         const secondJson = await JudgementService.listResponseJson(baseQuery);
         expect(secondJson).toBe(firstJson);
-        expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(mocks.judgementGetRawAndEntities).toHaveBeenCalledTimes(1);
         expect(mocks.redisGet).toHaveBeenCalledTimes(2);
 
         // Clearing L1 still hits Redis versioned cache and rehydrates Dates.
@@ -314,51 +311,29 @@ describe('Judgement card_group_hash and caching', () => {
         const fromRedis = await JudgementService.list(baseQuery);
         expect(fromRedis.items[0].log_fetched_at).toBeInstanceOf(Date);
         expect(fromRedis.items[0].created_at).toBeInstanceOf(Date);
-        expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(fromRedis.items[0].card_group_id).toBe(1);
+        expect(mocks.judgementGetRawAndEntities).toHaveBeenCalledTimes(1);
         expect(mocks.redisGet).toHaveBeenCalledTimes(4);
 
         // Clearing L1 and calling listResponseJson hits Redis once without parsing or querying DB.
         hotResponseJsonCache.clear();
         const redisHotJson = await JudgementService.listResponseJson(baseQuery);
         expect(redisHotJson).toBe(firstJson);
-        expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(1);
+        expect(mocks.judgementGetRawAndEntities).toHaveBeenCalledTimes(1);
         expect(mocks.redisGet).toHaveBeenCalledTimes(6);
 
         // Invalidating advances cache version and forces fresh SQL read.
         await JudgementService.invalidateCache(true);
         await JudgementService.list(baseQuery);
-        expect(mocks.judgementGetRawMany).toHaveBeenCalledTimes(2);
+        expect(mocks.judgementGetRawAndEntities).toHaveBeenCalledTimes(2);
     });
 
-    it('skips caching non-standard judgement limits and self-heals NULL card_group_hash rows', async () => {
-        const hash = createJudgementCardGroupHash({
-            revokedPermission: 1,
-            addedPermission: 0,
-            reason: 'Recovered'
-        });
-        const now = new Date('2026-11-01T00:00:00.000Z');
-        mocks.judgementQuery.mockResolvedValue({ affectedRows: 1 });
-        mocks.judgementGetRawMany
-            .mockResolvedValueOnce([{ cardGroupHash: null, total: '1' }])
-            .mockResolvedValueOnce([{ cardGroupHash: hash, total: '1' }]);
-        mocks.judgementGetMany.mockResolvedValue([
-            {
-                id: 9,
-                uid: 7,
-                name: 'Bob',
-                reason: 'Recovered',
-                revokedPermission: 1,
-                addedPermission: 0,
-                time: 1700000000,
-                userSnapshot: { uid: 7, name: 'Bob' },
-                fetchLogId: 1,
-                fetchLog: { fetchedAt: now },
-                createdAt: now
-            }
-        ]);
+    it('skips caching non-standard judgement limits and counts groups on an empty page', async () => {
+        mocks.judgementGetRawAndEntities.mockResolvedValue({ raw: [], entities: [] });
+        mocks.judgementGetRawOne.mockResolvedValue({ total: '5' });
 
         const nonStandardQuery = {
-            page: 1,
+            page: 2,
             limit: 37,
             uids: [],
             revokedPermissions: [],
@@ -368,9 +343,9 @@ describe('Judgement card_group_hash and caching', () => {
         };
         expect(await JudgementService.listResponseJson(nonStandardQuery)).toBeNull();
         const result = await JudgementService.list(nonStandardQuery);
-        expect(mocks.judgementQuery).toHaveBeenCalledTimes(1);
-        expect(result.items).toHaveLength(1);
-        expect(result.items[0].reason).toBe('Recovered');
+        expect(mocks.judgementGetRawOne).toHaveBeenCalledTimes(1);
+        expect(result.items).toEqual([]);
+        expect(result.pagination.total).toBe(5);
     });
 });
 

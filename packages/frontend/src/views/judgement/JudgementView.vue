@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router';
 import { isCancel } from 'axios';
 import {
     dateZhCN,
@@ -19,6 +20,7 @@ import {
     NTag
 } from 'naive-ui';
 import {
+    ArrowLeft,
     Filter,
     Hammer,
     Hash,
@@ -37,7 +39,7 @@ import LuoguSourceButton from '@/components/LuoguSourceButton.vue';
 import JudgementPermissionFilters from './JudgementPermissionFilters.vue';
 import JudgementDisplayOptionsPanel from './JudgementDisplayOptions.vue';
 import { getJudgements, type JudgementItem } from '@/api/judgement.ts';
-import type { JudgementQueryParams } from '@/api/judgement-query.ts';
+import { serializeJudgementParams, type JudgementQueryParams } from '@/api/judgement-query.ts';
 import { JUDGEMENT_DISPLAY_OPTIONS_STORAGE_KEY } from '@/utils/constants.ts';
 import {
     groupJudgementsForCards,
@@ -46,25 +48,50 @@ import {
 } from '@/utils/judgement.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
+import {
+    JUDGEMENT_UID_HISTORY_STATE,
+    readJudgementRoute,
+    writeJudgementRoute,
+    type JudgementFilters
+} from './judgementRouteQuery.ts';
+import { readJudgementScroll, restoreJudgementScroll } from './judgementScroll.ts';
+
+const route = useRoute();
+const router = useRouter();
+const routeState = computed(() => readJudgementRoute(route.query));
+const page = computed(() => routeState.value.page);
+const limit = computed(() => routeState.value.limit);
+const canReturnFromUid = computed(
+    () =>
+        Boolean(routeState.value.filters.uid?.length) &&
+        router.options.history.state[JUDGEMENT_UID_HISTORY_STATE] === true
+);
+
+function returnToPreviousPage() {
+    router.back();
+}
+
+let pendingScroll: ReturnType<typeof readJudgementScroll>;
+const stopListeningForHistory = router.options.history.listen((to, _from, { direction }) => {
+    pendingScroll = direction === 'back' ? readJudgementScroll(to) : undefined;
+});
 
 const pageSizeOptions = computed(() =>
-    [20, 50, 100, 200, 500].map(value => ({
-        label: `${value} ${displayLayout.value === 'card' ? '张/页' : '条/页'}`,
-        value
-    }))
+    [...new Set([20, 50, 100, 200, 500, limit.value])]
+        .sort((a, b) => a - b)
+        .map(value => ({
+            label: `${value} ${displayLayout.value === 'card' ? '张/页' : '条/页'}`,
+            value
+        }))
 );
-const DEFAULT_PAGE_SIZE = 50;
 
 type ExpandedPanel = 'permissions' | 'display' | null;
-type JudgementFilters = Omit<JudgementQueryParams, 'page' | 'limit' | 'group'>;
 
 const loading = ref(false);
 const errorMessage = ref<string | null>(null);
 const judgements = shallowRef<JudgementItem[]>([]);
 const cardGroups = computed(() => groupJudgementsForCards(judgements.value));
 const total = ref(0);
-const page = ref(1);
-const limit = ref(DEFAULT_PAGE_SIZE);
 const expandedPanel = ref<ExpandedPanel>(null);
 const filterUid = ref<number | null>(null);
 const filterName = ref('');
@@ -94,12 +121,17 @@ const savedDisplayOptions = useLocalStorage(
 const displayOptions = ref({ ...defaultDisplayOptions, ...(savedDisplayOptions.value ?? {}) });
 const displayLayout = computed({
     get() {
+        if (routeState.value.view) return routeState.value.view;
         const layout = displayOptions.value.layout;
         if (layout === 'card' || layout === 'table') return layout;
         return mobileViewport.value ? 'card' : 'table';
     },
     set(layout: 'card' | 'table') {
-        displayOptions.value.layout = layout;
+        if (routeState.value.view) {
+            if (layout !== routeState.value.view) void updateRoute({ page: 1, view: layout });
+        } else {
+            displayOptions.value.layout = layout;
+        }
     }
 });
 
@@ -168,23 +200,58 @@ function readFilterControls(): JudgementFilters {
     };
 }
 
-// Filters applied by the last explicit search; pagination and auto-refresh reuse them so that
-// unsubmitted edits in the filter controls never take effect implicitly.
-let appliedFilters: JudgementFilters = readFilterControls();
+function syncFilterControls(filters: JudgementFilters) {
+    filterUid.value = filters.uid?.[0] ?? null;
+    filterName.value = filters.name ?? '';
+    filterReason.value = filters.reason ?? '';
+    filterTimeRange.value =
+        filters.start_time !== undefined && filters.end_time !== undefined
+            ? [filters.start_time * 1000, filters.end_time * 1000]
+            : null;
+    filterRevPerm.value = filters.rev_perm ?? [];
+    filterAddPerm.value = filters.add_perm ?? [];
+    filterNoPerm.value = filters.no_perm === 1;
+}
+
+watch(
+    () => serializeJudgementParams(routeState.value.filters),
+    () => syncFilterControls(routeState.value.filters),
+    { immediate: true }
+);
+
+async function updateRoute(changes: Partial<ReturnType<typeof readJudgementRoute>>) {
+    const failure = await router.replace({
+        name: 'judgement',
+        query: writeJudgementRoute({ ...routeState.value, ...changes }),
+        hash: route.hash
+    });
+    if (
+        isNavigationFailure(failure, NavigationFailureType.duplicated) &&
+        route.name === 'judgement'
+    ) {
+        void loadJudgements();
+    }
+}
 
 function buildQueryParams(): JudgementQueryParams {
     return {
-        ...appliedFilters,
+        ...routeState.value.filters,
         page: page.value,
         limit: limit.value,
         group: displayLayout.value === 'card' ? 'card' : undefined
     };
 }
 
-watch(displayLayout, () => {
-    page.value = 1;
-    judgements.value = [];
-    total.value = 0;
+watch([() => route.query, displayLayout], ([query, layout], [previousQuery, previousLayout]) => {
+    if (route.name !== 'judgement') return;
+    if (layout !== previousLayout) {
+        judgements.value = [];
+        total.value = 0;
+        if (query === previousQuery && page.value !== 1) {
+            void updateRoute({ page: 1 });
+            return;
+        }
+    }
     void loadJudgements();
 });
 
@@ -210,6 +277,20 @@ async function loadJudgements() {
         judgements.value = response.data.items;
         total.value = response.data.pagination.total;
         lastFetchedAt = Date.now();
+        const scroll = pendingScroll;
+        if (scroll?.path === route.fullPath) {
+            await nextTick();
+            requestAnimationFrame(() => {
+                if (
+                    scroll === pendingScroll &&
+                    requestId === latestRequestId &&
+                    scroll.path === route.fullPath
+                ) {
+                    pendingScroll = undefined;
+                    restoreJudgementScroll(scroll);
+                }
+            });
+        }
     } catch (error) {
         if (requestId !== latestRequestId || isCancel(error)) return;
         console.error('[JudgementView] Failed to load judgements:', error);
@@ -240,9 +321,11 @@ function applyPermissionFilters() {
 }
 
 function handleSearch() {
-    appliedFilters = readFilterControls();
-    page.value = 1;
-    void loadJudgements();
+    void updateRoute({ filters: readFilterControls(), page: 1 });
+}
+
+function handleFilterClear() {
+    void nextTick(handleSearch);
 }
 
 function handleReset() {
@@ -279,14 +362,11 @@ function clearPermissionFilters() {
 }
 
 function handlePageChange(nextPage: number) {
-    page.value = nextPage;
-    void loadJudgements();
+    void updateRoute({ page: nextPage });
 }
 
 function handleLimitChange(nextLimit: number) {
-    limit.value = nextLimit;
-    page.value = 1;
-    void loadJudgements();
+    void updateRoute({ limit: nextLimit, page: 1 });
 }
 
 const paginationVisible = computed(() => total.value > limit.value);
@@ -307,7 +387,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    stopListeningForHistory();
     activeController?.abort();
+    latestRequestId++;
     mobileMedia.removeEventListener('change', updateViewport);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     if (refreshTimer) clearInterval(refreshTimer);
@@ -318,6 +400,15 @@ onUnmounted(() => {
     <div class="judgement-page">
         <CardTitle title="陶片放逐" :icon="Hammer">
             <template #extra>
+                <n-button
+                    v-if="canReturnFromUid"
+                    size="small"
+                    secondary
+                    @click="returnToPreviousPage"
+                >
+                    <template #icon><n-icon :component="ArrowLeft" /></template>
+                    返回
+                </n-button>
                 <LuoguSourceButton path="/judgement" size="small" fixed-host="luogu.com.cn" />
                 <n-button size="small" secondary :loading="loading" @click="loadJudgements">
                     <template #icon><n-icon :component="RefreshCw" /></template>
@@ -326,16 +417,29 @@ onUnmounted(() => {
             </template>
         </CardTitle>
 
+        <Teleport to="body">
+            <n-button
+                v-if="canReturnFromUid"
+                class="app-floating-control judgement-history-back-action"
+                aria-label="返回上一页"
+                title="返回上一页"
+                @click="returnToPreviousPage"
+            >
+                <template #icon><ArrowLeft :size="20" /></template>
+            </n-button>
+        </Teleport>
+
         <Card class="filter-card">
             <div class="filter-main-row">
                 <n-input
                     v-model:value="filterReason"
                     class="filter-reason-input"
                     clearable
+                    :maxlength="200"
                     aria-label="按处理原因筛选"
                     placeholder="搜索处理原因…"
                     @keydown.enter="handleSearch"
-                    @clear="handleSearch"
+                    @clear="handleFilterClear"
                 >
                     <template #prefix>
                         <n-icon :component="Search" />
@@ -345,10 +449,11 @@ onUnmounted(() => {
                     v-model:value="filterName"
                     class="filter-name-input"
                     clearable
+                    :maxlength="100"
                     aria-label="按用户名筛选"
                     placeholder="用户名"
                     @keydown.enter="handleSearch"
-                    @clear="handleSearch"
+                    @clear="handleFilterClear"
                 >
                     <template #prefix>
                         <n-icon :component="User" />
@@ -364,7 +469,7 @@ onUnmounted(() => {
                     placeholder="UID"
                     :input-props="{ 'aria-label': '按 UID 筛选' }"
                     @keydown.enter="handleSearch"
-                    @clear="handleSearch"
+                    @clear="handleFilterClear"
                 >
                     <template #prefix>
                         <n-icon :component="Hash" />
@@ -613,6 +718,8 @@ onUnmounted(() => {
                     v-if="judgements.length && displayLayout === 'table'"
                     :items="judgements"
                     :display-options="displayOptions"
+                    :name-keyword="filterName"
+                    :reason-keyword="filterReason"
                 />
                 <div v-else-if="judgements.length" class="judgement-list" role="list">
                     <JudgementCard
@@ -621,6 +728,8 @@ onUnmounted(() => {
                         :item="group[0]!"
                         :group-items="group"
                         :display-options="displayOptions"
+                        :name-keyword="filterName"
+                        :reason-keyword="filterReason"
                         role="listitem"
                     />
                 </div>

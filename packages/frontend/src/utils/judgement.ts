@@ -1,17 +1,34 @@
 import type { JudgementItem } from '@/api/judgement.ts';
 
+const judgementTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+});
+
+export function formatJudgementTime(unixSeconds: number): string {
+    return judgementTimeFormatter.format(unixSeconds * 1000);
+}
+
 export function groupJudgementsForCards(items: JudgementItem[]): JudgementItem[][] {
     const groups: JudgementItem[][] = [];
-    const byChange = new Map<string, JudgementItem[]>();
     for (const item of items) {
-        const key = JSON.stringify([item.revoked_permission, item.added_permission, item.reason]);
-        const group = byChange.get(key);
-        if (group) {
+        const group = groups[groups.length - 1];
+        const first = group?.[0];
+        if (
+            group &&
+            first &&
+            first.card_group_id === item.card_group_id &&
+            first.revoked_permission === item.revoked_permission &&
+            first.added_permission === item.added_permission &&
+            first.reason === item.reason
+        ) {
             group.push(item);
         } else {
-            const newGroup = [item];
-            byChange.set(key, newGroup);
-            groups.push(newGroup);
+            groups.push([item]);
         }
     }
     return groups;

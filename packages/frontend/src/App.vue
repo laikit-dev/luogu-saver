@@ -302,6 +302,7 @@ const MobileNavDrawer = defineAsyncComponent(() => import('@/components/MobileNa
 import { authToken, currentAuth, currentRole, isAuthenticated } from '@/utils/auth.ts';
 import { trackingConsent } from '@/utils/tracking-consent.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
+import { getPageScrollElement } from '@/utils/page-scroll.ts';
 import { dismissWhatsNewRelease, ensureCurrentAuth } from '@/api/auth.ts';
 import {
     SIDEBAR_COLLAPSED_STORAGE_KEY,
@@ -723,10 +724,6 @@ const openNotifications = () => {
     }
 };
 
-const getPageScrollElement = () =>
-    document.querySelector<HTMLElement>(
-        '.app-main .n-scrollbar-container, .app-main > .n-layout-scroll-container, .page-scroll-container'
-    ) ?? document.documentElement;
 const handleBackTopClick = (event: MouseEvent) => {
     if (!reducedMotion.value) return;
     // BackTop hardcodes smooth scrolling, so capture reduced-motion clicks before its handler.

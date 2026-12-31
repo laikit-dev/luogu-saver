@@ -416,8 +416,8 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
     async function seedJudgements() {
         const { JudgementFetchLog } = runtime.load('entities/judgement-fetch-log');
         const { createJudgementCardGroupHash } = runtime.load('entities/judgement-record');
-        const log = await JudgementFetchLog.getRepository().save({ recordCount: 8 });
-        const reasons = [null, '', 'Case', 'case', 'case ', '中文😀', 'Case', 'case'];
+        const log = await JudgementFetchLog.getRepository().save({ recordCount: 9 });
+        const reasons = [null, '', 'Case', 'case', 'case ', '中文😀', 'Case', 'case', 'Case'];
         for (const [index, reason] of reasons.entries()) {
             await JudgementRecord.getRepository().save({
                 dedupKey: String(index).padStart(64, '0'),
@@ -452,28 +452,19 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
 
     it('SQL card pagination matches an independent exact-string reference across all pages', async () => {
         const records = await seedJudgements();
-        const groups = new Map<string, any[]>();
-        for (const record of records) {
-            const key = JSON.stringify([
-                record.revokedPermission,
-                record.addedPermission,
-                record.reason
-            ]);
-            const group = groups.get(key) || [];
-            group.push(record);
-            groups.set(key, group);
-        }
-        expect(groups.size).toBe(6);
-        for (let page = 1; page <= 4; page++) {
-            const selected = [...groups.values()].slice((page - 1) * 2, page * 2).flat();
-            const expected = records.filter((record: any) => selected.includes(record));
+        const groupPositions = [1, 2, 3, 4, 5, 5, 7, 8, 9];
+        const pages = [[0, 1], [2, 3], [4, 5, 6], [7, 8], []];
+        for (const [index, selected] of pages.entries()) {
             runtime.queries.length = 0;
-            const result = await JudgementService.list({ ...judgementQuery, page });
-            expect(result.pagination).toMatchObject({ total: 6, totalPages: 3 });
+            const result = await JudgementService.list({ ...judgementQuery, page: index + 1 });
+            expect(result.pagination).toMatchObject({ total: 8, totalPages: 4 });
             expect(result.items.map((record: any) => record.id)).toEqual(
-                expected.map((record: any) => record.id)
+                selected.map(position => records[position].id)
             );
-            expect(runtime.queries).toHaveLength(2);
+            expect(result.items.map((record: any) => record.card_group_id)).toEqual(
+                selected.map(position => groupPositions[position])
+            );
+            expect(runtime.queries).toHaveLength(selected.length ? 1 : 2);
             for (const item of result.items) {
                 expect(item.log_fetched_at).toBeInstanceOf(Date);
                 expect(item.full_record).toBeUndefined();
@@ -481,11 +472,15 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
         }
     });
 
-    it('applies filters before grouping and keeps table pagination/log hydration aligned', async () => {
+    it('keeps group boundaries through filtering and keeps table pagination/log hydration aligned', async () => {
         await seedJudgements();
-        const result = await JudgementService.list({ ...judgementQuery, uids: [3, 7], limit: 1 });
-        expect(result.pagination.total).toBe(1);
-        expect(result.items).toHaveLength(2);
+        const filtered = { ...judgementQuery, uids: [3, 7, 9], limit: 1 };
+        const result = await JudgementService.list(filtered);
+        expect(result.pagination.total).toBe(2);
+        expect(result.items.map((item: any) => item.uid)).toEqual([9, 7]);
+        const next = await JudgementService.list({ ...filtered, page: 2 });
+        expect(next.items.map((item: any) => item.uid)).toEqual([3]);
+        expect(next.items[0].card_group_id).not.toBe(result.items[0].card_group_id);
         runtime.queries.length = 0;
         const table = await JudgementService.list({
             ...judgementQuery,
@@ -493,11 +488,74 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
             limit: 3
         });
         expect(table.items).toHaveLength(3);
-        expect(table.pagination.total).toBe(8);
+        expect(table.pagination.total).toBe(9);
+        expect(table.items[0]).not.toHaveProperty('card_group_id');
         expect(
             runtime.queries.filter(query => /FROM `judgement_fetch_log`/.test(query))
         ).toHaveLength(1);
         expect(runtime.queries.join('\n')).not.toMatch(/`full_record`|`raw_response`|JOIN/);
+    });
+
+    it.each([undefined, 'card'])('matches usernames across history with group=%s', async group => {
+        const { JudgementFetchLog } = runtime.load('entities/judgement-fetch-log');
+        const log = await JudgementFetchLog.getRepository().save({ recordCount: 7 });
+        await User.getRepository().insert({ id: 10, name: 'BBB', color: 'Blue' });
+        await runtime
+            .load('entities/user-profile-history')
+            .UserProfileHistory.getRepository()
+            .insert({
+                userId: 10,
+                version: 1,
+                snapshot: { id: 10, name: 'BeforeAAA_%' }
+            });
+        const records = [
+            { uid: 10, name: 'AAA_%', time: 100, reason: 'earlier' },
+            { uid: 10, name: 'BBB', time: 200, reason: 'later' },
+            { uid: 11, name: 'aaaXY', time: 200, reason: 'later' },
+            { uid: 12, name: 'AAA_%', time: 100, reason: 'earlier' },
+            { uid: 12, name: 'Intermediate', time: 150, reason: 'middle' },
+            { uid: 12, name: 'SecondIntermediate', time: 150, reason: 'middle' },
+            { uid: 12, name: 'CCC', time: 200, reason: 'later' }
+        ];
+        for (const [index, record] of records.entries()) {
+            await JudgementRecord.getRepository().save({
+                ...record,
+                dedupKey: String(index).padStart(64, '0'),
+                userSnapshot: { uid: record.uid, name: record.name },
+                fullRecord: {},
+                fetchLogId: log.id
+            });
+        }
+        const query = { ...judgementQuery, group, name: 'aaa_%', startTime: 200 };
+        const result = await JudgementService.list(query);
+        expect(result.items).toMatchObject([
+            { uid: 12, name: 'CCC', current_name: 'CCC' },
+            { uid: 10, name: 'BBB', current_name: 'BBB' }
+        ]);
+        expect(result.pagination.total).toBe(group ? 1 : 2);
+        const archivedOnly = await JudgementService.list({ ...query, name: 'before' });
+        expect(archivedOnly.items.map((item: any) => item.uid)).toEqual([10]);
+        const middle = await JudgementService.list({
+            ...query,
+            name: 'CCC',
+            reason: 'middle',
+            startTime: 150
+        });
+        expect(middle.items).toMatchObject([
+            {
+                name: 'SecondIntermediate',
+                previous_recorded_names: ['Intermediate', 'AAA_%']
+            },
+            { name: 'Intermediate', previous_recorded_names: ['AAA_%'] }
+        ]);
+        const latest = await JudgementService.list({ ...query, name: 'bbb', startTime: 100 });
+        expect(latest.items).toMatchObject([
+            { uid: 10, name: 'BBB', current_name: 'BBB', previous_recorded_names: ['AAA_%'] },
+            { uid: 10, name: 'AAA_%', current_name: 'BBB' }
+        ]);
+        const empty = await JudgementService.list({ ...query, page: 2 });
+        expect(empty.items).toEqual([]);
+        expect(empty.pagination.total).toBe(result.pagination.total);
     });
 
     it('keeps reasons distinct beyond MariaDB sort prefixes and Unicode normalization', async () => {
@@ -518,12 +576,12 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
                 fetchLogId: log.id
             });
         }
-        // Verify SQL backfill produces identical card_group_hash values for legacy/raw-inserted rows.
-        expect(await JudgementService.backfillCardGroupHashes()).toBe(4);
-        expect(await JudgementService.backfillCardGroupHashes()).toBe(0);
         const response = await JudgementService.list({ ...judgementQuery, limit: 10 });
         expect(response.pagination.total).toBe(4);
         expect(response.items.map((item: any) => item.reason)).toEqual([...reasons].reverse());
+        // Legacy hashes are evaluated at read time until the background backfill writes them.
+        expect(await JudgementService.backfillCardGroupHashes()).toBe(4);
+        expect(await JudgementService.backfillCardGroupHashes()).toBe(0);
 
         // Second identical unfiltered page read should hit Redis cache with zero SQL queries.
         runtime.queries.length = 0;

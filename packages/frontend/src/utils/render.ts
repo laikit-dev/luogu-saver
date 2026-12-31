@@ -7,6 +7,24 @@ export interface MarkedSegment {
     marked: boolean;
 }
 
+export function markMatchingText(text: string, keyword: string): MarkedSegment[] {
+    const term = keyword.trim();
+    if (!term) return text ? [{ text, marked: false }] : [];
+
+    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    const segments: MarkedSegment[] = [];
+    let end = 0;
+    for (const match of text.matchAll(pattern)) {
+        if (match.index > end) {
+            segments.push({ text: text.slice(end, match.index), marked: false });
+        }
+        segments.push({ text: match[0], marked: true });
+        end = match.index + match[0].length;
+    }
+    if (end < text.length) segments.push({ text: text.slice(end), marked: false });
+    return segments;
+}
+
 export function parseMarkedText(value: string | undefined, fallback: string = ''): MarkedSegment[] {
     const raw = value || fallback;
     if (!raw) return [];
