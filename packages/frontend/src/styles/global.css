@@ -239,15 +239,29 @@ time {
     border: 0 !important;
 }
 
+.back-top-action,
+.judgement-history-back-action {
+    --floating-action-inset: var(--ui-floating-control-inset);
+    right: var(--floating-action-inset) !important;
+}
+
 .back-top-action {
-    right: var(--ui-floating-control-inset) !important;
-    bottom: calc(var(--ui-floating-control-inset) + env(safe-area-inset-bottom, 0px)) !important;
+    bottom: calc(var(--floating-action-inset) + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+.app-floating-control.judgement-history-back-action {
+    position: fixed;
+    z-index: 20;
+    bottom: calc(
+        var(--floating-action-inset) + env(safe-area-inset-bottom, 0px) +
+            var(--ui-floating-control-size) + var(--ui-space-2)
+    ) !important;
 }
 
 @media (max-width: 768px) {
-    .back-top-action {
-        right: var(--ui-space-4) !important;
-        bottom: calc(var(--ui-space-4) + env(safe-area-inset-bottom, 0px)) !important;
+    .back-top-action,
+    .judgement-history-back-action {
+        --floating-action-inset: var(--ui-space-4);
     }
 }
 

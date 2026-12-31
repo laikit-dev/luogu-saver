@@ -46,9 +46,4 @@ const markedName = computed(() => {
     min-width: 0;
     max-width: 100%;
 }
-
-.search-author :deep(mark) {
-    color: inherit;
-    background: color-mix(in srgb, currentColor 18%, transparent);
-}
 </style>

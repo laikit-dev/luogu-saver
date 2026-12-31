@@ -4,8 +4,11 @@ import { serializeJudgementParams, type JudgementQueryParams } from '@/api/judge
 
 export interface JudgementItem {
     id: number;
+    card_group_id?: number;
     uid: number;
     name: string;
+    current_name?: string;
+    previous_recorded_names?: string[];
     reason: string | null;
     revoked_permission: number;
     added_permission: number;

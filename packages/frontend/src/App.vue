@@ -171,7 +171,7 @@
                                     <n-gi class="footer-copyright">
                                         <p class="footer-element">
                                             <Copyright :size="14" />
-                                            <span> 2025-2026 洛谷保存站 </span>
+                                            <span> 2025-{{ currentYear }} 洛谷保存站 </span>
                                         </p>
                                     </n-gi>
                                     <n-gi class="footer-legal">
@@ -302,6 +302,7 @@ const MobileNavDrawer = defineAsyncComponent(() => import('@/components/MobileNa
 import { authToken, currentAuth, currentRole, isAuthenticated } from '@/utils/auth.ts';
 import { trackingConsent } from '@/utils/tracking-consent.ts';
 import { hasRole, UserRole } from '@/utils/permissions.ts';
+import { getPageScrollElement } from '@/utils/page-scroll.ts';
 import { dismissWhatsNewRelease, ensureCurrentAuth } from '@/api/auth.ts';
 import {
     SIDEBAR_COLLAPSED_STORAGE_KEY,
@@ -333,6 +334,7 @@ const UserNotificationCenter = defineAsyncComponent(
 );
 const router = useRouter();
 const route = useRoute();
+const currentYear = new Date().getFullYear();
 const { t } = useI18n();
 const { naiveLocale, naiveDateLocale } = useLocale();
 
@@ -723,10 +725,6 @@ const openNotifications = () => {
     }
 };
 
-const getPageScrollElement = () =>
-    document.querySelector<HTMLElement>(
-        '.app-main .n-scrollbar-container, .app-main > .n-layout-scroll-container, .page-scroll-container'
-    ) ?? document.documentElement;
 const handleBackTopClick = (event: MouseEvent) => {
     if (!reducedMotion.value) return;
     // BackTop hardcodes smooth scrolling, so capture reduced-motion clicks before its handler.

@@ -4,16 +4,18 @@ import { RouterLink } from 'vue-router';
 import { NIcon } from 'naive-ui';
 import { UserCog, UserMinus, UserPlus, UserRound } from 'lucide-vue-next';
 import Card from '@/components/Card.vue';
+import JudgementRecordedNames from '@/components/JudgementRecordedNames.vue';
+import MarkedText from '@/components/MarkedText.vue';
 import UserBadge from '@/components/UserBadge.vue';
 import UserPrizeBadge from '@/components/UserPrizeBadge.vue';
 import type { JudgementItem } from '@/api/judgement.ts';
 import {
+    formatJudgementTime,
     getJudgementPermissionNames,
     judgementUserColors,
     type JudgementDisplayOptions
 } from '@/utils/judgement.ts';
 import { useLuoguSource } from '@/utils/luogu-source.ts';
-import { formatDate } from '@/utils/render.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
 import { getLuoguAvatarUrl, handleLuoguAvatarError } from '@/utils/media.ts';
 
@@ -21,19 +23,35 @@ const props = defineProps<{
     item: JudgementItem;
     groupItems?: JudgementItem[];
     displayOptions: JudgementDisplayOptions;
+    nameKeyword?: string;
+    reasonKeyword?: string;
 }>();
 
 const { buildLuoguUrl } = useLuoguSource();
 const records = computed(() => (props.groupItems?.length ? props.groupItems : [props.item]));
-const users = computed(() =>
-    [...new Map(records.value.map(item => [item.uid, item])).values()].map(item => ({
+const users = computed(() => {
+    const recordedNames = new Map<number, Map<string, JudgementItem>>();
+    for (const item of records.value) {
+        if (!item.current_name) continue;
+        const names = recordedNames.get(item.uid) ?? new Map<string, JudgementItem>();
+        if (!names.has(item.name)) names.set(item.name, item);
+        recordedNames.set(item.uid, names);
+    }
+    return [...new Map(records.value.map(item => [item.uid, item])).values()].map(item => ({
         ...item,
+        name: item.current_name ?? item.name,
+        recordedNames: [...(recordedNames.get(item.uid)?.values() ?? [])],
         color: judgementUserColors[item.user.color?.toLowerCase() ?? '']
-    }))
-);
+    }));
+});
 const timeRange = computed(() => {
     const times = records.value.map(item => item.time);
-    return { start: Math.min(...times), end: Math.max(...times) };
+    const start = Math.min(...times);
+    return {
+        datetime: new Date(start * 1000).toISOString(),
+        start: formatJudgementTime(start),
+        end: formatJudgementTime(Math.max(...times))
+    };
 });
 const revokedPermissions = computed(() =>
     getJudgementPermissionNames(props.item.revoked_permission)
@@ -69,14 +87,10 @@ const status = computed(() => {
                 <n-icon :component="status.icon" :size="20" aria-hidden="true" />
                 {{ status.label }}
             </h2>
-            <time
-                v-if="displayOptions.time"
-                class="judgement-time"
-                :datetime="new Date(timeRange.start * 1000).toISOString()"
-            >
-                {{ formatDate(timeRange.start * 1000) }}
+            <time v-if="displayOptions.time" class="judgement-time" :datetime="timeRange.datetime">
+                {{ timeRange.start }}
                 <template v-if="timeRange.start !== timeRange.end">
-                    ～ {{ formatDate(timeRange.end * 1000) }}
+                    ～ {{ timeRange.end }}
                 </template>
             </time>
         </header>
@@ -102,29 +116,35 @@ const status = computed(() => {
                         @error="handleLuoguAvatarError"
                     />
                 </a>
-                <div class="user-cell">
-                    <RouterLink
-                        class="user-name"
-                        :class="{ 'is-suspended': isSuspendedUsername(user.name) }"
-                        :to="`/user/${user.uid}`"
-                        :style="{ color: user.color }"
-                    >
-                        {{ formatLuoguUsername(user.name, String(user.uid)) }}
-                    </RouterLink>
-                    <UserPrizeBadge
-                        v-if="
-                            (displayOptions.ccf && user.user.ccfLevel) ||
-                            (displayOptions.xcpc && user.user.xcpcLevel)
-                        "
-                        :ccf-level="displayOptions.ccf ? (user.user.ccfLevel ?? 0) : 0"
-                        :xcpc-level="displayOptions.xcpc ? (user.user.xcpcLevel ?? 0) : 0"
-                        :size="16"
-                    />
-                    <UserBadge
-                        v-if="displayOptions.badge && user.user.badge"
-                        :content="user.user.badge"
-                        :color="user.color"
-                    />
+                <div class="user-identity">
+                    <div class="user-cell">
+                        <RouterLink
+                            class="user-name"
+                            :class="{ 'is-suspended': isSuspendedUsername(user.name) }"
+                            :to="`/user/${user.uid}`"
+                            :style="{ color: user.color }"
+                        >
+                            <MarkedText
+                                :text="formatLuoguUsername(user.name, String(user.uid))"
+                                :keyword="nameKeyword ?? ''"
+                            />
+                        </RouterLink>
+                        <UserPrizeBadge
+                            v-if="
+                                (displayOptions.ccf && user.user.ccfLevel) ||
+                                (displayOptions.xcpc && user.user.xcpcLevel)
+                            "
+                            :ccf-level="displayOptions.ccf ? (user.user.ccfLevel ?? 0) : 0"
+                            :xcpc-level="displayOptions.xcpc ? (user.user.xcpcLevel ?? 0) : 0"
+                            :size="16"
+                        />
+                        <UserBadge
+                            v-if="displayOptions.badge && user.user.badge"
+                            :content="user.user.badge"
+                            :color="user.color"
+                        />
+                    </div>
+                    <JudgementRecordedNames :records="user.recordedNames" :keyword="nameKeyword" />
                 </div>
             </div>
         </div>
@@ -143,7 +163,9 @@ const status = computed(() => {
         </ul>
         <p v-else class="permission-unchanged">无权限变更</p>
 
-        <p v-if="displayOptions.reason" class="judgement-reason">{{ item.reason || '—' }}</p>
+        <p v-if="displayOptions.reason" class="judgement-reason">
+            <MarkedText :text="item.reason || '—'" :keyword="reasonKeyword ?? ''" />
+        </p>
     </Card>
 </template>
 
@@ -199,6 +221,9 @@ const status = computed(() => {
     align-items: center;
     min-width: 0;
     gap: var(--ui-space-1);
+}
+.user-identity {
+    min-width: 0;
 }
 .user-name {
     min-width: 0;

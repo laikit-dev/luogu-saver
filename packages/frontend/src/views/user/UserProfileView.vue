@@ -58,7 +58,7 @@ import {
     pendingProfileSyncTask
 } from '@/composables/useProfileSyncTask';
 import { markStarPromptEligible } from '@/composables/useStarPrompt.ts';
-import { getJudgementPermissionNames } from '@/utils/judgement.ts';
+import { formatJudgementTime, getJudgementPermissionNames } from '@/utils/judgement.ts';
 import { goBackIgnoringHash } from '@/utils/navigation-history';
 import { formatDate } from '@/utils/render.ts';
 import { requestErrorMessage } from '@/utils/request.ts';
@@ -1071,7 +1071,7 @@ onUnmounted(() => {
                                         :key="item.id"
                                         :title="judgementTitle(item)"
                                         :type="judgementType(item)"
-                                        :time="formatDate(item.time * 1000)"
+                                        :time="formatJudgementTime(item.time)"
                                     >
                                         <div
                                             v-if="item.revoked_permission || item.added_permission"

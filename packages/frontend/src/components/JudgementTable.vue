@@ -1,30 +1,38 @@
 <script setup lang="ts">
 import { computed, h } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
 import { NDataTable, type DataTableColumns } from 'naive-ui';
 import Card from '@/components/Card.vue';
+import JudgementRecordedNames from '@/components/JudgementRecordedNames.vue';
+import MarkedText from '@/components/MarkedText.vue';
 import UserBadge from '@/components/UserBadge.vue';
 import UserPrizeBadge from '@/components/UserPrizeBadge.vue';
 import type { JudgementItem } from '@/api/judgement.ts';
 import {
+    formatJudgementTime,
     getJudgementPermissionNames,
     judgementUserColors,
     type JudgementDisplayOptions
 } from '@/utils/judgement.ts';
 import { useLuoguSource } from '@/utils/luogu-source.ts';
-import { formatDate } from '@/utils/render.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
 import { getLuoguAvatarUrl, handleLuoguAvatarError } from '@/utils/media.ts';
+import { JUDGEMENT_UID_HISTORY_STATE } from '@/views/judgement/judgementRouteQuery.ts';
+import { saveJudgementScroll } from '@/views/judgement/judgementScroll.ts';
 
 const props = defineProps<{
     items: JudgementItem[];
     displayOptions: JudgementDisplayOptions;
+    nameKeyword?: string;
+    reasonKeyword?: string;
 }>();
 const { buildLuoguUrl } = useLuoguSource();
+const route = useRoute();
 
 function renderUser(row: JudgementItem) {
     const color = judgementUserColors[row.user.color?.toLowerCase() ?? ''];
-    const suspended = isSuspendedUsername(row.name);
+    const name = row.current_name ?? row.name;
+    const suspended = isSuspendedUsername(name);
     const children = [
         h(
             RouterLink,
@@ -33,7 +41,13 @@ function renderUser(row: JudgementItem) {
                 to: `/user/${row.uid}`,
                 style: suspended ? { color, textDecoration: 'line-through' } : { color }
             },
-            { default: () => formatLuoguUsername(row.name, String(row.uid)) }
+            {
+                default: () =>
+                    h(MarkedText, {
+                        text: formatLuoguUsername(name, String(row.uid)),
+                        keyword: props.nameKeyword ?? ''
+                    })
+            }
         )
     ];
     if (
@@ -51,7 +65,13 @@ function renderUser(row: JudgementItem) {
     if (props.displayOptions.badge && row.user.badge) {
         children.push(h(UserBadge, { content: row.user.badge, color }));
     }
-    return h('div', { class: 'user-cell' }, children);
+    return h('div', [
+        h('div', { class: 'user-cell' }, children),
+        h(JudgementRecordedNames, {
+            records: [row],
+            keyword: props.nameKeyword
+        })
+    ]);
 }
 
 function renderPermissionChanges(row: JudgementItem) {
@@ -67,7 +87,35 @@ function renderPermissionChanges(row: JudgementItem) {
 }
 
 const columns = computed<DataTableColumns<JudgementItem>>(() => {
-    const result: DataTableColumns<JudgementItem> = [{ title: 'UID', key: 'uid', width: 100 }];
+    const result: DataTableColumns<JudgementItem> = [
+        {
+            title: 'UID',
+            key: 'uid',
+            width: 100,
+            render: ({ uid }) =>
+                h(
+                    RouterLink,
+                    {
+                        class: 'judgement-uid-link',
+                        onClickCapture: (event: MouseEvent) =>
+                            saveJudgementScroll(event, route.fullPath),
+                        to: {
+                            name: 'judgement',
+                            query: {
+                                uid: String(uid),
+                                limit: route.query.limit,
+                                view: route.query.view === 'table' ? 'table' : undefined
+                            },
+                            hash: route.hash,
+                            state: { [JUDGEMENT_UID_HISTORY_STATE]: true }
+                        },
+                        'aria-label': `查看 UID ${uid} 的全部陶片`,
+                        title: '查看此用户名下所有记录'
+                    },
+                    { default: () => String(uid) }
+                )
+        }
+    ];
     if (props.displayOptions.avatar) {
         result.push({
             title: '头像',
@@ -81,18 +129,21 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                         href: buildLuoguUrl(`/user/${row.uid}`),
                         target: '_blank',
                         rel: 'noopener noreferrer',
-                        'aria-label': `在洛谷查看 ${row.name} 的主页`
+                        'aria-label': `在洛谷查看 ${row.current_name ?? row.name} 的主页`
                     },
                     [
                         h(
                             'span',
                             { class: 'user-avatar-fallback', 'aria-hidden': 'true' },
-                            (row.name || String(row.uid)).trim().slice(0, 1).toUpperCase()
+                            (row.current_name || row.name || String(row.uid))
+                                .trim()
+                                .slice(0, 1)
+                                .toUpperCase()
                         ),
                         h('img', {
                             class: 'user-avatar',
                             src: getLuoguAvatarUrl(row.uid),
-                            alt: `${row.name} 的头像`,
+                            alt: `${row.current_name ?? row.name} 的头像`,
                             loading: 'lazy',
                             onError: handleLuoguAvatarError
                         })
@@ -114,7 +165,8 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
             title: '原因',
             key: 'reason',
             minWidth: 300,
-            render: row => row.reason || '—'
+            render: row =>
+                h(MarkedText, { text: row.reason || '—', keyword: props.reasonKeyword ?? '' })
         });
     }
     if (props.displayOptions.time) {
@@ -122,7 +174,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
             title: '时间',
             key: 'time',
             width: 180,
-            render: row => formatDate(row.time * 1000)
+            render: row => formatJudgementTime(row.time)
         });
     }
     return result;
@@ -161,6 +213,14 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
     font-weight: 600;
     text-decoration: none;
     overflow-wrap: anywhere;
+}
+:deep(.judgement-uid-link) {
+    color: inherit;
+    text-decoration: none;
+}
+:deep(.judgement-uid-link:focus-visible) {
+    outline: 2px solid var(--ui-primary-color);
+    outline-offset: 2px;
 }
 :deep(.user-avatar-link) {
     position: relative;

@@ -939,6 +939,9 @@ onMounted(() => {
                 </Card>
 
                 <template v-if="!loading && article && !article.deleted">
+                    <div class="detail-section">
+                        <ArticleComments :article-id="article.id" />
+                    </div>
                     <section class="detail-section" aria-label="相关推荐">
                         <Card title="相关推荐">
                             <n-alert v-if="recError" type="error">
@@ -1010,9 +1013,6 @@ onMounted(() => {
                             <n-empty v-else description="暂无相关推荐" />
                         </Card>
                     </section>
-                    <div v-if="article" class="detail-section">
-                        <ArticleComments :article-id="article.id" />
-                    </div>
                 </template>
             </div>
 

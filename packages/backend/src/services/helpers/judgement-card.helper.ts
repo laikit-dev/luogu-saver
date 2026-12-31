@@ -5,22 +5,22 @@ export function paginateJudgementCards(
     records: Pick<JudgementRecord, 'id' | 'reason' | 'revokedPermission' | 'addedPermission'>[],
     query: JudgementPaginationQuery
 ): { ids: number[]; total: number } {
-    const groups = new Map<string, number>();
     const ids: number[] = [];
     const start = (query.page - 1) * query.limit;
     const end = start + query.limit;
+    let index = -1;
+    let previousKey: string | undefined;
     for (const record of records) {
         const key = JSON.stringify([
             record.revokedPermission,
             record.addedPermission,
             record.reason
         ]);
-        let index = groups.get(key);
-        if (index === undefined) {
-            index = groups.size;
-            groups.set(key, index);
+        if (key !== previousKey) {
+            index++;
+            previousKey = key;
         }
         if (index >= start && index < end) ids.push(record.id);
     }
-    return { ids, total: groups.size };
+    return { ids, total: index + 1 };
 }

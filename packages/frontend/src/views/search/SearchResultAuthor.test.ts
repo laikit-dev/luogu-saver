@@ -46,7 +46,7 @@ describe('search result authors', () => {
         expect(markup).toContain('user-Purple');
         expect(markup).toContain('href="/user/42"');
         expect(markup).toMatch(
-            /<mark>Indexed<\/mark> author[\s\S]*aria-label="OI 等级 6"[\s\S]*aria-label="ICPC\/CCPC 等级 8"[\s\S]*&lt;b&gt;Aya&lt;\/b&gt;/
+            /<mark[^>]*class="search-match"[^>]*>Indexed<\/mark> author[\s\S]*aria-label="OI 等级 6"[\s\S]*aria-label="ICPC\/CCPC 等级 8"[\s\S]*&lt;b&gt;Aya&lt;\/b&gt;/
         );
         expect(markup).not.toContain('<b>Aya</b>');
         expect(markup).not.toContain('user-link-avatar');
@@ -59,14 +59,14 @@ describe('search result authors', () => {
 
         expect(markup).toContain('Current author');
         expect(markup).not.toContain('Indexed');
-        expect(markup).not.toContain('<mark>');
+        expect(markup).not.toMatch(/<mark[\s>]/);
         expect(markup).toContain('Aya');
     });
 
     it.each([null, undefined])('falls back to the index when author is %s', async author => {
         const markup = await renderHit({ ...hit, author });
 
-        expect(markup).toContain('<mark>Indexed</mark> author');
+        expect(markup).toMatch(/<mark[^>]*>Indexed<\/mark> author/);
         expect(markup).toContain('href="/user/42"');
         expect(markup).not.toContain('user-prize-badge');
         expect(markup).not.toContain('user-badge');

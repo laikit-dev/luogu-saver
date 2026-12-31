@@ -37,7 +37,7 @@ The card group hash (`card_group_hash`) SHALL be the lowercase hexadecimal SHA-2
 
 This digest is byte-for-byte identical to MariaDB `SHA2(CONCAT(revoked_permission, ':', added_permission, ':', IF(reason IS NULL, 'N', CONCAT('S:', HEX(CONVERT(reason USING utf8mb4))))), 256)`, preserving exact case, trailing whitespace, `NULL` vs `""`, long-prefix, and Unicode normalization distinctions.
 
-The table SHALL index `(time, id)`, `(uid, time, id)`, `(created_at, id)`, `fetch_log_id`, and `(card_group_hash, time, id)`. Both `JudgementService.persistFetchedResult` and peer import SHALL populate `card_group_hash` on insert. `JudgementService.backfillCardGroupHashes()` SHALL idempotently populate any legacy rows with `card_group_hash IS NULL` in bounded `ORDER BY id` batches with transaction-conflict retry in the background after backend HTTP startup (without blocking readiness, while grouped reads self-heal on demand if any `NULL` row is encountered). When the duplicate key already exists, synchronization SHALL preserve the first persisted snapshots and fetch-log association.
+The table SHALL index `(time, id)`, `(uid, time, id)`, `(created_at, id)`, `fetch_log_id`, and `(card_group_hash, time, id)`. Both `JudgementService.persistFetchedResult` and peer import SHALL populate `card_group_hash` on insert. `JudgementService.backfillCardGroupHashes()` SHALL idempotently populate any legacy rows with `card_group_hash IS NULL` in bounded `ORDER BY id` batches with transaction-conflict retry in the background after backend HTTP startup without blocking readiness. Grouped reads SHALL compute the equivalent hash in SQL for rows whose persisted hash is `NULL`. When the duplicate key already exists, synchronization SHALL preserve the first persisted snapshots and fetch-log association.
 
 Peer import (`peering-system.spec.md` Section 12.6) inserts records received from the other peer with the same duplicate key. For such a record, `user_snapshot` is the peer's `user` object and `full_record` is `{ user, time, reason, revokedPermission, addedPermission }` rebuilt from the peer item.
 
@@ -107,7 +107,7 @@ The endpoint SHALL accept these optional filters:
 | Query        | Meaning                                                               |
 | ------------ | --------------------------------------------------------------------- |
 | `uid`        | Comma-separated unique positive user IDs                              |
-| `name`       | Trimmed literal substring, maximum 100 characters                     |
+| `name`       | Trimmed literal substring of a known username, maximum 100 characters |
 | `reason`     | Trimmed literal substring, maximum 200 characters                     |
 | `start_time` | Positive Unix second; record time must be greater than or equal to it |
 | `end_time`   | Positive Unix second; record time must be less than or equal to it    |
@@ -117,6 +117,14 @@ The endpoint SHALL accept these optional filters:
 
 All supplied filters SHALL be combined with AND. `%`, `_`, and the SQL escape character in `name` and `reason` SHALL be treated literally. An omitted time boundary SHALL leave that side of the interval unbounded. If both time boundaries are supplied, `start_time` SHALL NOT exceed `end_time`. Each supplied time boundary SHALL NOT exceed `4294967295`. Results SHALL be ordered by `time DESC, id DESC`.
 
+#### Username search
+
+When `name` is supplied, a record SHALL match that filter if at least one name associated with its UID matches the literal substring. Candidate names SHALL come from `user.name`, the retained `user_profile_history.snapshot.name`, and all stored `judgement_record.name` values for that UID. Candidate names SHALL be evaluated independently of the other request filters. Search SHALL use case-insensitive SQL LIKE and preserve literal escaping. The other request filters and pagination SHALL apply to the matching judgement records.
+
+Each item in a username search SHALL include `current_name: string`. The current name SHALL be `user.name` if present, otherwise the name on the latest judgement by `time DESC, id DESC` for that UID. Items in requests without a username filter SHALL omit `current_name`. The existing `name` and `user` fields SHALL retain the event snapshot values in all responses.
+
+Each item in a username search SHALL also include `previous_recorded_names: string[]`. Select records with the same UID and a strictly smaller `(time, id)` pair than the item. From these records, exclude names equal to the item's recorded name by byte equality and exclude the upstream placeholder `#SUSPENDED#`. For each remaining distinct byte-exact name, retain its highest `(time, id)` pair. Return the names in descending order of their retained pairs. Items in requests without a username filter SHALL omit this field.
+
 The endpoint SHALL return each record's persisted reason and permission fields without redaction. Existing legacy visibility-request rows SHALL NOT affect reads. The endpoint SHALL call `ctx.success` (or `ctx.successJson` with the identical JSON envelope when serving a pre-serialized cached page) with list-item fields:
 
 ```typescript
@@ -125,6 +133,8 @@ The endpoint SHALL return each record's persisted reason and permission fields w
         id: number;
         uid: number;
         name: string;
+        current_name?: string;
+        previous_recorded_names?: string[];
         reason: string | null;
         revoked_permission: number;
         added_permission: number;
@@ -149,19 +159,19 @@ The endpoint SHALL NOT return `full_record`. The `full_record` database column S
 
 The optional query `group` SHALL accept only `card`. Any other supplied value SHALL produce application error code `400`. When omitted, pagination SHALL count individual records as specified above.
 
-For `group=card`, the endpoint SHALL apply all filters before grouping. Two records SHALL belong to the same group if and only if their revoked permission values, added permission values, and reasons are exactly equal. Reason equality SHALL be case-sensitive and whitespace-sensitive; `null` and the empty string SHALL be distinct. Event time and UID SHALL NOT partition groups.
+For `group=card`, the endpoint SHALL order all stored records by `time DESC, id DESC`. The first record and each record whose revoked permission value, added permission value, or reason differs from the immediately preceding record SHALL start a new group. Reason equality SHALL preserve case and whitespace and distinguish `null` from the empty string. Elapsed time and UID SHALL NOT start a new group by themselves.
 
-The endpoint SHALL order records by `time DESC, id DESC`, then order groups by their first record in that sequence. It SHALL apply `page` and `limit` to groups. `pagination.total` SHALL equal the number of groups, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain every matching record in each selected group, ordered by `time DESC, id DESC`; its length MAY exceed `limit`. Grouping SHALL execute in SQL over the indexed persisted column `card_group_hash` (`GROUP BY record.card_group_hash` ordered by `MAX(CAST(time AS UNSIGNED) * 4294967296 + CAST(id AS UNSIGNED)) DESC`) so rows and user snapshots outside the requested page are never loaded into Node memory.
+The endpoint SHALL apply all filters to group members after assigning groups. It SHALL discard groups with no matching records, preserve the relative order of the remaining groups, and apply `page` and `limit` to those groups. `pagination.total` SHALL count the groups with at least one matching record, and `totalPages` SHALL equal `ceil(total / limit)`. The response `items` SHALL contain all matching records in each selected group in `time DESC, id DESC` order, and its length MAY exceed `limit`. Each of these items SHALL include a numeric `card_group_id` equal to the one-based position of the first record in its group in the full ordered sequence. Ungrouped items SHALL omit `card_group_id`.
 
-The grouped page query SHALL return the group total using `COUNT(*) OVER()` before applying `LIMIT` and `OFFSET`. On cache miss, when the requested group page is non-empty, the service SHALL execute exactly two SQL statements: grouped page selection with its total, then selected-record hydration via `record.card_group_hash IN (...)` with log timestamps. If a grouped page unexpectedly observes a `NULL` `card_group_hash` (for example from an unbackfilled row inserted outside standard paths), the service SHALL run `backfillCardGroupHashes()` and re-execute the grouped query so `NULL` rows are never merged or dropped. When the requested page is empty, the service SHALL execute a grouped count fallback so out-of-range pages retain the correct total, and SHALL NOT query records or logs.
+SQL SHALL compare adjacent hashes, assign each row its group start, and rank the matching groups before selecting the page. The page query SHALL return the total and hydrate the selected records and log timestamps in one SQL statement. When the page query returns no records, a second SQL statement SHALL count the distinct matching groups. Username search SHALL batch-load current names for UIDs on the returned page and previous recorded names for records on that page. Judgement rows and user snapshots outside the requested page SHALL NOT be loaded into Node memory.
 
 #### Default pagination and statistics caching
 
 Unfiltered `GET /judgement` requests (`uid`, `name`, `reason`, `start_time`, `end_time`, `rev_perm`, `add_perm`, `no_perm` all absent/empty) with `page <= 20` and standard page sizes `limit ∈ {10, 20, 50, 100}` MAY be cached in Redis under versioned keys (`judgement:cache_version`, TTL 1200 seconds) with in-process single-flight deduplication and in a bounded short-TTL in-process pre-serialized response cache (15 seconds). `GET /judgement/stats` MAY be cached in Redis at fixed key `judgement:stats` (TTL 1200 seconds) and in the 15-second in-process pre-serialized response cache. Persisting new judgement records (via `JudgementService.persistFetchedResult` or peer import) SHALL invalidate cached list and stats entries by deleting `judgement:stats`, advancing `judgement:cache_version`, and clearing the in-process cache; recording a fetch log (including `recordFetchFailure`) SHALL invalidate `judgement:stats`. On Redis failure, reads and writes SHALL fall back cleanly to MariaDB without failing the request.
 
-The frontend SHALL request `group=card` in card mode and omit `group` in table mode. It SHALL reset the page to `1` and reload when the mode changes. In card mode, the total and page-size controls SHALL count cards. Each card SHALL display each UID once and the minimum and maximum event times of its group (one time when equal). Table mode SHALL retain record pagination.
+The frontend SHALL request `group=card` in card mode and omit `group` in table mode. It SHALL reset the page to `1` and reload when the mode changes. In card mode, the total and page-size controls SHALL count cards. The frontend SHALL use `card_group_id` to keep separate groups apart when filtering hides intervening records. Each card SHALL display each UID once and the minimum and maximum event times of its displayed records (one time when equal). Table mode SHALL retain record pagination.
 
-The judgement list SHALL NOT display a UID field. User identity links SHALL continue to use the UID returned by the API.
+The table SHALL render each UID as a link to the judgement list with that UID as its only filter. The link SHALL reset pagination to the first page and preserve page size and an explicit table view. User identity links SHALL continue to use the UID returned by the API.
 
 ### 5.3 GET /judgement/logs
 
@@ -191,7 +201,7 @@ The judgement list view SHALL request `GET /judgement` when mounted. While the v
 
 `JudgementQuery` and `JudgementPaginationQuery` SHALL be declared and exported beside the service methods that consume them. HTTP query parsers SHALL import these contracts from the service and SHALL NOT declare or re-export them.
 
-SQL card-group pagination SHALL execute inside `JudgementService.list()`. The pure in-memory reference helper `paginateJudgementCards` SHALL remain in `services/helpers/judgement-card.helper.ts` using the persisted record fields and service pagination contract without duplicate type declarations.
+SQL card-group pagination SHALL execute inside `JudgementService.list()`. The pure in-memory reference helper `paginateJudgementCards` SHALL remain in `services/helpers/judgement-card.helper.ts` using the persisted record fields and service pagination contract without duplicate type declarations. The helper SHALL paginate contiguous groups in its ordered input.
 
 The upstream response validator SHALL be private to `workers/handlers/task/save/judgement.handler.ts`. Its validation constraints and preservation of additional upstream fields SHALL remain as specified in Section 3. It SHALL NOT be exported through a separate schema module.
 
