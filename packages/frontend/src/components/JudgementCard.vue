@@ -25,33 +25,26 @@ const props = defineProps<{
     groupItems?: JudgementItem[];
     displayOptions: JudgementDisplayOptions;
     nameKeyword?: string;
+    nameSearch?: string;
     reasonKeyword?: string;
 }>();
 
 const { buildLuoguUrl } = useLuoguSource();
 const records = computed(() => (props.groupItems?.length ? props.groupItems : [props.item]));
 const users = computed(() => {
-    const searchingName = Boolean(props.nameKeyword?.trim());
-    const identities = new Map<string, JudgementItem>();
-    const recordedNames = new Map<number, Map<string, JudgementItem>>();
+    const usersByUid = new Map<number, Map<string, JudgementItem>>();
     for (const item of records.value) {
-        if (searchingName) {
-            const key = `${item.uid}:${item.name}`;
-            if (!identities.has(key)) identities.set(key, item);
-            continue;
-        }
-        identities.set(String(item.uid), item);
-        if (!item.current_name) continue;
-        const names = recordedNames.get(item.uid) ?? new Map<string, JudgementItem>();
+        const names = usersByUid.get(item.uid) ?? new Map<string, JudgementItem>();
         if (!names.has(item.name)) names.set(item.name, item);
-        recordedNames.set(item.uid, names);
+        usersByUid.set(item.uid, names);
     }
-    return [...identities].map(([key, item]) => ({
-        ...item,
-        key,
-        name: searchingName ? item.name : (item.current_name ?? item.name),
-        recordedNames: searchingName ? [item] : [...(recordedNames.get(item.uid)?.values() ?? [])],
-        color: judgementUserColors[item.user.color?.toLowerCase() ?? '']
+    return [...usersByUid].map(([uid, names]) => ({
+        uid,
+        name: names.keys().next().value ?? String(uid),
+        records: [...names.values()].map(item => ({
+            ...item,
+            color: judgementUserColors[item.user.color?.toLowerCase() ?? '']
+        }))
     }));
 });
 const timeRange = computed(() => {
@@ -106,7 +99,7 @@ const status = computed(() => {
         </header>
 
         <div class="judgement-users">
-            <div v-for="user in users" :key="user.key" class="judgement-user">
+            <div v-for="user in users" :key="user.uid" class="judgement-user">
                 <a
                     v-if="displayOptions.avatar"
                     class="user-avatar-link"
@@ -127,34 +120,36 @@ const status = computed(() => {
                     />
                 </a>
                 <div class="user-identity">
-                    <div class="user-cell">
-                        <RouterLink
-                            class="user-name"
-                            :class="{ 'is-suspended': isJudgementSuspendedName(user.name) }"
-                            :to="`/user/${user.uid}`"
-                            :style="{ color: user.color }"
-                        >
-                            <MarkedText
-                                :text="formatLuoguUsername(user.name, String(user.uid))"
-                                :keyword="nameKeyword ?? ''"
+                    <div v-for="record in user.records" :key="record.name">
+                        <div class="user-cell">
+                            <RouterLink
+                                class="user-name"
+                                :class="{ 'is-suspended': isJudgementSuspendedName(record.name) }"
+                                :to="`/user/${user.uid}`"
+                                :style="{ color: record.color }"
+                            >
+                                <MarkedText
+                                    :text="formatLuoguUsername(record.name, String(user.uid))"
+                                    :keyword="nameKeyword ?? ''"
+                                />
+                            </RouterLink>
+                            <UserPrizeBadge
+                                v-if="
+                                    (displayOptions.ccf && record.user.ccfLevel) ||
+                                    (displayOptions.xcpc && record.user.xcpcLevel)
+                                "
+                                :ccf-level="displayOptions.ccf ? (record.user.ccfLevel ?? 0) : 0"
+                                :xcpc-level="displayOptions.xcpc ? (record.user.xcpcLevel ?? 0) : 0"
+                                :size="16"
                             />
-                        </RouterLink>
-                        <UserPrizeBadge
-                            v-if="
-                                (displayOptions.ccf && user.user.ccfLevel) ||
-                                (displayOptions.xcpc && user.user.xcpcLevel)
-                            "
-                            :ccf-level="displayOptions.ccf ? (user.user.ccfLevel ?? 0) : 0"
-                            :xcpc-level="displayOptions.xcpc ? (user.user.xcpcLevel ?? 0) : 0"
-                            :size="16"
-                        />
-                        <UserBadge
-                            v-if="displayOptions.badge && user.user.badge"
-                            :content="user.user.badge"
-                            :color="user.color"
-                        />
+                            <UserBadge
+                                v-if="displayOptions.badge && record.user.badge"
+                                :content="record.user.badge"
+                                :color="record.color"
+                            />
+                        </div>
+                        <JudgementRecordedNames :record="record" :search-name="nameSearch" />
                     </div>
-                    <JudgementRecordedNames :records="user.recordedNames" :keyword="nameKeyword" />
                 </div>
             </div>
         </div>
@@ -231,6 +226,8 @@ const status = computed(() => {
     gap: var(--ui-space-1);
 }
 .user-identity {
+    display: grid;
+    gap: var(--ui-space-2);
     min-width: 0;
 }
 .user-name {
