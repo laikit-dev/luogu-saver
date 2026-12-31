@@ -6,7 +6,9 @@
         "options": {
             "auto": "跟随系统",
             "zhCN": "简体中文",
-            "enUS": "English"
+            "enUS": "English",
+            "zhMeme": "梗体中文",
+            "zhDragon": "龙体中文"
         }
     },
     "autoPangu": {

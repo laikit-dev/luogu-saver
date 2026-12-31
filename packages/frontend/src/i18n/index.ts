@@ -11,10 +11,34 @@ import zhCNJudgement from '@/locales/zh-CN/judgement.json';
 import zhCNSettings from '@/locales/zh-CN/settings.json';
 import zhCNBackend from '@/locales/zh-CN/backend.json';
 
-export type SupportedLocale = 'zh-CN' | 'en-US';
+export type SupportedLocale = 'zh-CN' | 'en-US' | 'zh-meme' | 'zh-dragon';
 export type LocalePreference = 'auto' | SupportedLocale;
 
-export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['zh-CN', 'en-US'];
+export const SUPPORTED_LOCALES: readonly SupportedLocale[] = [
+    'zh-CN',
+    'en-US',
+    'zh-meme',
+    'zh-dragon'
+];
+
+/** Joke locales are selectable in settings but never chosen by browser auto-detection. */
+export const MANUAL_ONLY_LOCALES: readonly SupportedLocale[] = ['zh-meme', 'zh-dragon'];
+
+export const LOCALE_MODULE_NAMES = [
+    'common',
+    'nav',
+    'home',
+    'article',
+    'paste',
+    'plaza',
+    'search',
+    'user',
+    'judgement',
+    'settings',
+    'backend'
+] as const;
+
+export type LocaleModuleName = (typeof LOCALE_MODULE_NAMES)[number];
 
 const zhCNMessages = {
     common: zhCNCommon,
@@ -46,44 +70,72 @@ export const i18n = createI18n({
 
 const loadedLocales = new Set<SupportedLocale>(['zh-CN']);
 
-async function loadEnUSMessages(): Promise<MessageSchema> {
-    const [common, nav, home, article, paste, plaza, search, user, judgement, settings, backend] =
-        await Promise.all([
-            import('@/locales/en-US/common.json'),
-            import('@/locales/en-US/nav.json'),
-            import('@/locales/en-US/home.json'),
-            import('@/locales/en-US/article.json'),
-            import('@/locales/en-US/paste.json'),
-            import('@/locales/en-US/plaza.json'),
-            import('@/locales/en-US/search.json'),
-            import('@/locales/en-US/user.json'),
-            import('@/locales/en-US/judgement.json'),
-            import('@/locales/en-US/settings.json'),
-            import('@/locales/en-US/backend.json')
-        ]);
+const localeJsonModules = import.meta.glob('../locales/*/*.json');
 
-    return {
-        common: common.default,
-        nav: nav.default,
-        home: home.default,
-        article: article.default,
-        paste: paste.default,
-        plaza: plaza.default,
-        search: search.default,
-        user: user.default,
-        judgement: judgement.default,
-        settings: settings.default,
-        backend: backend.default
-    };
+export function isSupportedLocale(value: unknown): value is SupportedLocale {
+    return typeof value === 'string' && (SUPPORTED_LOCALES as readonly string[]).includes(value);
+}
+
+export function isManualOnlyLocale(value: unknown): value is SupportedLocale {
+    return typeof value === 'string' && (MANUAL_ONLY_LOCALES as readonly string[]).includes(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Overlay translated strings onto the zh-CN bundle.
+ * Missing keys and Weblate empty strings stay on the Chinese source text.
+ */
+export function mergeLocaleMessages(base: unknown, overlay: unknown): unknown {
+    if (!isRecord(base)) {
+        if (typeof overlay === 'string' && overlay !== '') return overlay;
+        return base;
+    }
+
+    const overlayRecord = isRecord(overlay) ? overlay : {};
+    const merged: Record<string, unknown> = {};
+    for (const [key, baseValue] of Object.entries(base)) {
+        merged[key] = mergeLocaleMessages(baseValue, overlayRecord[key]);
+    }
+    return merged;
+}
+
+async function loadLocaleModule(locale: SupportedLocale, moduleName: LocaleModuleName) {
+    const path = `../locales/${locale}/${moduleName}.json`;
+    const loader = localeJsonModules[path];
+    if (!loader) {
+        throw new Error(`Missing locale file: ${path}`);
+    }
+    const loaded = await loader();
+    if (isRecord(loaded) && 'default' in loaded) {
+        return loaded.default;
+    }
+    return loaded;
+}
+
+async function loadLazyLocaleMessages(locale: SupportedLocale): Promise<Record<string, unknown>> {
+    const entries = await Promise.all(
+        LOCALE_MODULE_NAMES.map(async moduleName => {
+            const messages = await loadLocaleModule(locale, moduleName);
+            return [moduleName, messages] as const;
+        })
+    );
+    return Object.fromEntries(entries);
 }
 
 export async function ensureLocaleMessagesLoaded(locale: SupportedLocale): Promise<void> {
     if (loadedLocales.has(locale)) return;
-    if (locale === 'en-US') {
-        const messages = await loadEnUSMessages();
-        i18n.global.setLocaleMessage('en-US', messages);
-        loadedLocales.add('en-US');
-    }
+
+    const loaded = await loadLazyLocaleMessages(locale);
+    // Partial joke-locale files (and empty Weblate placeholders) inherit zh-CN for every missing key.
+    const messages = isManualOnlyLocale(locale)
+        ? (mergeLocaleMessages(zhCNMessages, loaded) as MessageSchema)
+        : (loaded as unknown as MessageSchema);
+
+    i18n.global.setLocaleMessage(locale, messages);
+    loadedLocales.add(locale);
 }
 
 export function translateBackendKey(
@@ -92,7 +144,7 @@ export function translateBackendKey(
 ): string | null {
     if (!messageKey) return null;
     const fullKey = `backend.${messageKey}`;
-    if (i18n.global.te(fullKey)) {
+    if (i18n.global.te(fullKey) || i18n.global.te(fullKey, 'zh-CN')) {
         return String(i18n.global.t(fullKey, messageParams ?? {}));
     }
     return null;

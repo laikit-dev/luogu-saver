@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ensureLocaleMessagesLoaded, i18n } from './index';
+import {
+    ensureLocaleMessagesLoaded,
+    i18n,
+    MANUAL_ONLY_LOCALES,
+    mergeLocaleMessages
+} from './index';
 import { resolveBackendMessage } from '@/utils/request';
 
 const LOCALE_MODULES = [
@@ -24,6 +29,19 @@ const enUSFiles = import.meta.glob<Record<string, unknown>>('../locales/en-US/*.
     eager: true,
     import: 'default'
 });
+const zhMemeFiles = import.meta.glob<Record<string, unknown>>('../locales/zh-meme/*.json', {
+    eager: true,
+    import: 'default'
+});
+const zhDragonFiles = import.meta.glob<Record<string, unknown>>('../locales/zh-dragon/*.json', {
+    eager: true,
+    import: 'default'
+});
+
+const PARTIAL_LOCALE_FILES = {
+    'zh-meme': zhMemeFiles,
+    'zh-dragon': zhDragonFiles
+} as const;
 
 function flattenNestedJson(obj: Record<string, unknown>, prefix = ''): Record<string, string> {
     const out: Record<string, string> = {};
@@ -47,7 +65,7 @@ function extractPlaceholders(text: string): string[] {
 
 function readLocaleModule(
     files: Record<string, Record<string, unknown>>,
-    locale: 'zh-CN' | 'en-US',
+    locale: string,
     moduleName: string
 ): Record<string, string> {
     const key = `../locales/${locale}/${moduleName}.json`;
@@ -72,6 +90,68 @@ describe('frontend locale parity', () => {
             ).toEqual(extractPlaceholders(zhCN[key] ?? ''));
         }
     });
+
+    it.each(MANUAL_ONLY_LOCALES)(
+        'allows %s to be a partial subset of zh-CN with no unknown keys',
+        locale => {
+            const files = PARTIAL_LOCALE_FILES[locale as keyof typeof PARTIAL_LOCALE_FILES];
+            for (const moduleName of LOCALE_MODULES) {
+                const zhCN = readLocaleModule(zhCNFiles, 'zh-CN', moduleName);
+                const partial = readLocaleModule(files, locale, moduleName);
+                const zhKeys = new Set(Object.keys(zhCN));
+
+                for (const [key, value] of Object.entries(partial)) {
+                    expect(
+                        zhKeys.has(key),
+                        `Unknown key ${locale}/${moduleName}.json: ${key}`
+                    ).toBe(true);
+                    if (value === '') continue;
+                    expect(
+                        extractPlaceholders(value),
+                        `Placeholder mismatch in ${locale}/${moduleName}.json at ${key}`
+                    ).toEqual(extractPlaceholders(zhCN[key] ?? ''));
+                }
+            }
+        }
+    );
+});
+
+describe('joke locale fallback', () => {
+    beforeEach(async () => {
+        await ensureLocaleMessagesLoaded('en-US');
+        i18n.global.locale.value = 'zh-CN';
+    });
+
+    it('merges empty Weblate placeholders onto zh-CN and skips empty strings', () => {
+        expect(
+            mergeLocaleMessages(
+                { siteName: '洛谷保存站', nested: { title: '设置' } },
+                { siteName: '', nested: { title: '設定梗' } }
+            )
+        ).toEqual({ siteName: '洛谷保存站', nested: { title: '設定梗' } });
+    });
+
+    it.each(MANUAL_ONLY_LOCALES)(
+        'falls back to zh-CN for untranslated keys in %s',
+        async locale => {
+            await ensureLocaleMessagesLoaded(locale);
+
+            i18n.global.locale.value = 'zh-CN';
+            const zhSiteName = String(i18n.global.t('common.siteName'));
+            const zhNotFound = String(i18n.global.t('backend.article.notFound'));
+
+            i18n.global.locale.value = locale;
+            expect(i18n.global.t('common.siteName')).toBe(zhSiteName);
+            expect(i18n.global.t('settings.language.options.zhMeme')).toBe('梗体中文');
+            expect(i18n.global.t('settings.language.options.zhDragon')).toBe('龙体中文');
+
+            const payload = {
+                message: 'Article not found',
+                messageKey: 'article.notFound'
+            };
+            expect(resolveBackendMessage(payload, 'fallback')).toBe(zhNotFound);
+        }
+    );
 });
 
 describe('resolveBackendMessage', () => {

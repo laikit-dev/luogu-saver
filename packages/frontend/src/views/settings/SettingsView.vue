@@ -76,7 +76,9 @@ const { localePreference } = useLocale();
 const localeOptions = computed(() => [
     { label: t('settings.language.options.auto'), value: 'auto' },
     { label: t('settings.language.options.zhCN'), value: 'zh-CN' },
-    { label: t('settings.language.options.enUS'), value: 'en-US' }
+    { label: t('settings.language.options.enUS'), value: 'en-US' },
+    { label: t('settings.language.options.zhMeme'), value: 'zh-meme' },
+    { label: t('settings.language.options.zhDragon'), value: 'zh-dragon' }
 ]);
 const uiThemePreset = inject(uiThemePresetKey)!;
 const uiThemeMode = inject(uiThemeModeKey)!;
