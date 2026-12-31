@@ -498,7 +498,7 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
 
     it.each([undefined, 'card'])('matches usernames across history with group=%s', async group => {
         const { JudgementFetchLog } = runtime.load('entities/judgement-fetch-log');
-        const log = await JudgementFetchLog.getRepository().save({ recordCount: 7 });
+        const log = await JudgementFetchLog.getRepository().save({ recordCount: 10 });
         await User.getRepository().insert({ id: 10, name: 'BBB', color: 'Blue' });
         await runtime
             .load('entities/user-profile-history')
@@ -513,6 +513,9 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
             { uid: 10, name: 'BBB', time: 200, reason: 'later' },
             { uid: 11, name: 'aaaXY', time: 200, reason: 'later' },
             { uid: 12, name: 'AAA_%', time: 100, reason: 'earlier' },
+            { uid: 12, name: ' #SUSPENDED# ', time: 110, reason: 'earlier' },
+            { uid: 12, name: ' 封禁用户 ', time: 120, reason: 'earlier' },
+            { uid: 12, name: 'CCC', time: 130, reason: 'earlier' },
             { uid: 12, name: 'Intermediate', time: 150, reason: 'middle' },
             { uid: 12, name: 'SecondIntermediate', time: 150, reason: 'middle' },
             { uid: 12, name: 'CCC', time: 200, reason: 'later' }
@@ -548,6 +551,14 @@ describe.skipIf(!integrationEnabled)('backend performance contracts with MariaDB
             },
             { name: 'Intermediate', previous_recorded_names: ['AAA_%'] }
         ]);
+        const byUid = await JudgementService.list({
+            ...query,
+            name: undefined,
+            uids: [12],
+            reason: 'middle',
+            startTime: 150
+        });
+        expect(byUid).toEqual(middle);
         const latest = await JudgementService.list({ ...query, name: 'bbb', startTime: 100 });
         expect(latest.items).toMatchObject([
             { uid: 10, name: 'BBB', current_name: 'BBB', previous_recorded_names: ['AAA_%'] },

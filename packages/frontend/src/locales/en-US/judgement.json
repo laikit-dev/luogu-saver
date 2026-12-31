@@ -2,7 +2,7 @@
     "title": "Judgement Log",
     "subtitle": "Browse archived Luogu user permission changes and judgement records",
     "status": {
-        "record": "Permission Record",
+        "record": "Cheating Penalty",
         "change": "Permission Changed",
         "revoked": "Permission Revoked",
         "added": "Permission Granted"

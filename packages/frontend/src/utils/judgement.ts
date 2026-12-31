@@ -1,4 +1,9 @@
 import type { JudgementItem } from '@/api/judgement.ts';
+import { isSuspendedUsername, SUSPENDED_USERNAME_LABEL } from '@/utils/user.ts';
+
+export function isJudgementSuspendedName(name: string): boolean {
+    return isSuspendedUsername(name) || name.trim() === SUSPENDED_USERNAME_LABEL;
+}
 
 const judgementTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric',

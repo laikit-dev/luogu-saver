@@ -12,11 +12,12 @@ import type { JudgementItem } from '@/api/judgement.ts';
 import {
     formatJudgementTime,
     getJudgementPermissionNames,
+    isJudgementSuspendedName,
     judgementUserColors,
     type JudgementDisplayOptions
 } from '@/utils/judgement.ts';
 import { useLuoguSource } from '@/utils/luogu-source.ts';
-import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
+import { formatLuoguUsername } from '@/utils/user.ts';
 import { getLuoguAvatarUrl, handleLuoguAvatarError } from '@/utils/media.ts';
 
 const props = defineProps<{
@@ -30,17 +31,26 @@ const props = defineProps<{
 const { buildLuoguUrl } = useLuoguSource();
 const records = computed(() => (props.groupItems?.length ? props.groupItems : [props.item]));
 const users = computed(() => {
+    const searchingName = Boolean(props.nameKeyword?.trim());
+    const identities = new Map<string, JudgementItem>();
     const recordedNames = new Map<number, Map<string, JudgementItem>>();
     for (const item of records.value) {
+        if (searchingName) {
+            const key = `${item.uid}:${item.name}`;
+            if (!identities.has(key)) identities.set(key, item);
+            continue;
+        }
+        identities.set(String(item.uid), item);
         if (!item.current_name) continue;
         const names = recordedNames.get(item.uid) ?? new Map<string, JudgementItem>();
         if (!names.has(item.name)) names.set(item.name, item);
         recordedNames.set(item.uid, names);
     }
-    return [...new Map(records.value.map(item => [item.uid, item])).values()].map(item => ({
+    return [...identities].map(([key, item]) => ({
         ...item,
-        name: item.current_name ?? item.name,
-        recordedNames: [...(recordedNames.get(item.uid)?.values() ?? [])],
+        key,
+        name: searchingName ? item.name : (item.current_name ?? item.name),
+        recordedNames: searchingName ? [item] : [...(recordedNames.get(item.uid)?.values() ?? [])],
         color: judgementUserColors[item.user.color?.toLowerCase() ?? '']
     }));
 });
@@ -61,7 +71,7 @@ const status = computed(() => {
     const { revoked_permission: revoked, added_permission: added } = props.item;
     if (!revoked && !added) {
         return {
-            label: '权限记录',
+            label: '作弊惩罚',
             icon: UserRound,
             color: 'var(--ui-secondary-text-color)'
         };
@@ -96,7 +106,7 @@ const status = computed(() => {
         </header>
 
         <div class="judgement-users">
-            <div v-for="user in users" :key="user.uid" class="judgement-user">
+            <div v-for="user in users" :key="user.key" class="judgement-user">
                 <a
                     v-if="displayOptions.avatar"
                     class="user-avatar-link"
@@ -120,7 +130,7 @@ const status = computed(() => {
                     <div class="user-cell">
                         <RouterLink
                             class="user-name"
-                            :class="{ 'is-suspended': isSuspendedUsername(user.name) }"
+                            :class="{ 'is-suspended': isJudgementSuspendedName(user.name) }"
                             :to="`/user/${user.uid}`"
                             :style="{ color: user.color }"
                         >
@@ -161,8 +171,6 @@ const status = computed(() => {
                 权限
             </li>
         </ul>
-        <p v-else class="permission-unchanged">无权限变更</p>
-
         <p v-if="displayOptions.reason" class="judgement-reason">
             <MarkedText :text="item.reason || '—'" :keyword="reasonKeyword ?? ''" />
         </p>
@@ -294,10 +302,6 @@ const status = computed(() => {
 }
 .permission-removed {
     color: var(--ui-error-color);
-}
-.permission-unchanged {
-    margin: var(--ui-space-4) 0;
-    color: var(--ui-secondary-text-color);
 }
 .judgement-reason {
     margin: var(--ui-space-4) 0 0;
