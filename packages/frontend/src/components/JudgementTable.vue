@@ -25,18 +25,15 @@ const props = defineProps<{
     items: JudgementItem[];
     displayOptions: JudgementDisplayOptions;
     nameKeyword?: string;
+    nameSearch?: string;
     reasonKeyword?: string;
 }>();
 const { buildLuoguUrl } = useLuoguSource();
 const route = useRoute();
 
-function displayName(row: JudgementItem) {
-    return props.nameKeyword?.trim() ? row.name : (row.current_name ?? row.name);
-}
-
 function renderUser(row: JudgementItem) {
     const color = judgementUserColors[row.user.color?.toLowerCase() ?? ''];
-    const name = displayName(row);
+    const name = row.name;
     const suspended = isJudgementSuspendedName(name);
     const children = [
         h(
@@ -73,9 +70,8 @@ function renderUser(row: JudgementItem) {
     return h('div', [
         h('div', { class: 'user-cell' }, children),
         h(JudgementRecordedNames, {
-            records: [row],
-            keyword: props.nameKeyword,
-            collapsible: true
+            record: row,
+            searchName: props.nameSearch
         })
     ]);
 }
@@ -97,7 +93,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
         {
             title: 'UID',
             key: 'uid',
-            width: 100,
+            width: 120,
             render: ({ uid }) =>
                 h(
                     RouterLink,
@@ -135,18 +131,18 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                         href: buildLuoguUrl(`/user/${row.uid}`),
                         target: '_blank',
                         rel: 'noopener noreferrer',
-                        'aria-label': `在洛谷查看 ${displayName(row)} 的主页`
+                        'aria-label': `在洛谷查看 ${row.name} 的主页`
                     },
                     [
                         h(
                             'span',
                             { class: 'user-avatar-fallback', 'aria-hidden': 'true' },
-                            (displayName(row) || String(row.uid)).trim().slice(0, 1).toUpperCase()
+                            (row.name || String(row.uid)).trim().slice(0, 1).toUpperCase()
                         ),
                         h('img', {
                             class: 'user-avatar',
                             src: getLuoguAvatarUrl(row.uid),
-                            alt: `${displayName(row)} 的头像`,
+                            alt: `${row.name} 的头像`,
                             loading: 'lazy',
                             onError: handleLuoguAvatarError
                         })
@@ -190,7 +186,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
             :columns="columns"
             :data="items"
             :row-key="(row: JudgementItem) => row.id"
-            :scroll-x="1044"
+            :scroll-x="1064"
             :bordered="false"
         />
     </Card>
@@ -220,6 +216,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
 :deep(.judgement-uid-link) {
     color: inherit;
     text-decoration: none;
+    white-space: nowrap;
 }
 :deep(.judgement-uid-link:focus-visible) {
     outline: 2px solid var(--ui-primary-color);

@@ -51,11 +51,12 @@ async function renderItem(
         xcpc: true,
         ...options
     };
+    const search = { ...keywords, nameSearch: keywords?.nameKeyword };
     const app = createSSRApp({
         render: () =>
             displayOptions.layout === 'table'
-                ? h(JudgementTable, { items: [record], displayOptions, ...keywords })
-                : h(JudgementCard, { item: record, groupItems, displayOptions, ...keywords })
+                ? h(JudgementTable, { items: [record], displayOptions, ...search })
+                : h(JudgementCard, { item: record, groupItems, displayOptions, ...search })
     });
     app.use(router);
     app.provide(uiThemeKey, ref(presets.default.light));
@@ -195,9 +196,11 @@ describe('JudgementCard permission changes', () => {
             { ...latest, id: 4, name: 'BBB' }
         ];
         const markup = await renderItem(latest, records);
-        expect(markup.match(/记录产生时用户名：/g)).toHaveLength(2);
-        expect(markup).toMatch(/记录产生时用户名：<span[^>]*>CCC<\/span>/);
-        expect(markup).toMatch(/记录产生时用户名：<span[^>]*>BBB<\/span>/);
+        expect(markup).not.toContain('记录产生时用户名');
+        expect(markup.match(/class="user-avatar-link"/g)).toHaveLength(1);
+        expect(markup.match(/class="user-name"/g)).toHaveLength(3);
+        expect(markup).toContain('>CCC</span></a>');
+        expect(markup).toContain('>BBB</span></a>');
         const search = await renderItem(latest, records, undefined, { nameKeyword: 'DDD' });
         expect(search).not.toContain('记录产生时用户名');
         expect(search.match(/class="user-name"/g)).toHaveLength(3);
@@ -206,38 +209,43 @@ describe('JudgementCard permission changes', () => {
     });
 
     it.each(['card', 'table'] as const)(
-        'shows names used before the record and highlights the search term in %s layout',
+        'shows only the first matching former name in %s layout',
         async layout => {
             const record = {
                 ...item,
                 name: 'CCC',
                 current_name: 'DDD',
-                previous_recorded_names: ['BBB', 'AAA']
+                previous_recorded_names: ['BBB', 'AAA', 'EarlierAAA']
             };
             const markup = await renderItem(record, undefined, { layout }, { nameKeyword: 'AAA' });
             expect(markup).toContain('>CCC</span></a>');
             expect(markup).not.toContain('记录产生时用户名');
             expect(markup).toMatch(/曾用名：<span[^>]*><mark[^>]*>AAA<\/mark><\/span>/);
-            expect(markup).not.toContain('BBB');
+            expect(markup).not.toContain('EarlierAAA');
+            const other = await renderItem(record, undefined, { layout }, { nameKeyword: 'BBB' });
+            expect(other).toMatch(/曾用名：<span[^>]*><mark[^>]*>BBB<\/mark><\/span>/);
             const unfiltered = await renderItem(record, undefined, { layout });
-            expect(unfiltered).toMatch(/曾用名：<span[^>]*>BBB、AAA<\/span>/);
+            expect(unfiltered).toContain('>CCC</span></a>');
+            expect(unfiltered).not.toContain('曾用名');
+            expect(unfiltered).not.toContain('用户名记录');
         }
     );
 
-    it('collapses username history in table rows and omits suspension placeholders', async () => {
+    it('shows matching former names directly in table rows and omits suspension placeholders', async () => {
         const record = {
             ...item,
             name: ' #SUSPENDED# ',
             current_name: 'BBB',
             previous_recorded_names: ['BBB', '封禁用户', 'AAA']
         };
-        const table = await renderItem(record, undefined, { layout: 'table' });
-        expect(table).toMatch(
-            /<details class="judgement-name-history"[^>]*><summary[^>]*>用户名记录/
-        );
+        const options = { layout: 'table' } as const;
+        const table = await renderItem(record, undefined, options, { nameKeyword: 'AAA' });
+        expect(table).not.toContain('用户名记录');
         expect(table).not.toContain('记录产生时用户名');
-        expect(table).not.toContain('封禁用户');
-        expect(table).toMatch(/曾用名：<span[^>]*>AAA<\/span>/);
+        expect(table).toContain('>封禁用户</span></a>');
+        expect(table).toMatch(/曾用名：<span[^>]*><mark[^>]*>AAA<\/mark><\/span>/);
+        const suspended = await renderItem(record, undefined, options, { nameKeyword: '封禁' });
+        expect(suspended).not.toContain('曾用名');
     });
 
     it('always displays the Luogu name color', async () => {

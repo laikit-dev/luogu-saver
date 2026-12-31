@@ -719,6 +719,7 @@ onUnmounted(() => {
                     :items="judgements"
                     :display-options="displayOptions"
                     :name-keyword="filterName"
+                    :name-search="routeState.filters.name"
                     :reason-keyword="filterReason"
                 />
                 <div v-else-if="judgements.length" class="judgement-list" role="list">
@@ -729,6 +730,7 @@ onUnmounted(() => {
                         :group-items="group"
                         :display-options="displayOptions"
                         :name-keyword="filterName"
+                        :name-search="routeState.filters.name"
                         :reason-keyword="filterReason"
                         role="listitem"
                     />
