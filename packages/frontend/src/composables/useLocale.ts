@@ -5,6 +5,7 @@ import { LOCALE_STORAGE_KEY } from '@/utils/constants.ts';
 import {
     ensureLocaleMessagesLoaded,
     i18n,
+    isSupportedLocale,
     SUPPORTED_LOCALES,
     type LocalePreference,
     type SupportedLocale
@@ -20,8 +21,8 @@ function getLocaleStorage(): Ref<LocalePreference | null> {
     return localeStorage;
 }
 
-function normalizePreference(value: unknown): LocalePreference {
-    if (value === 'zh-CN' || value === 'en-US' || value === 'auto') {
+export function normalizeLocalePreference(value: unknown): LocalePreference {
+    if (value === 'auto' || isSupportedLocale(value)) {
         return value;
     }
     return 'auto';
@@ -35,6 +36,7 @@ export function detectBrowserLocale(): SupportedLocale {
             : [navigator.language];
     for (const raw of candidates) {
         const lower = (raw || '').toLowerCase();
+        // Joke locales stay manual-only even if a browser ever reports zh-meme / zh-dragon.
         if (lower.startsWith('zh')) return 'zh-CN';
         if (lower.startsWith('en')) return 'en-US';
     }
@@ -53,7 +55,7 @@ async function applyLocale(locale: SupportedLocale): Promise<void> {
     i18n.global.locale.value = locale;
     activeLocaleRef.value = locale;
     if (typeof document !== 'undefined') {
-        document.documentElement.lang = locale;
+        document.documentElement.lang = locale.startsWith('zh') ? 'zh-CN' : locale;
     }
     if (locale === 'en-US') {
         const { dateEnUS, enUS } = await import('naive-ui');
@@ -68,7 +70,7 @@ async function applyLocale(locale: SupportedLocale): Promise<void> {
 }
 
 export function initLocale(): void {
-    const preference = normalizePreference(getLocaleStorage().value);
+    const preference = normalizeLocalePreference(getLocaleStorage().value);
     const target = resolveEffectiveLocale(preference);
     void applyLocale(target);
 }
@@ -77,9 +79,9 @@ export function useLocale() {
     const storage = getLocaleStorage();
 
     const localePreference = computed<LocalePreference>({
-        get: () => normalizePreference(storage.value),
+        get: () => normalizeLocalePreference(storage.value),
         set: next => {
-            const normalized = normalizePreference(next);
+            const normalized = normalizeLocalePreference(next);
             storage.value = normalized;
             void applyLocale(resolveEffectiveLocale(normalized));
         }
