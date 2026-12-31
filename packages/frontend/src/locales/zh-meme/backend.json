@@ -8,6 +8,13 @@
         "exceeded": "忙不过来了，歇会儿吧"
     },
     "auth": {
-        "unauthorized": "日志进去"
+        "unauthorized": "日志进去",
+        "banned": "YOUR ACCOUNTS HAS BEEN SUSPENDED!",
+        "permissionDenied": "你僭越了",
+        "invalidFrontendOrigin": "这啥",
+        "startLoginFailed": "日志进入失败，稍后再次进入",
+        "missingOAuthState": "你丢了一截啥",
+        "invalidOAuthState": "曲奇过期",
+        "completeLoginFailed": "日志完成进入失败，待会儿再进入"
     }
 }
