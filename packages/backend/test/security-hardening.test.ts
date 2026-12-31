@@ -8,7 +8,7 @@ import {
     ROLE_DEFAULT,
     UserRole
 } from '../src/shared/permission';
-import { sanitizePublicTaskResult } from '../src/utils/task-result-sanitizer';
+import { sanitizePublicTaskResult, serializePublicTask } from '../src/utils/task-result-sanitizer';
 import { WORKFLOW_TEMPLATES, WORKFLOW_TEMPLATES_PERMISSION } from '../src/lib/workflow-templates';
 
 const mocks = vi.hoisted(() => ({
@@ -149,6 +149,68 @@ describe('workflow template permissions and read guards', () => {
                     id: 'a1',
                     title: 'Title'
                 }
+            }
+        });
+    });
+
+    it('projects public task responses onto an allowlist without payload or extra fields', () => {
+        const createdAt = new Date('2026-12-01T00:00:00.000Z');
+        const updatedAt = new Date('2026-12-01T00:01:00.000Z');
+        const task = {
+            id: 'task1234',
+            type: 'save' as never,
+            status: 2 as never,
+            info: 'Saved',
+            workflowId: 'wf-1234',
+            taskName: 'save-article',
+            priority: 10,
+            createdAt,
+            updatedAt,
+            payload: {
+                target: 'text',
+                metadata: { text: 'secret input' }
+            },
+            internalSecret: 'should-not-leak',
+            result: {
+                id: 'a1',
+                title: 'Title',
+                content: 'full markdown body',
+                text: 'plain text body',
+                reason: 'internal explanation',
+                embedding: [0.1, 0.2],
+                embeddingRecords: [{ kind: 'summary', embedding: [0.1, 0.2] }]
+            }
+        };
+
+        const dto = serializePublicTask(task);
+
+        expect(Object.keys(dto).sort()).toEqual([
+            'createdAt',
+            'id',
+            'info',
+            'priority',
+            'result',
+            'status',
+            'taskName',
+            'type',
+            'updatedAt',
+            'workflowId'
+        ]);
+        expect('payload' in dto).toBe(false);
+        expect('internalSecret' in dto).toBe(false);
+        expect(dto).toEqual({
+            id: 'task1234',
+            type: 'save',
+            status: 2,
+            info: 'Saved',
+            workflowId: 'wf-1234',
+            taskName: 'save-article',
+            priority: 10,
+            createdAt,
+            updatedAt,
+            result: {
+                id: 'a1',
+                title: 'Title'
             }
         });
     });

@@ -5,7 +5,7 @@ import { logger } from '@/lib/logger';
 import { TaskType } from '@/shared/task';
 import { requiresRole } from '@/middlewares/authorization';
 import { UserRole } from '@/shared/permission';
-import { sanitizePublicTaskResult } from '@/utils/task-result-sanitizer';
+import { serializePublicTask } from '@/utils/task-result-sanitizer';
 import { backendMsg } from '@/shared/message-keys';
 
 const router = new Router<DefaultState, Context>({ prefix: '/task' });
@@ -46,10 +46,7 @@ router.get('/query/:id', async (ctx: Context) => {
             ctx.fail(404, backendMsg('task.notFound'));
             return;
         }
-        ctx.success({
-            ...task,
-            result: sanitizePublicTaskResult(task.result)
-        });
+        ctx.success(serializePublicTask(task));
     } catch (error) {
         logger.error({ error }, 'Failed to get task status');
         ctx.fail(500, backendMsg('task.statusRetrieveFailed'));

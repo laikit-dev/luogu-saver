@@ -1,3 +1,5 @@
+import type { Task } from '@/entities/task';
+
 const REDACTED_RESULT_KEYS: Record<string, true> = {
     content: true,
     text: true,
@@ -25,4 +27,50 @@ export function sanitizePublicTaskResult(value: unknown): unknown {
         sanitized[key] = sanitizePublicTaskResult(entry);
     }
     return sanitized;
+}
+
+export interface PublicTaskResponse {
+    id: Task['id'];
+    type: Task['type'];
+    status: Task['status'];
+    info: Task['info'];
+    workflowId: Task['workflowId'];
+    taskName: Task['taskName'];
+    priority: Task['priority'];
+    createdAt: Task['createdAt'];
+    updatedAt: Task['updatedAt'];
+    result: unknown;
+}
+
+/**
+ * Projects a Task entity onto the public status DTO allowlist so internal columns
+ * such as `payload` are never exposed by `GET /task/query/:id`.
+ */
+export function serializePublicTask(
+    task: Pick<
+        Task,
+        | 'id'
+        | 'type'
+        | 'status'
+        | 'info'
+        | 'workflowId'
+        | 'taskName'
+        | 'priority'
+        | 'createdAt'
+        | 'updatedAt'
+        | 'result'
+    >
+): PublicTaskResponse {
+    return {
+        id: task.id,
+        type: task.type,
+        status: task.status,
+        info: task.info,
+        workflowId: task.workflowId,
+        taskName: task.taskName,
+        priority: task.priority,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        result: sanitizePublicTaskResult(task.result)
+    };
 }

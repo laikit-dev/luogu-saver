@@ -154,7 +154,7 @@ Query task status.
 
 **Response:**
 
-- 200: Task object with `result` sanitized (omitting `content`, `text`, `reason`, `embedding`, and `embeddingRecords`)
+- 200: Public task DTO containing only the allowlisted fields `id`, `type`, `status`, `info`, `workflowId`, `taskName`, `priority`, `createdAt`, `updatedAt`, and `result` (sanitized by omitting `content`, `text`, `reason`, `embedding`, and `embeddingRecords`). The response SHALL NOT include `payload` or any non-allowlisted entity fields.
 - 404: Task not found
 - 500: Server error
 
