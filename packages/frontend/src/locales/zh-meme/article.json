@@ -2,8 +2,8 @@
     "title": "更长",
     "notFoundTitle": "这是滚木",
     "notFoundDesc": "加进来！",
-    "unavailableTitle": "你被Ban了",
-    "unavailableFallback": "你被Ban了",
+    "unavailableTitle": "你被 Ban 了",
+    "unavailableFallback": "你被 Ban 了",
     "deletedBanner": "文章被丢掉了",
     "related": "家人",
     "history": "历史学研究记录",
@@ -11,6 +11,6 @@
     "comments": "说话",
     "compare": "cp file",
     "latest": "新的！",
-    "saveNow": "立刻加入luogu.me豪华套餐",
+    "saveNow": "立刻加入 luogu.me 豪华套餐",
     "refreshFailed": "不能更新鲜"
 }
