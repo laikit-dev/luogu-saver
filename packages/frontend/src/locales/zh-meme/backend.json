@@ -99,5 +99,15 @@
         "templateNameRequired": "无名氏",
         "idRequired": "给 OA 流程命个名吧",
         "notFound": "找不到这个 OA 流程"
+    },
+    "luogu": {
+        "articleNotFound": "没有啊提扣",
+        "pasteNotFound": "没有帕斯特",
+        "articleUnauthorized": "配吗你",
+        "pasteUnauthorized": "配吗你",
+        "accessDenied": "滚粗",
+        "rateLimited": "好快",
+        "articleFetchFailed": "取回啊提扣不及格",
+        "pasteFetchFailed": "取回帕斯特不及格"
     }
 }
