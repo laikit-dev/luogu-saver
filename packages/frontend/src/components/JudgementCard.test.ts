@@ -8,7 +8,11 @@ import JudgementTable from './JudgementTable.vue';
 import type { JudgementItem } from '@/api/judgement.ts';
 import { presets } from '@/styles/theme/presets.ts';
 import { uiThemeKey } from '@/styles/theme/themeKeys.ts';
-import { groupJudgementsForCards, type JudgementDisplayOptions } from '@/utils/judgement.ts';
+import {
+    formatJudgementTime,
+    groupJudgementsForCards,
+    type JudgementDisplayOptions
+} from '@/utils/judgement.ts';
 
 const item: JudgementItem = {
     id: 1,
@@ -120,9 +124,8 @@ describe('JudgementCard permission changes', () => {
         expect(markup).toContain('SecondUser');
         expect(markup).toContain('color:#3498DB');
         expect(markup.split(item.reason!).length - 1).toBe(1);
-        expect(markup.replace(/<!--.*?-->/gs, '')).toMatch(
-            /\d{2}:\d{2}\s+～\s+2026\/11\/\d{1,2} \d{2}:\d{2}\s*</
-        );
+        expect(markup).toContain(formatJudgementTime(item.time));
+        expect(markup).toContain(`～ ${formatJudgementTime(second.time)}`);
     });
 
     it.each(['card', 'table'] as const)(
