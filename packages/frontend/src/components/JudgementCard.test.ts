@@ -167,14 +167,14 @@ describe('JudgementCard permission changes', () => {
     );
 
     it.each(['card', 'table'] as const)(
-        'shows the current name and highlights a different recorded name in %s layout',
+        'uses the recorded name as the search result link in %s layout',
         async layout => {
             const record = { ...item, name: 'OldAAA', current_name: 'BBB' };
             const markup = await renderItem(record, undefined, { layout }, { nameKeyword: 'aaa' });
-            expect(markup).toMatch(/\/user\/1234[^>]*>[\s\S]*?BBB/);
-            expect(markup).toMatch(
-                /BBB[\s\S]*记录产生时用户名：<span[^>]*>Old<mark[^>]*>AAA<\/mark>/
-            );
+            expect(markup).toMatch(/Old<mark[^>]*>AAA<\/mark><\/span><\/a>/);
+            expect(markup).not.toContain('BBB');
+            expect(markup).not.toContain('用户名记录');
+            expect(markup).not.toContain('记录产生时用户名');
             const latest = await renderItem(
                 { ...record, name: 'BBB', previous_recorded_names: ['OldAAA'] },
                 undefined,
@@ -188,15 +188,21 @@ describe('JudgementCard permission changes', () => {
 
     it('shows each distinct recorded name for a user on a grouped card', async () => {
         const latest = { ...item, name: 'DDD', current_name: 'DDD' };
-        const markup = await renderItem(latest, [
+        const records = [
             latest,
             { ...latest, id: 2, name: 'CCC' },
             { ...latest, id: 3, name: 'BBB' },
             { ...latest, id: 4, name: 'BBB' }
-        ]);
+        ];
+        const markup = await renderItem(latest, records);
         expect(markup.match(/记录产生时用户名：/g)).toHaveLength(2);
         expect(markup).toMatch(/记录产生时用户名：<span[^>]*>CCC<\/span>/);
         expect(markup).toMatch(/记录产生时用户名：<span[^>]*>BBB<\/span>/);
+        const search = await renderItem(latest, records, undefined, { nameKeyword: 'DDD' });
+        expect(search).not.toContain('记录产生时用户名');
+        expect(search.match(/class="user-name"/g)).toHaveLength(3);
+        expect(search).toContain('>CCC</span></a>');
+        expect(search).toContain('>BBB</span></a>');
     });
 
     it.each(['card', 'table'] as const)(
@@ -209,10 +215,30 @@ describe('JudgementCard permission changes', () => {
                 previous_recorded_names: ['BBB', 'AAA']
             };
             const markup = await renderItem(record, undefined, { layout }, { nameKeyword: 'AAA' });
-            expect(markup).toMatch(/记录产生时用户名：<span[^>]*>CCC<\/span>/);
-            expect(markup).toMatch(/曾用名：<span[^>]*>BBB、<mark[^>]*>AAA<\/mark>/);
+            expect(markup).toContain('>CCC</span></a>');
+            expect(markup).not.toContain('记录产生时用户名');
+            expect(markup).toMatch(/曾用名：<span[^>]*><mark[^>]*>AAA<\/mark><\/span>/);
+            expect(markup).not.toContain('BBB');
+            const unfiltered = await renderItem(record, undefined, { layout });
+            expect(unfiltered).toMatch(/曾用名：<span[^>]*>BBB、AAA<\/span>/);
         }
     );
+
+    it('collapses username history in table rows and omits suspension placeholders', async () => {
+        const record = {
+            ...item,
+            name: ' #SUSPENDED# ',
+            current_name: 'BBB',
+            previous_recorded_names: ['BBB', '封禁用户', 'AAA']
+        };
+        const table = await renderItem(record, undefined, { layout: 'table' });
+        expect(table).toMatch(
+            /<details class="judgement-name-history"[^>]*><summary[^>]*>用户名记录/
+        );
+        expect(table).not.toContain('记录产生时用户名');
+        expect(table).not.toContain('封禁用户');
+        expect(table).toMatch(/曾用名：<span[^>]*>AAA<\/span>/);
+    });
 
     it('always displays the Luogu name color', async () => {
         const markup = await renderItem({ ...item, user: { color: 'RED' } });
@@ -240,10 +266,12 @@ describe('JudgementCard permission changes', () => {
         }
     );
 
-    it('identifies a zero-mask event as having no permission changes', async () => {
+    it('labels a zero-mask event as a cheating penalty without a no-change line', async () => {
         const markup = await renderItem(item);
 
-        expect(markup).toContain('无权限变更');
-        expect(markup).not.toContain('—');
+        expect(markup).toContain('作弊惩罚');
+        expect(markup).not.toContain('无权限变更');
+        const table = await renderItem(item, undefined, { layout: 'table' });
+        expect(table).toContain('—');
     });
 });

@@ -11,11 +11,12 @@ import type { JudgementItem } from '@/api/judgement.ts';
 import {
     formatJudgementTime,
     getJudgementPermissionNames,
+    isJudgementSuspendedName,
     judgementUserColors,
     type JudgementDisplayOptions
 } from '@/utils/judgement.ts';
 import { useLuoguSource } from '@/utils/luogu-source.ts';
-import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
+import { formatLuoguUsername } from '@/utils/user.ts';
 import { getLuoguAvatarUrl, handleLuoguAvatarError } from '@/utils/media.ts';
 import { JUDGEMENT_UID_HISTORY_STATE } from '@/views/judgement/judgementRouteQuery.ts';
 import { saveJudgementScroll } from '@/views/judgement/judgementScroll.ts';
@@ -29,10 +30,14 @@ const props = defineProps<{
 const { buildLuoguUrl } = useLuoguSource();
 const route = useRoute();
 
+function displayName(row: JudgementItem) {
+    return props.nameKeyword?.trim() ? row.name : (row.current_name ?? row.name);
+}
+
 function renderUser(row: JudgementItem) {
     const color = judgementUserColors[row.user.color?.toLowerCase() ?? ''];
-    const name = row.current_name ?? row.name;
-    const suspended = isSuspendedUsername(name);
+    const name = displayName(row);
+    const suspended = isJudgementSuspendedName(name);
     const children = [
         h(
             RouterLink,
@@ -69,7 +74,8 @@ function renderUser(row: JudgementItem) {
         h('div', { class: 'user-cell' }, children),
         h(JudgementRecordedNames, {
             records: [row],
-            keyword: props.nameKeyword
+            keyword: props.nameKeyword,
+            collapsible: true
         })
     ]);
 }
@@ -129,21 +135,18 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                         href: buildLuoguUrl(`/user/${row.uid}`),
                         target: '_blank',
                         rel: 'noopener noreferrer',
-                        'aria-label': `在洛谷查看 ${row.current_name ?? row.name} 的主页`
+                        'aria-label': `在洛谷查看 ${displayName(row)} 的主页`
                     },
                     [
                         h(
                             'span',
                             { class: 'user-avatar-fallback', 'aria-hidden': 'true' },
-                            (row.current_name || row.name || String(row.uid))
-                                .trim()
-                                .slice(0, 1)
-                                .toUpperCase()
+                            (displayName(row) || String(row.uid)).trim().slice(0, 1).toUpperCase()
                         ),
                         h('img', {
                             class: 'user-avatar',
                             src: getLuoguAvatarUrl(row.uid),
-                            alt: `${row.current_name ?? row.name} 的头像`,
+                            alt: `${displayName(row)} 的头像`,
                             loading: 'lazy',
                             onError: handleLuoguAvatarError
                         })
@@ -152,11 +155,11 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
         });
     }
     result.push(
-        { title: '用户', key: 'name', minWidth: 170, render: renderUser },
+        { title: '用户', key: 'name', minWidth: 210, render: renderUser },
         {
             title: '权限变更',
             key: 'permissions',
-            minWidth: 230,
+            minWidth: 190,
             render: renderPermissionChanges
         }
     );

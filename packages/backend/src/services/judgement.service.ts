@@ -349,7 +349,7 @@ export class JudgementService {
         }
     }
 
-    private static async hydrateSearchNames(items: JudgementListItem[]) {
+    private static async hydrateDisplayNames(items: JudgementListItem[]) {
         if (items.length === 0) return;
         const uids = [...new Set(items.map(item => item.uid))];
         const placeholders = uids.map(() => '?').join(', ');
@@ -364,14 +364,13 @@ export class JudgementService {
             uids
         );
         const currentByUid = new Map(current.map(row => [row.uid, row.name]));
-        const namesByRecord = new Map<number, string[]>();
+        const recordsById = new Map(items.map(item => [item.id, item]));
         for (const item of items) {
             item.current_name = currentByUid.get(item.uid) ?? item.name;
             item.previous_recorded_names = [];
-            namesByRecord.set(item.id, item.previous_recorded_names);
         }
 
-        const ids = [...namesByRecord.keys()];
+        const ids = [...recordsById.keys()];
         const previous = await AppDataSource.query<Array<{ record_id: number; name: string }>>(
             `SELECT record_id, name
              FROM (
@@ -388,14 +387,17 @@ export class JudgementService {
                      )
                  WHERE selected.id IN (${ids.map(() => '?').join(', ')})
                    AND BINARY earlier.name <> BINARY selected.name
-                   AND BINARY earlier.name <> '#SUSPENDED#'
+                   AND BINARY earlier.name NOT REGEXP '^[[:space:]]*(#SUSPENDED#|封禁用户)[[:space:]]*$'
              ) ranked_names
              WHERE name_rank = 1
              ORDER BY record_id, time DESC, id DESC`,
             ids
         );
         for (const row of previous) {
-            namesByRecord.get(row.record_id)?.push(row.name);
+            const item = recordsById.get(row.record_id);
+            if (item && row.name !== item.current_name) {
+                item.previous_recorded_names?.push(row.name);
+            }
         }
     }
 
@@ -584,7 +586,7 @@ export class JudgementService {
             total = recordTotal;
             items = records.map(toJudgementListItem);
         }
-        if (namePattern) await this.hydrateSearchNames(items);
+        if (namePattern || query.uids.length) await this.hydrateDisplayNames(items);
         return {
             items,
             pagination: {
