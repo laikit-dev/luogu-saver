@@ -1,1 +1,113 @@
-{}
+{
+    "common": {
+        "unknownError": "少女折寿了",
+        "notFound": "你在找滚木么",
+        "internalServerError": "垃圾场爆炸了"
+    },
+    "rateLimit": {
+        "exceeded": "忙不过来了，歇会儿吧"
+    },
+    "auth": {
+        "unauthorized": "原木进去",
+        "banned": "那么，安特罗匹克先生会干什么呢",
+        "permissionDenied": "你僭越了",
+        "invalidFrontendOrigin": "这啥",
+        "startLoginFailed": "原木进去失败，稍后再次进入",
+        "missingOAuthState": "你丢了一截啥",
+        "invalidOAuthState": "曲奇过期",
+        "completeLoginFailed": "原木完成入失败，待会儿再入",
+        "missingExchangeCode": "你丢了一截啥",
+        "invalidExchangeCode": "好像过期了呢",
+        "originMismatch": "插不进去",
+        "invalidReleaseId": "假货"
+    },
+    "admin": {
+        "validIdRequired": "你输了个啥",
+        "validUidRequired": "你输入了个啥",
+        "validRoleRequired": "你输入了个啥",
+        "cannotChangeOwnRole": "我杀我自己？！",
+        "registeredUserNotFound": "滚木"
+    },
+    "token": {
+        "movedToOAuth": "不用这个了亲",
+        "uidRequired": "请输入文本",
+        "validUidAndRoleRequired": "请输入文本"
+    },
+    "user": {
+        "invalidId": "你输了个啥",
+        "notFound": "使用者不在",
+        "retrieveFailed": "取回使用者的告知不及格",
+        "profileRefreshFailed": "看不到",
+        "historySettingsRetrieveFailed": "看不到用户齿轮",
+        "historySettingsUpdateFailed": "不能使用户齿轮更新鲜",
+        "recordingEnabledMustBeBoolean": "你必须知道布尔是谁",
+        "historyRetrieveFailed": "不能找到用户历史齿轮照片",
+        "invalidIdOrVersion": "没用",
+        "profileVersionNotFound": "找不到这个用户齿轮照片",
+        "profileVersionRetrieveFailed": "抓不到用户齿轮照片"
+    },
+    "article": {
+        "notFound": "没有",
+        "deleted": "文章被丢掉了",
+        "invalidId": "没用",
+        "retrieveFailed": "抓不到",
+        "relevantRetrieveFailed": "抓不到家人",
+        "historyRetrieveFailed": "抓不到历史学研究资料",
+        "recentRetrieveFailed": "抓不到附近的人",
+        "countRetrieveFailed": "数不清",
+        "commentsRetrieveFailed": "听不清",
+        "commentsRefreshFailed": "不能更新鲜"
+    },
+    "paste": {
+        "notFound": "没有",
+        "deleted": "粘鼠板被丢掉了",
+        "retrieveFailed": "抓不到粘鼠板",
+        "countRetrieveFailed": "数不清粘鼠板"
+    },
+    "archive": {
+        "timelineRetrieveFailed": "世界线不能收束",
+        "statsRetrieveFailed": "世界线不能统计",
+        "articlesRetrieveFailed": "我找不到他的书",
+        "resolveLinksFailed": "读不懂"
+    },
+    "plaza": {
+        "recommendationsRetrieveFailed": "不推荐",
+        "profileRetrieveFailed": "没有兴趣",
+        "profileClearFailed": "金盆洗手失败"
+    },
+    "search": {
+        "articlesFailed": "找不到"
+    },
+    "censorship": {
+        "notFound": "没人看过"
+    },
+    "notification": {
+        "validIdRequired": "请输入文本"
+    },
+    "task": {
+        "invalidRequestBody": "没用",
+        "typeAndPayloadRequired": "你丢了一截啥",
+        "invalidType": "没用",
+        "createFailed": "不能上班",
+        "notFound": "找不到班上",
+        "statusRetrieveFailed": "不知道是不是在上班"
+    },
+    "workflow": {
+        "invalidTemplate": "OA 流程出错了",
+        "invalidFlowDefinition": "不能这么走 OA",
+        "invalidParameters": "你没对象",
+        "templateNameRequired": "无名氏",
+        "idRequired": "给 OA 流程命个名吧",
+        "notFound": "找不到这个 OA 流程"
+    },
+    "luogu": {
+        "articleNotFound": "没有啊提扣",
+        "pasteNotFound": "没有帕斯特",
+        "articleUnauthorized": "配吗你",
+        "pasteUnauthorized": "配吗你",
+        "accessDenied": "滚粗",
+        "rateLimited": "好快",
+        "articleFetchFailed": "取回啊提扣不及格",
+        "pasteFetchFailed": "取回帕斯特不及格"
+    }
+}
