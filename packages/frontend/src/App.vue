@@ -171,7 +171,7 @@
                                     <n-gi class="footer-copyright">
                                         <p class="footer-element">
                                             <Copyright :size="14" />
-                                            <span> 2025-2026 洛谷保存站 </span>
+                                            <span> 2025-{{ currentYear }} 洛谷保存站 </span>
                                         </p>
                                     </n-gi>
                                     <n-gi class="footer-legal">
@@ -334,6 +334,7 @@ const UserNotificationCenter = defineAsyncComponent(
 );
 const router = useRouter();
 const route = useRoute();
+const currentYear = new Date().getFullYear();
 const { t } = useI18n();
 const { naiveLocale, naiveDateLocale } = useLocale();
 
