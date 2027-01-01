@@ -873,17 +873,16 @@ onMounted(() => {
 }
 
 .detail-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--ui-space-2);
+    display: grid;
+    grid-template-columns: minmax(86px, max-content) minmax(0, 1fr);
+    column-gap: var(--ui-space-4);
+    row-gap: var(--ui-space-2);
+    align-items: start;
     min-width: 0;
 }
 
 .detail-row {
-    display: grid;
-    grid-template-columns: 86px minmax(0, 1fr);
-    gap: var(--ui-space-3);
-    align-items: start;
+    display: contents;
 }
 
 .detail-label {
@@ -972,7 +971,14 @@ onMounted(() => {
 }
 
 @media (max-width: 520px) {
+    .detail-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-2);
+    }
+
     .detail-row {
+        display: grid;
         grid-template-columns: minmax(0, 1fr);
         gap: var(--ui-space-1);
     }

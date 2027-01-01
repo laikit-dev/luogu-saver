@@ -398,7 +398,9 @@ function handleLogoutClick() {
                                                     type="button"
                                                     class="nav-link nav-branch-btn"
                                                     :class="{ 'is-active': isBranchActive(item) }"
-                                                    :aria-label="item.label"
+                                                    :aria-label="
+                                                        getNavItemLabel(item.key, item.label)
+                                                    "
                                                     :aria-expanded="
                                                         Boolean(openBranchPopovers[item.key])
                                                     "
@@ -410,13 +412,15 @@ function handleLogoutClick() {
                                                     />
                                                 </button>
                                             </template>
-                                            {{ item.label }}
+                                            {{ getNavItemLabel(item.key, item.label) }}
                                         </n-tooltip>
                                     </div>
                                 </template>
 
                                 <div class="floating-submenu" role="menu">
-                                    <div class="floating-submenu-title">{{ item.label }}</div>
+                                    <div class="floating-submenu-title">
+                                        {{ getNavItemLabel(item.key, item.label) }}
+                                    </div>
                                     <template v-for="child in item.children" :key="child.key">
                                         <a
                                             v-if="child.href"
@@ -432,7 +436,9 @@ function handleLogoutClick() {
                                                 :component="child.icon"
                                                 class="nav-icon"
                                             />
-                                            <span class="nav-label">{{ child.label }}</span>
+                                            <span class="nav-label">{{
+                                                getNavItemLabel(child.key, child.label)
+                                            }}</span>
                                             <n-icon
                                                 v-if="child.external"
                                                 :size="13"
@@ -452,7 +458,9 @@ function handleLogoutClick() {
                                                 :component="child.icon"
                                                 class="nav-icon"
                                             />
-                                            <span class="nav-label">{{ child.label }}</span>
+                                            <span class="nav-label">{{
+                                                getNavItemLabel(child.key, child.label)
+                                            }}</span>
                                         </button>
                                     </template>
                                 </div>
@@ -470,7 +478,9 @@ function handleLogoutClick() {
                                     @click="toggleSubmenu(item.key)"
                                 >
                                     <n-icon :size="18" :component="item.icon" class="nav-icon" />
-                                    <span class="nav-label">{{ item.label }}</span>
+                                    <span class="nav-label">{{
+                                        getNavItemLabel(item.key, item.label)
+                                    }}</span>
                                     <n-icon
                                         :size="15"
                                         :component="ChevronRight"
@@ -500,7 +510,9 @@ function handleLogoutClick() {
                                                         :component="child.icon"
                                                         class="nav-icon"
                                                     />
-                                                    <span class="nav-label">{{ child.label }}</span>
+                                                    <span class="nav-label">{{
+                                                        getNavItemLabel(child.key, child.label)
+                                                    }}</span>
                                                     <n-icon
                                                         v-if="child.external"
                                                         :size="13"
@@ -519,7 +531,9 @@ function handleLogoutClick() {
                                                         :component="child.icon"
                                                         class="nav-icon"
                                                     />
-                                                    <span class="nav-label">{{ child.label }}</span>
+                                                    <span class="nav-label">{{
+                                                        getNavItemLabel(child.key, child.label)
+                                                    }}</span>
                                                 </button>
                                             </li>
                                         </ul>
