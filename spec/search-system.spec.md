@@ -52,6 +52,13 @@ When `SearchService.ensureArticleIndex()` is called and `enable=true`, the servi
 2. Searchable attributes in order: `title`, `summary`, `content`, `authorName`, `tags`.
 3. Filterable attributes: `category`, `authorId`, `tags`, `updatedAt`, `viewCount`, `deleted`.
 4. Sortable attributes: `updatedAt`, `viewCount`, `priority`.
+5. Bidirectional article tag synonyms derived from `packages/frontend/src/locales/*/article.json` (`tags` object) and applied via `index.updateSynonyms(synonyms)`:
+    - `zh-CN/article.json` provides the canonical tag keys and Chinese source terms.
+    - All other locale subdirectories under `packages/frontend/src/locales/` SHALL be scanned, explicitly excluding `zh-meme` and `zh-dragon`, so newly added standard locales are picked up automatically.
+    - For each tag key present in `zh-CN`, collect trimmed non-empty strings across `zh-CN` and all non-excluded locales, deduplicated case-insensitively.
+    - Whenever a key yields at least 2 distinct terms, each term SHALL map to all other distinct terms in that group (merging and deduplicating case-insensitively when multiple keys share a term).
+    - If the locales directory is unavailable at runtime, the service SHALL log a warning and skip `updateSynonyms()` without failing index initialization.
+    - If the derived synonym map is empty, `updateSynonyms()` SHALL be skipped.
 
 ## 5. Search API
 

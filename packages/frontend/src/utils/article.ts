@@ -1,6 +1,6 @@
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import type { TocItem } from '@/types/article';
-import { i18n } from '@/i18n';
+import { i18n, MANUAL_ONLY_LOCALES } from '@/i18n';
 
 const getCategory = (id?: number) => (id && ARTICLE_CATEGORIES[id]) || UNKNOWN_CATEGORY;
 
@@ -60,6 +60,65 @@ const ARTICLE_TAG_I18N_KEYS: Readonly<Record<string, string>> = {
 export const getArticleTagLabel = (tag: string): string => {
     const key = ARTICLE_TAG_I18N_KEYS[tag.trim()];
     return key ? String(i18n.global.t(key)) : tag;
+};
+
+type ArticleLocaleModule = { tags?: Record<string, string> };
+
+const eagerArticleLocaleModules = import.meta.glob<
+    ArticleLocaleModule | { default: ArticleLocaleModule }
+>('../locales/*/article.json', { eager: true });
+
+function buildCanonicalTagReverseMap(): Map<string, string> {
+    const reverseMap = new Map<string, string>();
+    const excluded = new Set<string>(MANUAL_ONLY_LOCALES);
+
+    const extractTags = (
+        mod: ArticleLocaleModule | { default: ArticleLocaleModule } | undefined
+    ) => {
+        if (!mod) return undefined;
+        if ('default' in mod && mod.default) return mod.default.tags;
+        return (mod as ArticleLocaleModule).tags;
+    };
+
+    const zhTags = extractTags(eagerArticleLocaleModules['../locales/zh-CN/article.json']);
+    if (!zhTags) return reverseMap;
+
+    for (const zhLabel of Object.values(zhTags)) {
+        if (typeof zhLabel === 'string' && zhLabel.trim()) {
+            const trimmed = zhLabel.trim();
+            reverseMap.set(trimmed.toLowerCase(), trimmed);
+        }
+    }
+
+    for (const [modulePath, mod] of Object.entries(eagerArticleLocaleModules)) {
+        const match = modulePath.match(/\.\.\/locales\/([^/]+)\/article\.json$/);
+        const locale = match?.[1];
+        if (!locale || locale === 'zh-CN' || excluded.has(locale)) continue;
+        const localeTags = extractTags(mod);
+        if (!localeTags) continue;
+
+        for (const [key, translated] of Object.entries(localeTags)) {
+            const canonical = zhTags[key]?.trim();
+            if (!canonical || typeof translated !== 'string') continue;
+            const normalized = translated.trim().toLowerCase();
+            if (normalized && !reverseMap.has(normalized)) {
+                reverseMap.set(normalized, canonical);
+            }
+        }
+    }
+
+    return reverseMap;
+}
+
+const CANONICAL_TAG_REVERSE_MAP = buildCanonicalTagReverseMap();
+
+/**
+ * Resolves a translated tag from any non-excluded Weblate locale back to its canonical Chinese tag.
+ */
+export const resolveCanonicalArticleTag = (input: string): string => {
+    const trimmed = input.trim();
+    if (!trimmed) return '';
+    return CANONICAL_TAG_REVERSE_MAP.get(trimmed.toLowerCase()) ?? trimmed;
 };
 
 export const getCategoryColor = (id?: number) => getCategory(id).color;

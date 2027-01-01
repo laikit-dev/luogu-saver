@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ensureLocaleMessagesLoaded, i18n } from '@/i18n';
-import { getArticleTagLabel, hasMarkdownHeadings } from './article';
+import { getArticleTagLabel, hasMarkdownHeadings, resolveCanonicalArticleTag } from './article';
 
 describe('hasMarkdownHeadings', () => {
     it('detects ATX, setext, and HTML headings', () => {
@@ -40,5 +40,22 @@ describe('getArticleTagLabel', () => {
         expect(getArticleTagLabel('Codeforces')).toBe('Codeforces');
         expect(getArticleTagLabel('P1001')).toBe('P1001');
         expect(getArticleTagLabel('自定义长尾标签')).toBe('自定义长尾标签');
+    });
+});
+
+describe('resolveCanonicalArticleTag', () => {
+    it('maps translated tags case-insensitively back to canonical Chinese tags', () => {
+        expect(resolveCanonicalArticleTag('Segment Tree')).toBe('线段树');
+        expect(resolveCanonicalArticleTag('segment tree')).toBe('线段树');
+        expect(resolveCanonicalArticleTag('Dynamic Programming')).toBe('动态规划');
+        expect(resolveCanonicalArticleTag('Linux / DevOps')).toBe('Linux / 运维');
+        expect(resolveCanonicalArticleTag('线段树')).toBe('线段树');
+    });
+
+    it('passes through unknown, Latin, or problem-ID tags unchanged', () => {
+        expect(resolveCanonicalArticleTag('Codeforces')).toBe('Codeforces');
+        expect(resolveCanonicalArticleTag('P1001')).toBe('P1001');
+        expect(resolveCanonicalArticleTag('自定义')).toBe('自定义');
+        expect(resolveCanonicalArticleTag('   ')).toBe('');
     });
 });

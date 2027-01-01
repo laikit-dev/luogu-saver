@@ -40,7 +40,12 @@ import SearchResultAuthor from './SearchResultAuthor.vue';
 import { searchArticles, type ArticleSearchHit, type ArticleSearchSort } from '@/api/search.ts';
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { formatDate } from '@/utils/render.ts';
-import { getArticleTagLabel, getCategoryLabel, getCategoryTagStyle } from '@/utils/article.ts';
+import {
+    getArticleTagLabel,
+    getCategoryLabel,
+    getCategoryTagStyle,
+    resolveCanonicalArticleTag
+} from '@/utils/article.ts';
 import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { useLocale } from '@/composables/useLocale.ts';
 import {
@@ -190,7 +195,7 @@ function normalizeInlineInputs() {
         query.value = extracted.text;
     }
 
-    const pendingTag = tagDraft.value.trim();
+    const pendingTag = resolveCanonicalArticleTag(tagDraft.value);
     if (pendingTag && !tags.value.includes(pendingTag) && tags.value.length < 10) {
         tags.value = [...tags.value, pendingTag];
     }
@@ -297,7 +302,7 @@ function handleSearch() {
 }
 
 function handleAddTag() {
-    const cleaned = tagDraft.value.trim();
+    const cleaned = resolveCanonicalArticleTag(tagDraft.value);
     tagDraft.value = '';
     if (!cleaned || tags.value.includes(cleaned) || tags.value.length >= 10) return;
     tags.value = [...tags.value, cleaned];
@@ -341,7 +346,7 @@ function applyAuthorFilter(uid: number) {
 }
 
 function applyTagFilter(tag: string) {
-    const cleaned = tag.trim();
+    const cleaned = resolveCanonicalArticleTag(tag);
     if (!cleaned || tags.value.includes(cleaned) || tags.value.length >= 10) return;
     tags.value = [...tags.value, cleaned];
     handleSearch();

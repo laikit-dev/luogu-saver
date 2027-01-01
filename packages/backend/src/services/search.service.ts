@@ -5,6 +5,7 @@ import { ArticleService } from '@/services/article.service';
 import { logger } from '@/lib/logger';
 import { TtlLruCache } from '@/utils/lru-cache';
 import { clampInt } from '@/utils/number';
+import { buildTagSynonymsFromLocales, resolveDefaultLocalesDir } from '@/utils/tag-synonyms';
 import { withTimeout } from '@/utils/timeout';
 
 type DynamicImport = (specifier: string) => Promise<any>;
@@ -184,7 +185,7 @@ export class SearchService {
 
         const index = await this.getArticleIndex();
         const waitOptions = { timeout: config.network.timeout, interval: 100 };
-        await Promise.all([
+        const settingsTasks = [
             index
                 .updateSearchableAttributes(['title', 'summary', 'content', 'authorName', 'tags'])
                 .waitTask(waitOptions),
@@ -201,7 +202,21 @@ export class SearchService {
             index
                 .updateSortableAttributes(['updatedAt', 'viewCount', 'priority'])
                 .waitTask(waitOptions)
-        ]);
+        ];
+
+        const localesDir = resolveDefaultLocalesDir();
+        if (!localesDir) {
+            logger.warn(
+                'Frontend locales directory not found; skipping Meilisearch tag synonyms sync'
+            );
+        } else {
+            const synonyms = buildTagSynonymsFromLocales(localesDir);
+            if (Object.keys(synonyms).length > 0) {
+                settingsTasks.push(index.updateSynonyms(synonyms).waitTask(waitOptions));
+            }
+        }
+
+        await Promise.all(settingsTasks);
     }
 
     private static toDocument(article: Article): ArticleSearchDocument {
