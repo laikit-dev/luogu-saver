@@ -26,7 +26,7 @@
         "enabledNotice": "已开启，算法开始盯你了",
         "empty": "还没看过东西，先去菜市场逛两篇",
         "personaTitle": "算法给你贴的标签",
-        "personaMeta": "基于最近 {count} 篇阅读 · {subject}保留 {days} 天",
+        "personaMeta": "基于最近 {count} 篇阅读 · {subject} 保留 {days} 天",
         "subjectUser": "你这号",
         "subjectDevice": "这台设备",
         "topicsTitle": "你常看的主题",

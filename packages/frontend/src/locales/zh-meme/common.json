@@ -124,7 +124,7 @@
     "cdnPrompt": {
         "aria": "换线路建议",
         "timeoutMessage": "这个节点卡死了，{target} 快 {ms}ms",
-        "fasterMessage": "发现{target}更快（{recommendedMs}ms 打 {currentMs}ms）",
+        "fasterMessage": "发现 {target} 更快（{recommendedMs}ms 打 {currentMs}ms）",
         "fallbackNotice": "老线路挂了，已经自己换到 {target}",
         "switchBtn": "换",
         "dismissAria": "先不换"

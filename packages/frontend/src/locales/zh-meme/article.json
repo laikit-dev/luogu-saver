@@ -110,7 +110,7 @@
         "copyFailed": "抄作业失败，自己动手选源码抄"
     },
     "deletionModal": {
-        "title": "申请把{target} {id} 删了",
+        "title": "申请把 {target} {id} 删了",
         "targetArticle": "啊提扣",
         "targetPaste": "粘鼠板",
         "policyPrefix": "交申请前先把这条读一读",
