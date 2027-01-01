@@ -176,7 +176,8 @@ beforeEach(() => {
                 search: mocks.indexSearch,
                 updateSearchableAttributes: () => ({ waitTask: async () => {} }),
                 updateFilterableAttributes: () => ({ waitTask: async () => {} }),
-                updateSortableAttributes: () => ({ waitTask: async () => {} })
+                updateSortableAttributes: () => ({ waitTask: async () => {} }),
+                updateSynonyms: () => ({ waitTask: async () => {} })
             };
         }
     };
