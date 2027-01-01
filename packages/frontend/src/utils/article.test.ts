@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { hasMarkdownHeadings } from './article';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ensureLocaleMessagesLoaded, i18n } from '@/i18n';
+import { getArticleTagLabel, hasMarkdownHeadings } from './article';
 
 describe('hasMarkdownHeadings', () => {
     it('detects ATX, setext, and HTML headings', () => {
@@ -15,5 +16,29 @@ describe('hasMarkdownHeadings', () => {
         ).toBe(false);
         expect(hasMarkdownHeadings('~~~\n# python comment\n~~~\n')).toBe(false);
         expect(hasMarkdownHeadings('没有标题的短文\n\n只有正文段落。')).toBe(false);
+    });
+});
+
+describe('getArticleTagLabel', () => {
+    afterEach(() => {
+        i18n.global.locale.value = 'zh-CN';
+    });
+
+    it('returns Chinese taxonomy labels in zh-CN', () => {
+        expect(getArticleTagLabel('动态规划')).toBe('动态规划');
+        expect(getArticleTagLabel('线段树')).toBe('线段树');
+        expect(getArticleTagLabel('Linux / 运维')).toBe('Linux / 运维');
+    });
+
+    it('translates taxonomy tags in en-US and passes through unknown/Latin tags', async () => {
+        await ensureLocaleMessagesLoaded('en-US');
+        i18n.global.locale.value = 'en-US';
+
+        expect(getArticleTagLabel('动态规划')).toBe('Dynamic Programming');
+        expect(getArticleTagLabel('线段树')).toBe('Segment Tree');
+        expect(getArticleTagLabel('Linux / 运维')).toBe('Linux / DevOps');
+        expect(getArticleTagLabel('Codeforces')).toBe('Codeforces');
+        expect(getArticleTagLabel('P1001')).toBe('P1001');
+        expect(getArticleTagLabel('自定义长尾标签')).toBe('自定义长尾标签');
     });
 });

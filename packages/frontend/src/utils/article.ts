@@ -11,6 +11,57 @@ export const getCategoryLabel = (id?: number) => {
     return String(i18n.global.t('article.categories.unknown'));
 };
 
+const ARTICLE_TAG_I18N_KEYS: Readonly<Record<string, string>> = {
+    动态规划: 'article.tags.dp',
+    线段树: 'article.tags.segmentTree',
+    树状数组: 'article.tags.fenwickTree',
+    最短路: 'article.tags.shortestPath',
+    最小生成树: 'article.tags.mst',
+    二分图: 'article.tags.bipartiteGraph',
+    图论: 'article.tags.graphTheory',
+    树上问题: 'article.tags.treeProblems',
+    网络流: 'article.tags.networkFlow',
+    数论: 'article.tags.numberTheory',
+    字符串: 'article.tags.strings',
+    平衡树: 'article.tags.balancedTree',
+    多项式: 'article.tags.polynomials',
+    概率期望: 'article.tags.probability',
+    博弈论: 'article.tags.gameTheory',
+    计算几何: 'article.tags.geometry',
+    分块与莫队: 'article.tags.sqrtMo',
+    搜索与剪枝: 'article.tags.searchPruning',
+    贪心与二分: 'article.tags.greedyBinarySearch',
+    组合数学: 'article.tags.combinatorics',
+    线性代数: 'article.tags.linearAlgebra',
+    构造: 'article.tags.constructive',
+    模拟: 'article.tags.implementation',
+    数据结构: 'article.tags.dataStructures',
+    数学: 'article.tags.math',
+    省选: 'article.tags.provincialSelection',
+    题解: 'article.tags.solution',
+    游记: 'article.tags.tripReport',
+    退役记: 'article.tags.retirement',
+    模板整理: 'article.tags.templates',
+    题单与总结: 'article.tags.problemList',
+    学习笔记: 'article.tags.studyNotes',
+    错题复盘: 'article.tags.postmortem',
+    文化课: 'article.tags.academics',
+    闲话: 'article.tags.ramblings',
+    赛事总结: 'article.tags.contestRecap',
+    前端开发: 'article.tags.frontend',
+    后端开发: 'article.tags.backend',
+    数据库: 'article.tags.database',
+    'Linux / 运维': 'article.tags.linuxOps',
+    'AI / 大模型': 'article.tags.aiLlm',
+    计算机底层: 'article.tags.systems',
+    工具教程: 'article.tags.tooling'
+};
+
+export const getArticleTagLabel = (tag: string): string => {
+    const key = ARTICLE_TAG_I18N_KEYS[tag.trim()];
+    return key ? String(i18n.global.t(key)) : tag;
+};
+
 export const getCategoryColor = (id?: number) => getCategory(id).color;
 
 export const getTagStyle = (color: string) => ({

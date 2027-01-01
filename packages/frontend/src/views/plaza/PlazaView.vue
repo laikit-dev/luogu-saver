@@ -38,6 +38,7 @@ const InterestProfileDrawer = defineAsyncComponent(() => import('./InterestProfi
 import { useReducedMotion } from '@/composables/useReducedMotion';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle';
 import {
+    getArticleTagLabel,
     getCategoryIcon,
     getCategoryLabel,
     getCategoryTagStyle,
@@ -312,7 +313,7 @@ onUnmounted(() => {
                             :to="{ path: '/search', query: { q: topic.tag } }"
                             class="strip-topic-link"
                         >
-                            #{{ topic.tag }}
+                            #{{ getArticleTagLabel(topic.tag) }}
                         </RouterLink>
                     </div>
                     <n-button text size="small" type="primary" @click="openProfileDrawer">

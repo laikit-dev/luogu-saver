@@ -24,6 +24,7 @@ import {
     type ReadingRhythmPeriod
 } from '@/api/recommendation.ts';
 import {
+    getArticleTagLabel,
     getCategoryColor,
     getCategoryIcon,
     getCategoryLabel,
@@ -220,7 +221,7 @@ onMounted(() => {
                             :class="{ 'is-strong': item.share >= 0.7 }"
                             @click="emit('update:show', false)"
                         >
-                            <span># {{ item.tag }}</span>
+                            <span># {{ getArticleTagLabel(item.tag) }}</span>
                             <span class="topic-count">{{ item.count }}</span>
                         </RouterLink>
                     </div>

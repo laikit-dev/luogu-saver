@@ -40,7 +40,7 @@ import SearchResultAuthor from './SearchResultAuthor.vue';
 import { searchArticles, type ArticleSearchHit, type ArticleSearchSort } from '@/api/search.ts';
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { formatDate } from '@/utils/render.ts';
-import { getCategoryLabel, getCategoryTagStyle } from '@/utils/article.ts';
+import { getArticleTagLabel, getCategoryLabel, getCategoryTagStyle } from '@/utils/article.ts';
 import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { useLocale } from '@/composables/useLocale.ts';
 import {
@@ -665,7 +665,7 @@ onUnmounted(() => {
                         type="success"
                         @close="removeTag(tag)"
                     >
-                        {{ t('search.chipTag', { tag }) }}
+                        {{ t('search.chipTag', { tag: getArticleTagLabel(tag) }) }}
                     </n-tag>
 
                     <n-tag
@@ -778,11 +778,13 @@ onUnmounted(() => {
                                 :key="tag"
                                 type="button"
                                 class="result-tag-btn"
-                                :title="t('search.filterByTagTitle', { tag })"
+                                :title="
+                                    t('search.filterByTagTitle', { tag: getArticleTagLabel(tag) })
+                                "
                                 @click.stop="applyTagFilter(tag)"
                             >
                                 <n-icon :component="Hash" :size="12" aria-hidden="true" />
-                                <span>{{ tag }}</span>
+                                <span>{{ getArticleTagLabel(tag) }}</span>
                             </button>
                         </div>
                     </div>
