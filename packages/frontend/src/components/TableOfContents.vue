@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NSkeleton } from 'naive-ui';
 import { List } from 'lucide-vue-next';
 import SidebarWidget from '@/components/SidebarWidget.vue';
@@ -28,6 +29,7 @@ const props = withDefaults(
 );
 
 const reducedMotion = useReducedMotion();
+const { t } = useI18n();
 const navRef = ref<HTMLElement | null>(null);
 const activeId = ref('');
 
@@ -303,7 +305,7 @@ onBeforeUnmount(() => {
 <template>
     <SidebarWidget
         v-if="flatItems.length > 0 || loading"
-        title="目录"
+        :title="t('article.toc')"
         :icon="List"
         class="toc-card"
         :style="{ maxHeight }"
@@ -322,7 +324,7 @@ onBeforeUnmount(() => {
             <n-skeleton text style="width: 56%; margin-left: 12px" />
         </div>
 
-        <nav v-else ref="navRef" class="toc-nav" aria-label="文章目录">
+        <nav v-else ref="navRef" class="toc-nav" :aria-label="t('article.tocAria')">
             <ul class="toc-list">
                 <li v-for="item in flatItems" :key="item.href" class="toc-item">
                     <a

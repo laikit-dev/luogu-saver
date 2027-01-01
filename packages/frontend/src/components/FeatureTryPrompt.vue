@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NCard, NIcon, NTooltip, useMessage } from 'naive-ui';
 import { Sparkles, X } from 'lucide-vue-next';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
@@ -22,6 +23,7 @@ const emit = defineEmits<{
     'update:visible': [visible: boolean];
 }>();
 
+const { t } = useI18n();
 const message = useMessage();
 const { surfaceStyle } = useSurfaceStyle();
 const { grayscaleEnabled } = useGrayscaleMode();
@@ -90,7 +92,7 @@ function handleApply() {
     markFeatureSeen('low-saturation-mode');
     writePromptState('applied');
     show.value = false;
-    message.success('已切换为扁平式 + 低饱和度模式，可随时在主题设置中恢复');
+    message.success(t('common.featureTry.appliedNotice'));
 }
 
 function handleDismiss() {
@@ -129,7 +131,7 @@ onUnmounted(() => {
 <template>
     <div class="feature-try-prompt-region" aria-live="polite" aria-atomic="true">
         <Transition name="ui-float-up">
-            <aside v-if="show" class="feature-try-prompt" aria-label="体验新版极简外观">
+            <aside v-if="show" class="feature-try-prompt" :aria-label="t('common.featureTry.aria')">
                 <n-card
                     class="feature-try-prompt-card"
                     :bordered="false"
@@ -141,8 +143,8 @@ onUnmounted(() => {
                         </div>
 
                         <div class="prompt-copy">
-                            <strong>体验新版极简外观</strong>
-                            <span>一键切换扁平式界面与低饱和度配色，阅读更专注。</span>
+                            <strong>{{ t('common.featureTry.title') }}</strong>
+                            <span>{{ t('common.featureTry.desc') }}</span>
                         </div>
 
                         <n-tooltip trigger="hover" placement="top">
@@ -152,7 +154,7 @@ onUnmounted(() => {
                                     quaternary
                                     circle
                                     size="small"
-                                    aria-label="不再提示"
+                                    :aria-label="t('common.featureTry.dontShowAgain')"
                                     @click="handleDismiss"
                                 >
                                     <template #icon>
@@ -160,7 +162,7 @@ onUnmounted(() => {
                                     </template>
                                 </n-button>
                             </template>
-                            不再提示
+                            {{ t('common.featureTry.dontShowAgain') }}
                         </n-tooltip>
                     </div>
 
@@ -174,7 +176,7 @@ onUnmounted(() => {
                             <template #icon>
                                 <n-icon :component="Sparkles" />
                             </template>
-                            一键体验
+                            {{ t('common.featureTry.action') }}
                         </n-button>
                     </div>
                 </n-card>

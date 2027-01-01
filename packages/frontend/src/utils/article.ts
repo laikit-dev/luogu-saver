@@ -1,9 +1,15 @@
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import type { TocItem } from '@/types/article';
+import { i18n } from '@/i18n';
 
 const getCategory = (id?: number) => (id && ARTICLE_CATEGORIES[id]) || UNKNOWN_CATEGORY;
 
-export const getCategoryLabel = (id?: number) => getCategory(id).label;
+export const getCategoryLabel = (id?: number) => {
+    if (id && ARTICLE_CATEGORIES[id]) {
+        return String(i18n.global.t(`article.categories.${id}`));
+    }
+    return String(i18n.global.t('article.categories.unknown'));
+};
 
 export const getCategoryColor = (id?: number) => getCategory(id).color;
 

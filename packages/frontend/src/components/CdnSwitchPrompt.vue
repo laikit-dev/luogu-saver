@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NIcon, useMessage } from 'naive-ui';
 import { X, Zap } from 'lucide-vue-next';
 import {
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 
 const PROBE_DELAY_MS = 5000;
 
+const { t } = useI18n();
 const { cdnRegion, activeCdnNode, setCdnRegion } = useCdnRegion();
 const message = useMessage();
 const recommendation = ref<CdnSwitchRecommendation | null>(null);
@@ -45,9 +47,16 @@ const promptMessage = computed(() => {
     if (!rec) return '';
     const targetName = getCdnNodeShortLabel(rec.recommended);
     if (rec.currentMs === null) {
-        return `当前节点响应超时，${targetName}节点更快（${rec.recommendedMs}ms）`;
+        return t('common.cdnPrompt.timeoutMessage', {
+            target: targetName,
+            ms: rec.recommendedMs
+        });
     }
-    return `检测到${targetName}节点更快（${rec.recommendedMs}ms vs ${rec.currentMs}ms）`;
+    return t('common.cdnPrompt.fasterMessage', {
+        target: targetName,
+        recommendedMs: rec.recommendedMs,
+        currentMs: rec.currentMs
+    });
 });
 
 function clearTimers() {
@@ -162,7 +171,9 @@ onMounted(() => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     const notice = consumeCdnFallbackNotice();
     if (notice) {
-        message.info(`原静态资源线路加载失败，已自动切换至 ${getCdnNodeShortLabel(notice.to)}`);
+        message.info(
+            t('common.cdnPrompt.fallbackNotice', { target: getCdnNodeShortLabel(notice.to) })
+        );
     }
 });
 
@@ -175,7 +186,7 @@ onUnmounted(() => {
 <template>
     <div class="cdn-prompt-region" aria-live="polite" aria-atomic="true">
         <Transition name="ui-float-up">
-            <aside v-if="visible" class="cdn-switch-pill" aria-label="静态资源线路切换建议">
+            <aside v-if="visible" class="cdn-switch-pill" :aria-label="t('common.cdnPrompt.aria')">
                 <n-icon :size="15" :component="Zap" class="pill-icon" />
                 <span class="pill-text">{{ promptMessage }}</span>
                 <n-button
@@ -185,12 +196,12 @@ onUnmounted(() => {
                     class="pill-action-btn"
                     @click="handleSwitch"
                 >
-                    切换
+                    {{ t('common.cdnPrompt.switchBtn') }}
                 </n-button>
                 <button
                     type="button"
                     class="pill-dismiss-btn"
-                    aria-label="暂不切换"
+                    :aria-label="t('common.cdnPrompt.dismissAria')"
                     @click="handleDismiss"
                 >
                     <n-icon :size="14" :component="X" />

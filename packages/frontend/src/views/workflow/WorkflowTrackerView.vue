@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import {
     NAlert,
@@ -37,6 +38,7 @@ type TaskLayer = {
     tasks: WorkflowTaskNode[];
 };
 
+const { t } = useI18n();
 const route = useRoute();
 const message = useMessage();
 const workflowId = computed(() => String(route.params.id || ''));
@@ -164,8 +166,8 @@ async function loadWorkflow(showSpinner = false) {
         if (response.code !== 200 || !response.data) {
             errorMessage.value =
                 response.code === 404
-                    ? resolveBackendMessage(response, '工作流不存在或已被清理')
-                    : resolveBackendMessage(response, '工作流加载失败');
+                    ? resolveBackendMessage(response, t('common.workflow.notFound'))
+                    : resolveBackendMessage(response, t('common.workflow.loadFailed'));
             workflow.value = null;
             return;
         }
@@ -181,7 +183,7 @@ async function loadWorkflow(showSpinner = false) {
         schedulePolling();
     } catch (error) {
         if (disposed || requestId !== latestRequestId) return;
-        errorMessage.value = requestErrorMessage(error, '工作流加载失败');
+        errorMessage.value = requestErrorMessage(error, t('common.workflow.loadFailed'));
     } finally {
         if (requestId === latestRequestId) {
             loading.value = false;
@@ -212,16 +214,18 @@ function stopPolling() {
 }
 
 function statusLabel(status: string) {
-    const labels: Record<string, string> = {
-        pending: '等待中',
-        active: '运行中',
-        processing: '执行中',
-        completed: '已完成',
-        failed: '失败',
-        expired: '已过期',
-        missing: '缺失'
-    };
-    return labels[status] || status;
+    if (
+        status === 'pending' ||
+        status === 'active' ||
+        status === 'processing' ||
+        status === 'completed' ||
+        status === 'failed' ||
+        status === 'expired' ||
+        status === 'missing'
+    ) {
+        return t(`common.workflow.statuses.${status}`);
+    }
+    return status;
 }
 
 function statusTagType(status: string) {
@@ -254,9 +258,9 @@ function getObjectKeys(value: unknown) {
 async function copyWorkflowId() {
     try {
         await navigator.clipboard.writeText(workflowId.value);
-        message.success('工作流 ID 已复制');
+        message.success(t('common.workflow.copied'));
     } catch {
-        message.error('复制失败');
+        message.error(t('common.workflow.copyFailed'));
     }
 }
 
@@ -273,7 +277,7 @@ onUnmounted(() => {
 
 <template>
     <div class="workflow-page">
-        <CardTitle title="工作流跟踪" :icon="Network" class="workflow-title" />
+        <CardTitle :title="t('common.workflow.title')" :icon="Network" class="workflow-title" />
 
         <Card class="workflow-overview">
             <n-spin :show="loading">
@@ -281,7 +285,7 @@ onUnmounted(() => {
                     {{ errorMessage }}
                     <div class="workflow-error-actions">
                         <n-button :loading="refreshing" @click="loadWorkflow(!workflow)">
-                            重试
+                            {{ t('common.actions.retry') }}
                         </n-button>
                     </div>
                 </n-alert>
@@ -294,7 +298,7 @@ onUnmounted(() => {
                             <n-button
                                 size="tiny"
                                 quaternary
-                                aria-label="复制工作流 ID"
+                                :aria-label="t('common.workflow.copyIdAria')"
                                 @click="copyWorkflowId"
                             >
                                 <template #icon>
@@ -307,7 +311,11 @@ onUnmounted(() => {
                                 {{ statusLabel(workflow.status) }}
                             </n-tag>
                             <span>{{ formatDate(workflow.createdAt) }}</span>
-                            <span>更新于 {{ formatDate(workflow.updatedAt) }}</span>
+                            <span>{{
+                                t('common.workflow.updatedAt', {
+                                    time: formatDate(workflow.updatedAt)
+                                })
+                            }}</span>
                         </div>
                     </div>
 
@@ -316,7 +324,7 @@ onUnmounted(() => {
                             <template #icon>
                                 <n-icon :component="RefreshCw" />
                             </template>
-                            刷新
+                            {{ t('common.actions.refresh') }}
                         </n-button>
                     </div>
 
@@ -347,14 +355,16 @@ onUnmounted(() => {
 
         <section v-if="workflow" class="workflow-board">
             <div class="section-heading">
-                <h2>执行树</h2>
-                <span>{{ workflow.tasks.length }} 个任务</span>
+                <h2>{{ t('common.workflow.treeTitle') }}</h2>
+                <span>{{ t('common.workflow.taskCount', { count: workflow.tasks.length }) }}</span>
             </div>
 
             <div class="tree-scroll">
                 <div class="workflow-tree" :style="{ '--layer-count': layers.length }">
                     <section v-for="layer in layers" :key="layer.index" class="tree-layer">
-                        <div class="layer-label">第 {{ layer.index + 1 }} 层</div>
+                        <div class="layer-label">
+                            {{ t('common.workflow.layerLabel', { index: layer.index + 1 }) }}
+                        </div>
                         <div class="layer-nodes">
                             <article
                                 v-for="task in layer.tasks"
@@ -374,38 +384,61 @@ onUnmounted(() => {
 
                                 <div class="node-fields">
                                     <div class="node-field">
-                                        <span>类型</span>
-                                        <strong>{{ task.type || '未知' }}</strong>
+                                        <span>{{ t('common.workflow.type') }}</span>
+                                        <strong>{{
+                                            task.type || t('common.workflow.unknownType')
+                                        }}</strong>
                                     </div>
                                     <div v-if="task.target" class="node-field">
-                                        <span>目标</span>
+                                        <span>{{ t('common.workflow.target') }}</span>
                                         <strong>{{ task.target }}</strong>
                                     </div>
                                 </div>
 
                                 <div class="node-meta">
-                                    <span v-if="task.track">跟踪结果</span>
-                                    <span v-if="task.report">上报进度</span>
+                                    <span v-if="task.track">{{
+                                        t('common.workflow.trackResult')
+                                    }}</span>
+                                    <span v-if="task.report">{{
+                                        t('common.workflow.reportProgress')
+                                    }}</span>
                                 </div>
 
                                 <div class="dependency-row">
                                     <n-tooltip trigger="hover">
                                         <template #trigger>
                                             <span class="dep-pill">
-                                                父节点：{{ task.fathers.length || '入口' }}
+                                                {{
+                                                    t('common.workflow.parentLabel', {
+                                                        value:
+                                                            task.fathers.length ||
+                                                            t('common.workflow.entry')
+                                                    })
+                                                }}
                                             </span>
                                         </template>
-                                        {{ listLabel(task.fathers, '入口任务') }}
+                                        {{
+                                            listLabel(task.fathers, t('common.workflow.entryTask'))
+                                        }}
                                     </n-tooltip>
                                     <n-tooltip trigger="hover">
                                         <template #trigger>
                                             <span class="dep-pill is-child">
-                                                后继：{{
-                                                    childNames(task.taskName).length || '终点'
+                                                {{
+                                                    t('common.workflow.childLabel', {
+                                                        value:
+                                                            childNames(task.taskName).length ||
+                                                            t('common.workflow.terminal')
+                                                    })
                                                 }}
                                             </span>
                                         </template>
-                                        {{ listLabel(childNames(task.taskName), '终点任务') }}
+                                        {{
+                                            listLabel(
+                                                childNames(task.taskName),
+                                                t('common.workflow.terminalTask')
+                                            )
+                                        }}
                                     </n-tooltip>
                                 </div>
 
@@ -419,7 +452,9 @@ onUnmounted(() => {
                                 <n-tooltip trigger="hover">
                                     <template #trigger>
                                         <div class="node-footer">
-                                            <span>{{ task.taskId || '缺失' }}</span>
+                                            <span>{{
+                                                task.taskId || t('common.workflow.statuses.missing')
+                                            }}</span>
                                         </div>
                                     </template>
                                     <div class="tooltip-content">
@@ -438,7 +473,7 @@ onUnmounted(() => {
 
         <section v-if="workflow && trackedResults.length > 0" class="tracked-results">
             <div class="section-heading">
-                <h2>跟踪结果</h2>
+                <h2>{{ t('common.workflow.trackedTitle') }}</h2>
                 <span
                     >{{ trackedResults.filter(item => item.done).length }} /
                     {{ trackedResults.length }}</span
@@ -449,10 +484,12 @@ onUnmounted(() => {
                 <div v-for="item in trackedResults" :key="item.taskName" class="result-row">
                     <div>
                         <strong>{{ item.taskName }}</strong>
-                        <span>{{ item.name || '等待中' }}</span>
+                        <span>{{ item.name || t('common.workflow.statuses.pending') }}</span>
                     </div>
                     <n-space size="small" wrap>
-                        <n-tag v-if="!item.done" size="small">等待结果</n-tag>
+                        <n-tag v-if="!item.done" size="small">
+                            {{ t('common.workflow.waitingResult') }}
+                        </n-tag>
                         <n-tag
                             v-for="key in item.keys"
                             v-else

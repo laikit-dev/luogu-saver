@@ -1,10 +1,43 @@
 {
     "title": "剪贴板详情",
+    "itemTitle": "剪贴板 {id}",
     "notFoundTitle": "该剪贴板尚未被收录",
     "notFoundDesc": "本站还没有归档这份剪贴板，可以立即提交保存。",
+    "notFoundShort": "剪贴板未收录",
     "unavailableTitle": "剪贴板不可查看",
     "unavailableFallback": "剪贴板不可查看",
+    "deletedTitle": "剪贴板已删除",
     "deletedBanner": "该剪贴板已删除。",
     "refreshFailed": "剪贴板刷新失败",
-    "saveNow": "立即保存"
+    "saveNow": "立即保存",
+    "loadingCurtain": "正在加载剪贴板",
+    "loadFailed": "剪贴板加载失败",
+    "saveSubmitted": "正在保存剪贴板…",
+    "updateSubmitted": "正在更新剪贴板…",
+    "savedNotice": "剪贴板已保存",
+    "updatedNotice": "剪贴板已更新",
+    "saveFailedWithDetail": "剪贴板保存失败：{detail}",
+    "saveFailedRetry": "剪贴板保存失败，请重试。",
+    "restoreTitle": "恢复剪贴板",
+    "restoreConfirm": "确认恢复剪贴板 {id}？恢复后所有用户都可以重新查看该内容。",
+    "restoreFailed": "恢复剪贴板失败",
+    "restoredNotice": "剪贴板已恢复",
+    "alreadyVisibleNotice": "剪贴板已经处于可见状态",
+    "viewMode": {
+        "groupAria": "阅读视图",
+        "default": "综合",
+        "defaultHint": "默认视图，内容显示区域较窄",
+        "focus": "聚焦",
+        "focusHint": "聚焦于正文内容，内容显示区域较宽，还可以使用段落收藏",
+        "screenTooNarrow": "屏幕宽度不足，无法使用聚焦视图"
+    },
+    "focusSidebar": {
+        "selectVersion": "选择版本",
+        "bookmarksTitle": "段落收藏",
+        "bookmarksEmpty": "暂无段落收藏。点击标题旁的星标图标即可添加。",
+        "bookmarkNameRequired": "段落收藏名称不能为空",
+        "bookmarkNameAria": "段落收藏名称",
+        "renameAria": "重命名段落收藏「{name}」",
+        "deleteAria": "删除段落收藏「{name}」"
+    }
 }

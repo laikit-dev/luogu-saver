@@ -43,7 +43,7 @@ const emit = defineEmits<{
                 v-if="sidebarLogoNavEnabled"
                 to="/"
                 class="topbar-brand topbar-brand-link"
-                aria-label="返回首页"
+                :aria-label="t('nav.sidebar.backHome')"
             >
                 <n-icon class="topbar-logo" :component="LuoguLogo" />
                 <span class="topbar-title">{{ t('common.siteName') }}</span>
@@ -71,8 +71,8 @@ const emit = defineEmits<{
                 class="topbar-icon-btn"
                 :aria-label="
                     unreadNotificationCount > 0
-                        ? `站内通知（${unreadNotificationCount} 条未读）`
-                        : '站内通知'
+                        ? t('nav.sidebar.notificationsUnread', { count: unreadNotificationCount })
+                        : t('nav.sidebar.notificationsLabel')
                 "
                 @click="emit('open-notifications')"
             >

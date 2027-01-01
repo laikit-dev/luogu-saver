@@ -14,6 +14,7 @@ import { currentAuthState, isAuthenticated, startCpOAuthLogin } from '@/utils/au
 import socket from '@/utils/websocket';
 import { requestErrorMessage } from '@/utils/request';
 import { goBackIgnoringHash } from '@/utils/navigation-history';
+import { i18n } from '@/i18n';
 export function useContentSaver() {
     const dialog = useDialog();
     const message = useMessage();
@@ -74,18 +75,18 @@ export function useContentSaver() {
                 finish(false);
             };
             prompt = dialog.info({
-                title: '登录后提交可优先排队',
+                title: String(i18n.global.t('article.saver.guestTitle')),
                 closeFocusable: true,
                 content: () =>
                     h('div', { style: { display: 'grid', gap: 'var(--ui-space-4)' } }, [
                         h(
                             'p',
                             { style: { margin: '0' } },
-                            '排队时，登录用户的保存请求优先于未登录用户的请求。您也可以继续以未登录身份保存。'
+                            String(i18n.global.t('article.saver.guestContent'))
                         ),
                         h(NCheckbox, {
                             checked: rememberChoice.value,
-                            label: '不再提示',
+                            label: String(i18n.global.t('article.saver.dontShowAgain')),
                             onUpdateChecked: checked => {
                                 rememberChoice.value = checked === true;
                             }
@@ -104,8 +105,12 @@ export function useContentSaver() {
                             }
                         },
                         [
-                            h(NButton, { onClick: () => finish(false) }, () => '取消'),
-                            h(NButton, { onClick: () => finish(true) }, () => '继续保存'),
+                            h(NButton, { onClick: () => finish(false) }, () =>
+                                String(i18n.global.t('common.actions.cancel'))
+                            ),
+                            h(NButton, { onClick: () => finish(true) }, () =>
+                                String(i18n.global.t('article.saver.continueSave'))
+                            ),
                             h(
                                 NButton,
                                 {
@@ -114,7 +119,7 @@ export function useContentSaver() {
                                         if (finish(false)) startCpOAuthLogin(route.fullPath);
                                     }
                                 },
-                                () => '使用 CP OAuth 登录'
+                                () => String(i18n.global.t('nav.account.loginAria'))
                             )
                         ]
                     ),
@@ -155,7 +160,10 @@ export function useContentSaver() {
         if (newWindow) newWindow.opener = null;
     };
 
-    const notifyWorkflowSubmitted = (response: any, title = '正在保存…') => {
+    const notifyWorkflowSubmitted = (
+        response: any,
+        title = String(i18n.global.t('article.saver.saving'))
+    ) => {
         dismissStatusToast();
         const workflowId = response?.data?.workflowId;
         if (!workflowId) {
@@ -195,7 +203,7 @@ export function useContentSaver() {
                                     openWorkflowTracker(workflowId);
                                 }
                             },
-                            () => '跟踪工作流'
+                            () => String(i18n.global.t('article.saver.trackWorkflow'))
                         )
                     ]
                 ),
@@ -211,7 +219,7 @@ export function useContentSaver() {
         activeStatusToast = toast;
     };
 
-    const notifySaveCompleted = (text = '保存完成') => {
+    const notifySaveCompleted = (text = String(i18n.global.t('article.saver.completed'))) => {
         dismissStatusToast();
         dismissUpdateToast();
         message.success(text, {
@@ -244,16 +252,18 @@ export function useContentSaver() {
                 });
                 if (res !== null) notifyWorkflowSubmitted(res);
             } catch (e) {
-                message.error(requestErrorMessage(e, '保存请求提交失败'));
+                message.error(
+                    requestErrorMessage(e, String(i18n.global.t('article.saver.submitFailed')))
+                );
                 isSaving.value = false;
             }
         };
 
         const prompt = dialog.warning({
-            title: '内容未找到',
-            content: '该内容尚未被收录，是否立即保存？',
-            positiveText: '立即保存',
-            negativeText: '返回',
+            title: String(i18n.global.t('article.saver.notFoundTitle')),
+            content: String(i18n.global.t('article.saver.notFoundContent')),
+            positiveText: String(i18n.global.t('article.saveNow')),
+            negativeText: String(i18n.global.t('common.actions.back')),
             closable: false,
             closeOnEsc: false,
             maskClosable: false,
@@ -323,7 +333,7 @@ export function useContentSaver() {
                             }
                         },
                         [
-                            h('span', '内容有新版本'),
+                            h('span', String(i18n.global.t('article.saver.hasUpdate'))),
                             h(
                                 NButton,
                                 {
@@ -341,7 +351,7 @@ export function useContentSaver() {
                                         onRefresh();
                                     }
                                 },
-                                () => '立即刷新'
+                                () => String(i18n.global.t('article.saver.refreshNow'))
                             )
                         ]
                     ),

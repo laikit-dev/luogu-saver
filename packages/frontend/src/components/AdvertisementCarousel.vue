@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NIcon } from 'naive-ui';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-vue-next';
 import type { Advertisement } from '@/api/advertisement.ts';
@@ -8,6 +9,8 @@ import { isSafeHttpUrl } from '@/utils/safe-url.ts';
 const props = defineProps<{
     advertisements: Advertisement[];
 }>();
+
+const { t } = useI18n();
 
 const root = ref<HTMLElement | null>(null);
 const currentIndex = ref(0);
@@ -118,7 +121,7 @@ onBeforeUnmount(() => {
         v-if="currentAdvertisement"
         ref="root"
         class="advertisement-carousel"
-        aria-label="广告轮播"
+        :aria-label="t('home.ad.regionLabel')"
         @pointerenter="pointerInside = true"
         @pointerleave="pointerInside = false"
         @focusin="focusInside = true"
@@ -126,9 +129,9 @@ onBeforeUnmount(() => {
     >
         <div class="advertisement-frame">
             <div v-if="currentImageFailed" class="advertisement-fallback" role="status">
-                广告图片加载失败
+                {{ t('home.ad.loadFailed') }}
             </div>
-            <div v-else class="advertisement-fallback">若要查看此内容，请关闭 AdBlock 类插件</div>
+            <div v-else class="advertisement-fallback">{{ t('home.ad.adblockHint') }}</div>
             <Transition :name="transitionName">
                 <a
                     v-if="safeTargetUrl"
@@ -169,14 +172,14 @@ onBeforeUnmount(() => {
                 </div>
             </Transition>
 
-            <span class="advertisement-label">广告</span>
+            <span class="advertisement-label">{{ t('home.ad.badge') }}</span>
 
             <template v-if="hasControls">
                 <n-button
                     circle
                     quaternary
                     class="carousel-control carousel-control-previous"
-                    aria-label="上一张广告"
+                    :aria-label="t('home.ad.prev')"
                     @click="showRelative(-1)"
                 >
                     <template #icon><n-icon :component="ChevronLeft" /></template>
@@ -185,7 +188,7 @@ onBeforeUnmount(() => {
                     circle
                     quaternary
                     class="carousel-control carousel-control-next"
-                    aria-label="下一张广告"
+                    :aria-label="t('home.ad.next')"
                     @click="showRelative(1)"
                 >
                     <template #icon><n-icon :component="ChevronRight" /></template>
@@ -196,20 +199,20 @@ onBeforeUnmount(() => {
                     quaternary
                     size="small"
                     class="carousel-control carousel-control-toggle"
-                    :aria-label="userPaused ? '继续自动播放广告' : '暂停自动播放广告'"
+                    :aria-label="userPaused ? t('home.ad.play') : t('home.ad.pause')"
                     :aria-pressed="userPaused"
                     @click="toggleRotation"
                 >
                     <template #icon><n-icon :component="userPaused ? Play : Pause" /></template>
                 </n-button>
-                <div class="carousel-indicators" aria-label="广告位置">
+                <div class="carousel-indicators" :aria-label="t('home.ad.positionLabel')">
                     <button
                         v-for="(advertisement, index) in advertisements"
                         :key="advertisement.id"
                         type="button"
                         class="carousel-indicator"
                         :class="{ 'is-active': index === currentIndex }"
-                        :aria-label="`显示第 ${index + 1} 张广告`"
+                        :aria-label="t('home.ad.slideAria', { index: index + 1 })"
                         :aria-current="index === currentIndex ? 'true' : undefined"
                         @click="showAdvertisement(index)"
                     ></button>

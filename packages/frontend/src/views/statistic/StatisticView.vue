@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { NAlert, NButton, NButtonGroup, NEmpty, NIcon, NSkeleton, NTag, NTooltip } from 'naive-ui';
 import {
@@ -29,19 +30,37 @@ import { getSiteStatsOverview, type SiteStatsOverviewResponse } from '@/api/stat
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { getCategoryTagStyle } from '@/utils/article.ts';
 import { formatDate } from '@/utils/render.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 
 type StatisticTab = 'overview' | 'queues';
 type ArticleRankMode = 'upvote' | 'view';
 
-const USER_COLOR_META: Record<string, { label: string; color: string; order: number }> = {
-    Purple: { label: '紫名', color: 'var(--ui-user-purple-color)', order: 1 },
-    Red: { label: '红名', color: 'var(--ui-user-red-color)', order: 2 },
-    Orange: { label: '橙名', color: 'var(--ui-user-orange-color)', order: 3 },
-    Green: { label: '绿名', color: 'var(--ui-user-green-color)', order: 4 },
-    Blue: { label: '蓝名', color: 'var(--ui-user-blue-color)', order: 5 },
-    Gray: { label: '灰名', color: 'var(--ui-user-gray-color)', order: 6 },
-    Cheater: { label: '棕名', color: 'var(--ui-user-cheater-color)', order: 7 }
+const { t, locale } = useI18n();
+
+const USER_COLOR_META: Record<string, { labelKey: string; color: string; order: number }> = {
+    Purple: {
+        labelKey: 'home.statistic.colors.Purple',
+        color: 'var(--ui-user-purple-color)',
+        order: 1
+    },
+    Red: { labelKey: 'home.statistic.colors.Red', color: 'var(--ui-user-red-color)', order: 2 },
+    Orange: {
+        labelKey: 'home.statistic.colors.Orange',
+        color: 'var(--ui-user-orange-color)',
+        order: 3
+    },
+    Green: {
+        labelKey: 'home.statistic.colors.Green',
+        color: 'var(--ui-user-green-color)',
+        order: 4
+    },
+    Blue: { labelKey: 'home.statistic.colors.Blue', color: 'var(--ui-user-blue-color)', order: 5 },
+    Gray: { labelKey: 'home.statistic.colors.Gray', color: 'var(--ui-user-gray-color)', order: 6 },
+    Cheater: {
+        labelKey: 'home.statistic.colors.Cheater',
+        color: 'var(--ui-user-cheater-color)',
+        order: 7
+    }
 };
 
 const route = useRoute();
@@ -57,12 +76,22 @@ const overview = ref<SiteStatsOverviewResponse | null>(null);
 let requestId = 0;
 
 function formatNumber(value: number): string {
-    return value.toLocaleString('zh-CN');
+    return value.toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN');
 }
 
 function formatCompact(value: number): string {
-    if (value >= 100_000_000) return `${(value / 100_000_000).toFixed(2)} 亿`;
-    if (value >= 10_000) return `${(value / 10_000).toFixed(1)} 万`;
+    if (locale.value === 'en-US') {
+        if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
+        if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+        if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+        return value.toLocaleString('en-US');
+    }
+    if (value >= 100_000_000) {
+        return t('home.statistic.compactYi', { value: (value / 100_000_000).toFixed(2) });
+    }
+    if (value >= 10_000) {
+        return t('home.statistic.compactWan', { value: (value / 10_000).toFixed(1) });
+    }
     return value.toLocaleString('zh-CN');
 }
 
@@ -96,13 +125,13 @@ async function fetchOverview() {
         const response = await getSiteStatsOverview();
         if (id !== requestId) return;
         if (response.code !== 200) {
-            error.value = response.message || '站点统计数据加载失败';
+            error.value = resolveBackendMessage(response, t('home.statistic.loadFailed'));
             return;
         }
         overview.value = response.data;
     } catch (failure) {
         if (id !== requestId) return;
-        error.value = requestErrorMessage(failure, '站点统计数据加载失败');
+        error.value = requestErrorMessage(failure, t('home.statistic.loadFailed'));
     } finally {
         if (id === requestId) loading.value = false;
     }
@@ -192,16 +221,12 @@ const userColorRows = computed(() => {
     const total = overview.value?.summary.users ?? 0;
     return items
         .map(item => {
-            const meta = USER_COLOR_META[item.color] ?? {
-                label: item.color,
-                color: 'var(--ui-muted-accent-color)',
-                order: 99
-            };
+            const meta = USER_COLOR_META[item.color];
             return {
                 ...item,
-                label: meta.label,
-                swatch: meta.color,
-                order: meta.order,
+                label: meta ? t(meta.labelKey) : item.color,
+                swatch: meta ? meta.color : 'var(--ui-muted-accent-color)',
+                order: meta ? meta.order : 99,
                 share: formatPercent(item.count, total),
                 widthPercent: total > 0 ? (item.count / total) * 100 : 0
             };
@@ -228,9 +253,21 @@ const ccfStats = computed(() => {
         totalCertified,
         maxCount,
         tiers: [
-            { label: '绿钩 (1–5级)', count: green, color: 'var(--ui-prize-green-color)' },
-            { label: '蓝钩 (6–7级)', count: blue, color: 'var(--ui-prize-blue-color)' },
-            { label: '金钩 (8–10级)', count: gold, color: 'var(--ui-prize-gold-color)' }
+            {
+                label: t('home.statistic.tierGreen'),
+                count: green,
+                color: 'var(--ui-prize-green-color)'
+            },
+            {
+                label: t('home.statistic.tierBlue'),
+                count: blue,
+                color: 'var(--ui-prize-blue-color)'
+            },
+            {
+                label: t('home.statistic.tierGold'),
+                count: gold,
+                color: 'var(--ui-prize-gold-color)'
+            }
         ]
     };
 });
@@ -271,10 +308,14 @@ onUnmounted(() => {
 
 <template>
     <div class="statistic-page">
-        <CardTitle title="统计数据" :icon="ChartNoAxesColumnIncreasing">
+        <CardTitle :title="t('home.statistic.title')" :icon="ChartNoAxesColumnIncreasing">
             <template #extra>
                 <div class="header-controls">
-                    <n-button-group size="small" role="tablist" aria-label="统计视图切换">
+                    <n-button-group
+                        size="small"
+                        role="tablist"
+                        :aria-label="t('home.statistic.viewSwitchLabel')"
+                    >
                         <n-button
                             role="tab"
                             :type="activeTab === 'overview' ? 'primary' : 'default'"
@@ -285,7 +326,7 @@ onUnmounted(() => {
                             <template #icon>
                                 <n-icon :component="ChartNoAxesColumnIncreasing" />
                             </template>
-                            数据概览
+                            {{ t('home.statistic.tabOverview') }}
                         </n-button>
                         <n-button
                             role="tab"
@@ -297,7 +338,7 @@ onUnmounted(() => {
                             <template #icon>
                                 <n-icon :component="Server" />
                             </template>
-                            队列状态
+                            {{ t('home.statistic.tabQueues') }}
                         </n-button>
                     </n-button-group>
 
@@ -305,7 +346,7 @@ onUnmounted(() => {
                         <template #icon>
                             <n-icon :component="RefreshCw" />
                         </template>
-                        刷新
+                        {{ t('common.actions.refresh') }}
                     </n-button>
                 </div>
             </template>
@@ -318,9 +359,9 @@ onUnmounted(() => {
                 <n-alert v-if="error" type="error" class="stat-alert">
                     {{ error }}
                     <div class="stat-alert-actions">
-                        <n-button size="small" :disabled="loading" @click="fetchOverview"
-                            >重试</n-button
-                        >
+                        <n-button size="small" :disabled="loading" @click="fetchOverview">{{
+                            t('common.actions.retry')
+                        }}</n-button>
                     </div>
                 </n-alert>
 
@@ -328,7 +369,7 @@ onUnmounted(() => {
                     v-if="loading && !overview"
                     class="skeleton-layout"
                     role="status"
-                    aria-label="正在加载统计数据"
+                    :aria-label="t('home.statistic.loading')"
                 >
                     <div class="kpi-grid">
                         <Card v-for="i in 4" :key="i">
@@ -345,9 +386,9 @@ onUnmounted(() => {
                 </div>
 
                 <div v-else-if="overview" class="overview-stack">
-                    <section class="kpi-grid" aria-label="归档核心指标">
+                    <section class="kpi-grid" :aria-label="t('home.statistic.kpiRegionLabel')">
                         <Card
-                            title="已归档文章"
+                            :title="t('home.statistic.archivedArticles')"
                             :icon="BookOpen"
                             class="ui-stagger-item"
                             :style="{ '--stagger-index': 0 }"
@@ -360,7 +401,7 @@ onUnmounted(() => {
                                     {{ formatNumber(overview.summary.articles) }}
                                 </div>
                                 <div class="kpi-meta">
-                                    <span>历史修订</span>
+                                    <span>{{ t('home.statistic.revisions') }}</span>
                                     <strong
                                         :title="formatNumber(overview.summary.articleRevisions)"
                                     >
@@ -371,7 +412,7 @@ onUnmounted(() => {
                         </Card>
 
                         <Card
-                            title="本站累计阅读"
+                            :title="t('home.statistic.totalViews')"
                             :icon="Eye"
                             class="ui-stagger-item"
                             :style="{ '--stagger-index': 1 }"
@@ -384,7 +425,7 @@ onUnmounted(() => {
                                     {{ formatCompact(overview.summary.totalViews) }}
                                 </div>
                                 <div class="kpi-meta">
-                                    <span>近 30 日新增归档</span>
+                                    <span>{{ t('home.statistic.recent30Days') }}</span>
                                     <strong :title="formatNumber(dailyStats.total)">
                                         +{{ formatNumber(dailyStats.total) }}
                                     </strong>
@@ -393,7 +434,7 @@ onUnmounted(() => {
                         </Card>
 
                         <Card
-                            title="归档作者"
+                            :title="t('home.statistic.archivedAuthors')"
                             :icon="Users"
                             class="ui-stagger-item"
                             :style="{ '--stagger-index': 2 }"
@@ -406,7 +447,7 @@ onUnmounted(() => {
                                     {{ formatNumber(overview.summary.users) }}
                                 </div>
                                 <div class="kpi-meta">
-                                    <span>CCF 认证</span>
+                                    <span>{{ t('home.statistic.ccfCertified') }}</span>
                                     <strong :title="formatNumber(ccfStats.totalCertified)">
                                         {{ formatNumber(ccfStats.totalCertified) }}
                                     </strong>
@@ -415,22 +456,22 @@ onUnmounted(() => {
                         </Card>
 
                         <Card
-                            title="延伸存档"
+                            :title="t('home.statistic.extendedArchive')"
                             :icon="Database"
                             class="ui-stagger-item"
                             :style="{ '--stagger-index': 3 }"
                         >
                             <div class="kpi-mini-list">
                                 <div class="kpi-mini-row">
-                                    <span>剪贴板</span>
+                                    <span>{{ t('home.statistic.pastes') }}</span>
                                     <strong>{{ formatNumber(overview.summary.pastes) }}</strong>
                                 </div>
                                 <div class="kpi-mini-row">
-                                    <span>文章评论</span>
+                                    <span>{{ t('home.statistic.comments') }}</span>
                                     <strong>{{ formatNumber(overview.summary.comments) }}</strong>
                                 </div>
                                 <div class="kpi-mini-row">
-                                    <span>陶片记录</span>
+                                    <span>{{ t('home.statistic.judgements') }}</span>
                                     <strong>{{ formatNumber(overview.summary.judgements) }}</strong>
                                 </div>
                             </div>
@@ -438,7 +479,7 @@ onUnmounted(() => {
                     </section>
 
                     <Card
-                        title="OIer 昼夜发文作息（北京时间）"
+                        :title="t('home.statistic.hourlyTitle')"
                         :icon="Clock"
                         class="ui-stagger-item"
                         :style="{ '--stagger-index': 4 }"
@@ -450,34 +491,46 @@ onUnmounted(() => {
                                     size="small"
                                     type="info"
                                 >
-                                    峰值 {{ String(hourlyStats.peakHour).padStart(2, '0') }}:00
+                                    {{
+                                        t('home.statistic.peakHour', {
+                                            hour: String(hourlyStats.peakHour).padStart(2, '0')
+                                        })
+                                    }}
                                 </n-tag>
                                 <n-tag size="small">
                                     <template #icon>
                                         <n-icon :component="Moon" />
                                     </template>
-                                    深夜 23–05 点占 {{ hourlyStats.nightShare }}
+                                    {{
+                                        t('home.statistic.nightShare', {
+                                            share: hourlyStats.nightShare
+                                        })
+                                    }}
                                 </n-tag>
                             </div>
                         </template>
 
                         <n-empty
                             v-if="hourlyStats.total === 0"
-                            description="暂无已记录原文发布时间的文章"
+                            :description="t('home.statistic.hourlyEmpty')"
                         />
                         <div v-else class="bar-chart-wrap">
                             <div class="chart-legend">
                                 <span class="legend-item">
-                                    <i class="legend-dot is-day" />日间 05:00–22:59
+                                    <i class="legend-dot is-day" />{{
+                                        t('home.statistic.legendDay')
+                                    }}
                                 </span>
                                 <span class="legend-item">
-                                    <i class="legend-dot is-night" />深夜 23:00–04:59
+                                    <i class="legend-dot is-night" />{{
+                                        t('home.statistic.legendNight')
+                                    }}
                                 </span>
                             </div>
                             <div
                                 class="bar-chart bar-chart-24"
                                 role="img"
-                                aria-label="24 小时发文分布柱状图"
+                                :aria-label="t('home.statistic.hourlyChartAria')"
                             >
                                 <n-tooltip
                                     v-for="(point, index) in hourlyStats.points"
@@ -515,24 +568,29 @@ onUnmounted(() => {
                                             </span>
                                         </div>
                                     </template>
-                                    {{ String(point.hour).padStart(2, '0') }}:00 –
-                                    {{ String(point.hour).padStart(2, '0') }}:59 ·
-                                    {{ formatNumber(point.count) }} 篇（{{
-                                        formatPercent(point.count, hourlyStats.total)
-                                    }}）
+                                    {{
+                                        t('home.statistic.hourlyTooltip', {
+                                            hour: String(point.hour).padStart(2, '0'),
+                                            count: formatNumber(point.count),
+                                            share: formatPercent(point.count, hourlyStats.total)
+                                        })
+                                    }}
                                 </n-tooltip>
                             </div>
                             <div class="chart-footnote">
-                                基于 {{ formatNumber(hourlyStats.total) }} /
-                                {{ formatNumber(overview.summary.articles) }}
-                                篇已记录原文发布时间的文章
+                                {{
+                                    t('home.statistic.hourlyFootnote', {
+                                        known: formatNumber(hourlyStats.total),
+                                        total: formatNumber(overview.summary.articles)
+                                    })
+                                }}
                             </div>
                         </div>
                     </Card>
 
-                    <section class="two-col-grid" aria-label="时间维度统计">
+                    <section class="two-col-grid" :aria-label="t('home.statistic.timeRegionLabel')">
                         <Card
-                            title="原文创作年代分布"
+                            :title="t('home.statistic.yearlyTitle')"
                             :icon="Calendar"
                             class="ui-stagger-item"
                             :style="{ '--stagger-index': 5 }"
@@ -546,7 +604,7 @@ onUnmounted(() => {
 
                             <n-empty
                                 v-if="!yearlyStats.points.length"
-                                description="暂无原文发布年份数据"
+                                :description="t('home.statistic.yearlyEmpty')"
                             />
                             <div v-else class="bar-chart-wrap">
                                 <div
@@ -578,24 +636,32 @@ onUnmounted(() => {
                                                 <span class="bar-tick">{{ point.year }}</span>
                                             </div>
                                         </template>
-                                        {{ point.year }} 年 · {{ formatNumber(point.count) }} 篇（{{
-                                            formatPercent(point.count, yearlyStats.total)
-                                        }}）
+                                        {{
+                                            t('home.statistic.yearlyTooltip', {
+                                                year: point.year,
+                                                count: formatNumber(point.count),
+                                                share: formatPercent(point.count, yearlyStats.total)
+                                            })
+                                        }}
                                     </n-tooltip>
                                 </div>
                             </div>
                         </Card>
 
                         <Card
-                            title="近 30 日新增归档"
+                            :title="t('home.statistic.recent30Days')"
                             :icon="TrendingUp"
                             class="ui-stagger-item"
                             :style="{ '--stagger-index': 6 }"
                         >
                             <template #header-extra>
                                 <span class="header-metric">
-                                    合计 +{{ formatNumber(dailyStats.total) }} · 日均
-                                    {{ dailyStats.avg }}
+                                    {{
+                                        t('home.statistic.dailyHeaderMetric', {
+                                            total: formatNumber(dailyStats.total),
+                                            avg: dailyStats.avg
+                                        })
+                                    }}
                                 </span>
                             </template>
 
@@ -623,7 +689,12 @@ onUnmounted(() => {
                                                 </div>
                                             </div>
                                         </template>
-                                        {{ point.date }} · 新增 {{ formatNumber(point.count) }} 篇
+                                        {{
+                                            t('home.statistic.dailyTooltip', {
+                                                date: point.date,
+                                                count: formatNumber(point.count)
+                                            })
+                                        }}
                                     </n-tooltip>
                                 </div>
                                 <div class="axis-range">
@@ -635,9 +706,15 @@ onUnmounted(() => {
                         </Card>
                     </section>
 
-                    <section class="two-col-grid" aria-label="内容与社区结构">
-                        <Card title="文章分类分布" :icon="Layers">
-                            <n-empty v-if="!categoryRows.length" description="暂无分类数据" />
+                    <section
+                        class="two-col-grid"
+                        :aria-label="t('home.statistic.structureRegionLabel')"
+                    >
+                        <Card :title="t('home.statistic.categoryTitle')" :icon="Layers">
+                            <n-empty
+                                v-if="!categoryRows.length"
+                                :description="t('home.statistic.categoryEmpty')"
+                            />
                             <div v-else class="category-list">
                                 <n-tooltip
                                     v-for="(item, index) in categoryRows"
@@ -679,33 +756,42 @@ onUnmounted(() => {
                                             </div>
                                         </RouterLink>
                                     </template>
-                                    {{ item.label }}：{{ formatNumber(item.count) }} 篇 · 本站阅读
-                                    {{ formatCompact(item.totalViews) }} · 源站
-                                    {{ formatCompact(item.totalUpvotes) }} 赞 /
-                                    {{ formatCompact(item.totalFavors) }} 藏
+                                    {{
+                                        t('home.statistic.categoryTooltip', {
+                                            label: item.label,
+                                            count: formatNumber(item.count),
+                                            views: formatCompact(item.totalViews),
+                                            upvotes: formatCompact(item.totalUpvotes),
+                                            favors: formatCompact(item.totalFavors)
+                                        })
+                                    }}
                                 </n-tooltip>
                             </div>
                         </Card>
 
-                        <Card title="作者生态画像" :icon="Award">
+                        <Card :title="t('home.statistic.authorEcoTitle')" :icon="Award">
                             <div class="ecosystem-body">
                                 <div class="eco-block">
                                     <div class="eco-heading">
-                                        <span>洛谷名色分布</span>
+                                        <span>{{ t('home.statistic.colorDistTitle') }}</span>
                                         <span class="eco-sub">
-                                            共 {{ formatNumber(overview.summary.users) }} 人
+                                            {{
+                                                t('home.statistic.totalUsers', {
+                                                    count: formatNumber(overview.summary.users)
+                                                })
+                                            }}
                                         </span>
                                     </div>
                                     <n-empty
                                         v-if="!userColorRows.length"
                                         size="small"
-                                        description="暂无作者数据"
+                                        :description="t('home.statistic.authorEmpty')"
                                     />
                                     <template v-else>
                                         <div
                                             class="stacked-bar"
                                             role="img"
-                                            aria-label="洛谷名字颜色占比条"
+                                            :aria-label="t('home.statistic.colorBarAria')"
                                         >
                                             <n-tooltip
                                                 v-for="item in userColorRows"
@@ -721,10 +807,13 @@ onUnmounted(() => {
                                                         }"
                                                     />
                                                 </template>
-                                                {{ item.label }}：{{
-                                                    formatNumber(item.count)
+                                                {{
+                                                    t('home.statistic.colorTooltip', {
+                                                        label: item.label,
+                                                        count: formatNumber(item.count),
+                                                        share: item.share
+                                                    })
                                                 }}
-                                                人（{{ item.share }}）
                                             </n-tooltip>
                                         </div>
                                         <div class="color-legend-grid">
@@ -753,15 +842,19 @@ onUnmounted(() => {
 
                                 <div class="eco-block">
                                     <div class="eco-heading">
-                                        <span>CCF 认证等级</span>
+                                        <span>{{ t('home.statistic.ccfDistTitle') }}</span>
                                         <span class="eco-sub">
-                                            已认证 {{ formatNumber(ccfStats.totalCertified) }} 人
+                                            {{
+                                                t('home.statistic.certifiedCount', {
+                                                    count: formatNumber(ccfStats.totalCertified)
+                                                })
+                                            }}
                                         </span>
                                     </div>
                                     <n-empty
                                         v-if="!ccfStats.levels.length"
                                         size="small"
-                                        description="暂无 CCF 认证数据"
+                                        :description="t('home.statistic.ccfEmpty')"
                                     />
                                     <template v-else>
                                         <div class="tier-chips">
@@ -784,7 +877,11 @@ onUnmounted(() => {
                                                 :key="item.level"
                                                 class="ccf-row"
                                             >
-                                                <span class="ccf-level">{{ item.level }} 级</span>
+                                                <span class="ccf-level">{{
+                                                    t('home.statistic.ccfLevel', {
+                                                        level: item.level
+                                                    })
+                                                }}</span>
                                                 <div class="h-bar-track is-thin">
                                                     <div
                                                         class="h-bar-fill"
@@ -815,11 +912,14 @@ onUnmounted(() => {
                         </Card>
                     </section>
 
-                    <section class="two-col-grid" aria-label="热门题解与高产作者榜">
-                        <Card title="热门题解题目 Top 10" :icon="Flame">
+                    <section
+                        class="two-col-grid"
+                        :aria-label="t('home.statistic.rankingRegionLabel')"
+                    >
+                        <Card :title="t('home.statistic.topProblemsTitle')" :icon="Flame">
                             <n-empty
                                 v-if="!overview.topProblems.length"
-                                description="暂无题解关联数据"
+                                :description="t('home.statistic.topProblemsEmpty')"
                             />
                             <div v-else class="rank-list">
                                 <RouterLink
@@ -848,16 +948,17 @@ onUnmounted(() => {
                                         />
                                     </div>
                                     <span class="rank-metric">
-                                        <strong>{{ formatNumber(item.solutionCount) }}</strong> 篇
+                                        <strong>{{ formatNumber(item.solutionCount) }}</strong>
+                                        {{ t('home.statistic.unitArticle') }}
                                     </span>
                                 </RouterLink>
                             </div>
                         </Card>
 
-                        <Card title="高产作者榜 Top 10" :icon="Trophy">
+                        <Card :title="t('home.statistic.topAuthorsTitle')" :icon="Trophy">
                             <n-empty
                                 v-if="!overview.topAuthors.length"
-                                description="暂无作者排行数据"
+                                :description="t('home.statistic.topAuthorsEmpty')"
                             />
                             <div v-else class="rank-list">
                                 <div
@@ -874,11 +975,16 @@ onUnmounted(() => {
                                     <div class="author-metrics">
                                         <span class="author-articles">
                                             <strong>{{ formatNumber(author.articleCount) }}</strong>
-                                            篇
+                                            {{ t('home.statistic.unitArticle') }}
                                         </span>
                                         <span
                                             class="author-upvotes"
-                                            :title="`本站累计阅读 ${formatNumber(author.totalViews)} · 源站赞 ${formatNumber(author.totalUpvotes)}`"
+                                            :title="
+                                                t('home.statistic.authorMetricsTitle', {
+                                                    views: formatNumber(author.totalViews),
+                                                    upvotes: formatNumber(author.totalUpvotes)
+                                                })
+                                            "
                                         >
                                             <n-icon :component="Eye" size="12" />
                                             {{ formatCompact(author.totalViews) }}
@@ -889,27 +995,34 @@ onUnmounted(() => {
                         </Card>
                     </section>
 
-                    <Card title="热门文章榜" :icon="Star">
+                    <Card :title="t('home.statistic.topArticlesTitle')" :icon="Star">
                         <template #header-extra>
-                            <n-button-group size="tiny" role="group" aria-label="文章榜单排序">
+                            <n-button-group
+                                size="tiny"
+                                role="group"
+                                :aria-label="t('home.statistic.articleRankSortAria')"
+                            >
                                 <n-button
                                     :type="articleRankMode === 'view' ? 'primary' : 'default'"
                                     :ghost="articleRankMode !== 'view'"
                                     @click="articleRankMode = 'view'"
                                 >
-                                    本站阅读
+                                    {{ t('home.statistic.rankByView') }}
                                 </n-button>
                                 <n-button
                                     :type="articleRankMode === 'upvote' ? 'primary' : 'default'"
                                     :ghost="articleRankMode !== 'upvote'"
                                     @click="articleRankMode = 'upvote'"
                                 >
-                                    源站高赞
+                                    {{ t('home.statistic.rankByUpvote') }}
                                 </n-button>
                             </n-button-group>
                         </template>
 
-                        <n-empty v-if="!rankedArticles.length" description="暂无文章排行数据" />
+                        <n-empty
+                            v-if="!rankedArticles.length"
+                            :description="t('home.statistic.topArticlesEmpty')"
+                        />
                         <div v-else class="rank-list">
                             <div
                                 v-for="(article, index) in rankedArticles"
@@ -945,7 +1058,11 @@ onUnmounted(() => {
                                     <span
                                         class="article-metric"
                                         :class="{ 'is-primary': articleRankMode === 'view' }"
-                                        :title="`本站阅读 ${formatNumber(article.viewCount)}`"
+                                        :title="
+                                            t('home.statistic.articleViewsTitle', {
+                                                count: formatNumber(article.viewCount)
+                                            })
+                                        "
                                     >
                                         <n-icon :component="Eye" size="13" />
                                         {{ formatCompact(article.viewCount) }}
@@ -953,14 +1070,22 @@ onUnmounted(() => {
                                     <span
                                         class="article-metric"
                                         :class="{ 'is-primary': articleRankMode === 'upvote' }"
-                                        :title="`归档时洛谷源站赞 ${formatNumber(article.upvote)}`"
+                                        :title="
+                                            t('home.statistic.articleUpvotesTitle', {
+                                                count: formatNumber(article.upvote)
+                                            })
+                                        "
                                     >
                                         <n-icon :component="ThumbsUp" size="13" />
                                         {{ formatCompact(article.upvote) }}
                                     </span>
                                     <span
                                         class="article-metric"
-                                        :title="`归档时洛谷源站藏 ${formatNumber(article.favorCount)}`"
+                                        :title="
+                                            t('home.statistic.articleFavorsTitle', {
+                                                count: formatNumber(article.favorCount)
+                                            })
+                                        "
                                     >
                                         <n-icon :component="Star" size="13" />
                                         {{ formatCompact(article.favorCount) }}
@@ -971,8 +1096,12 @@ onUnmounted(() => {
                     </Card>
 
                     <footer class="stats-footer">
-                        数据更新于 {{ formatDate(overview.generatedAt) }} · 每
-                        {{ Math.round(overview.cachedTtlSeconds / 60) }} 分钟更新一次缓存
+                        {{
+                            t('home.statistic.cacheFooter', {
+                                time: formatDate(overview.generatedAt),
+                                minutes: Math.round(overview.cachedTtlSeconds / 60)
+                            })
+                        }}
                     </footer>
                 </div>
             </div>

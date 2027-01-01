@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NIcon, NInput, NPopover, NTimeline, NTimelineItem, useMessage } from 'naive-ui';
 import { Star, Clock3, Trash2, Settings, GitCompareArrows } from 'lucide-vue-next';
 import SidebarWidget from '@/components/SidebarWidget.vue';
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 }>();
 
 const message = useMessage();
+const { t } = useI18n();
 const reducedMotion = useReducedMotion();
 const versionPopoverVisible = ref(false);
 
@@ -44,7 +46,7 @@ const startRename = (bookmark: Bookmark) => {
 const confirmRename = (bookmarkId: string) => {
     const name = editingBookmarkName.value.trim();
     if (!name) {
-        message.warning('段落收藏名称不能为空');
+        message.warning(t('paste.focusSidebar.bookmarkNameRequired'));
         return;
     }
     emit('rename-bookmark', bookmarkId, name);
@@ -70,7 +72,7 @@ const handleScrollTo = (headingId: string) => {
     <div class="focus-sidebar">
         <SidebarWidget
             v-if="versionHistory.length > 0"
-            title="历史版本"
+            :title="t('article.history')"
             :icon="Clock3"
             class="version-card"
         >
@@ -84,7 +86,7 @@ const handleScrollTo = (headingId: string) => {
                     <template #icon>
                         <NIcon :component="GitCompareArrows" />
                     </template>
-                    比对
+                    {{ t('article.compareBtn') }}
                 </n-button>
             </template>
             <n-popover
@@ -98,7 +100,11 @@ const handleScrollTo = (headingId: string) => {
                         <template #icon>
                             <NIcon :component="Clock3" />
                         </template>
-                        {{ selectedVersion ? `版本 ${selectedVersion}` : '选择版本' }}
+                        {{
+                            selectedVersion
+                                ? t('article.versionLabel', { version: selectedVersion })
+                                : t('paste.focusSidebar.selectVersion')
+                        }}
                     </n-button>
                 </template>
                 <n-timeline class="version-timeline-popover">
@@ -118,7 +124,7 @@ const handleScrollTo = (headingId: string) => {
                                     versionPopoverVisible = false;
                                 "
                             >
-                                版本 {{ ver.version }}
+                                {{ t('article.versionLabel', { version: ver.version }) }}
                             </button>
                         </template>
                         {{ ver.title }}
@@ -129,9 +135,13 @@ const handleScrollTo = (headingId: string) => {
 
         <TableOfContents :items="tocItems" max-height="32vh" />
 
-        <SidebarWidget title="段落收藏" :icon="Star" class="bookmarks-card">
+        <SidebarWidget
+            :title="t('paste.focusSidebar.bookmarksTitle')"
+            :icon="Star"
+            class="bookmarks-card"
+        >
             <div v-if="bookmarks.length === 0" class="bookmarks-empty">
-                暂无段落收藏。点击标题旁的星标图标即可添加。
+                {{ t('paste.focusSidebar.bookmarksEmpty') }}
             </div>
 
             <div v-else class="bookmarks-list">
@@ -144,7 +154,7 @@ const handleScrollTo = (headingId: string) => {
                             <n-button
                                 text
                                 size="small"
-                                :aria-label="`重命名段落收藏「${bm.name}」`"
+                                :aria-label="t('paste.focusSidebar.renameAria', { name: bm.name })"
                                 @click.stop="startRename(bm)"
                             >
                                 <template #icon>
@@ -155,7 +165,7 @@ const handleScrollTo = (headingId: string) => {
                                 text
                                 size="small"
                                 type="error"
-                                :aria-label="`删除段落收藏「${bm.name}」`"
+                                :aria-label="t('paste.focusSidebar.deleteAria', { name: bm.name })"
                                 @click.stop="emit('remove-bookmark', bm.id)"
                             >
                                 <template #icon>
@@ -169,14 +179,16 @@ const handleScrollTo = (headingId: string) => {
                             v-model:value="editingBookmarkName"
                             size="small"
                             autofocus
-                            aria-label="段落收藏名称"
+                            :aria-label="t('paste.focusSidebar.bookmarkNameAria')"
                             @keyup.enter="confirmRename(bm.id)"
                             @keyup.escape="cancelRename"
                         />
                         <n-button size="small" type="primary" @click="confirmRename(bm.id)">
-                            确定
+                            {{ t('common.actions.confirm') }}
                         </n-button>
-                        <n-button size="small" @click="cancelRename"> 取消 </n-button>
+                        <n-button size="small" @click="cancelRename">
+                            {{ t('common.actions.cancel') }}
+                        </n-button>
                     </div>
                 </div>
             </div>

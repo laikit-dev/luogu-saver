@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
 import { CDN_PROBE_STORAGE_KEY, CDN_REGION_COOKIE_NAME } from '@/utils/constants.ts';
+import { i18n } from '@/i18n';
 
 export type CdnNodeId = 'cn' | 'vercel' | 'r2';
 export type CdnRegionPreference = 'auto' | CdnNodeId;
@@ -55,6 +56,7 @@ const CDN_CANDIDATE_ORDER: readonly CdnNodeId[] = ['vercel', 'cn', 'r2'];
 const VERCEL_OVER_R2_TOLERANCE_MS = 30;
 
 export function getCdnNodeShortLabel(node: CdnNodeId): string {
+    if (node === 'cn') return String(i18n.global.t('settings.cdn.shortCn'));
     return CDN_NODE_SHORT_LABELS[node];
 }
 
@@ -89,10 +91,10 @@ export function detectActiveCdnNode(urls: readonly string[]): CdnNodeId | null {
 
 export function detectActiveCdnLabel(urls: readonly string[]): string {
     const node = detectActiveCdnNode(urls);
-    if (node === 'cn') return '国内（雨云 ROS）';
-    if (node === 'r2') return '备用（Cloudflare R2）';
-    if (node === 'vercel') return '海外（Vercel Edge）';
-    return '当前源站';
+    if (node === 'cn') return String(i18n.global.t('settings.cdn.cn'));
+    if (node === 'r2') return String(i18n.global.t('settings.cdn.r2'));
+    if (node === 'vercel') return String(i18n.global.t('settings.cdn.vercel'));
+    return String(i18n.global.t('settings.cdn.currentOrigin'));
 }
 
 function collectLoadedDocumentUrls(): string[] {
@@ -292,7 +294,16 @@ export function useCdnRegion() {
     );
 
     const activeCdnNode = computed(() => detectActiveCdnNode(collectLoadedDocumentUrls()));
-    const activeCdnLabel = computed(() => detectActiveCdnLabel(collectLoadedDocumentUrls()));
+    const activeCdnLabel = computed(() => {
+        void i18n.global.locale.value;
+        return detectActiveCdnLabel(collectLoadedDocumentUrls());
+    });
+    const cdnRegionOptions = computed<CdnRegionOption[]>(() => [
+        { label: String(i18n.global.t('settings.cdn.auto')), value: 'auto' },
+        { label: String(i18n.global.t('settings.cdn.cn')), value: 'cn' },
+        { label: String(i18n.global.t('settings.cdn.vercel')), value: 'vercel' },
+        { label: String(i18n.global.t('settings.cdn.r2')), value: 'r2' }
+    ]);
 
     const setCdnRegion = (next: CdnRegionPreference) => {
         cdnRegion.value = next;
@@ -301,7 +312,7 @@ export function useCdnRegion() {
 
     return {
         cdnRegion,
-        cdnRegionOptions: [...CDN_REGION_OPTIONS],
+        cdnRegionOptions,
         activeCdnNode,
         activeCdnLabel,
         setCdnRegion

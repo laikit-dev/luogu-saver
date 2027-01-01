@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NCard, NIcon, NTooltip } from 'naive-ui';
 import { X, Github, Star } from 'lucide-vue-next';
 import { useStarPrompt } from '@/composables/useStarPrompt.ts';
@@ -14,6 +15,7 @@ const props = withDefaults(
     }
 );
 
+const { t } = useI18n();
 const { state, markOpened, dismiss, syncStoredState } = useStarPrompt();
 const show = ref(false);
 let showTimer: number | null = null;
@@ -80,7 +82,7 @@ onUnmounted(() => {
 <template>
     <div class="star-prompt-region" aria-live="polite" aria-atomic="true">
         <Transition name="ui-float-up">
-            <aside v-if="show" class="star-prompt" aria-label="支持开源项目">
+            <aside v-if="show" class="star-prompt" :aria-label="t('common.starPrompt.aria')">
                 <n-card class="star-prompt-card" :bordered="false" content-style="padding: 14px;">
                     <div class="prompt-heading">
                         <div class="github-icon" aria-hidden="true">
@@ -88,8 +90,8 @@ onUnmounted(() => {
                         </div>
 
                         <div class="prompt-copy">
-                            <strong>觉得洛谷保存站有帮助？</strong>
-                            <span>欢迎在 GitHub 点个 Star，让更多人找到它。</span>
+                            <strong>{{ t('common.starPrompt.title') }}</strong>
+                            <span>{{ t('common.starPrompt.desc') }}</span>
                         </div>
 
                         <n-tooltip trigger="hover" placement="top">
@@ -99,7 +101,7 @@ onUnmounted(() => {
                                     quaternary
                                     circle
                                     size="small"
-                                    aria-label="不再提示"
+                                    :aria-label="t('common.starPrompt.dontShowAgain')"
                                     @click="handleDismiss"
                                 >
                                     <template #icon>
@@ -107,7 +109,7 @@ onUnmounted(() => {
                                     </template>
                                 </n-button>
                             </template>
-                            不再提示
+                            {{ t('common.starPrompt.dontShowAgain') }}
                         </n-tooltip>
                     </div>
 
@@ -125,7 +127,7 @@ onUnmounted(() => {
                             <template #icon>
                                 <n-icon :component="Star" />
                             </template>
-                            去 GitHub 点 Star
+                            {{ t('common.starPrompt.action') }}
                         </n-button>
                     </div>
                 </n-card>

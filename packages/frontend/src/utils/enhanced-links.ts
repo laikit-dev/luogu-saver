@@ -1,3 +1,5 @@
+import { i18n } from '@/i18n';
+
 export type InSiteLinkKind = 'user' | 'article' | 'paste';
 export type LuoguExternalLinkKind =
     | 'luogu-problem'
@@ -173,14 +175,38 @@ function parseLuoguPath(url: URL, source: 'luogu' | 'saver'): ParsedEnhancedLink
 
         const externalMap: Record<
             string,
-            { kind: LuoguExternalLinkKind; pattern: RegExp; prefixLabel: string }
+            { kind: LuoguExternalLinkKind; pattern: RegExp; labelKey: string }
         > = {
-            problem: { kind: 'luogu-problem', pattern: PROBLEM_ID_RE, prefixLabel: '题目 ' },
-            training: { kind: 'luogu-training', pattern: DIGITS_RE, prefixLabel: '题单 #' },
-            contest: { kind: 'luogu-contest', pattern: DIGITS_RE, prefixLabel: '比赛 #' },
-            discuss: { kind: 'luogu-discuss', pattern: DIGITS_RE, prefixLabel: '讨论 #' },
-            team: { kind: 'luogu-team', pattern: DIGITS_RE, prefixLabel: '团队 #' },
-            record: { kind: 'luogu-record', pattern: DIGITS_RE, prefixLabel: '记录 #' }
+            problem: {
+                kind: 'luogu-problem',
+                pattern: PROBLEM_ID_RE,
+                labelKey: 'common.links.luoguProblem'
+            },
+            training: {
+                kind: 'luogu-training',
+                pattern: DIGITS_RE,
+                labelKey: 'common.links.luoguTraining'
+            },
+            contest: {
+                kind: 'luogu-contest',
+                pattern: DIGITS_RE,
+                labelKey: 'common.links.luoguContest'
+            },
+            discuss: {
+                kind: 'luogu-discuss',
+                pattern: DIGITS_RE,
+                labelKey: 'common.links.luoguDiscuss'
+            },
+            team: {
+                kind: 'luogu-team',
+                pattern: DIGITS_RE,
+                labelKey: 'common.links.luoguTeam'
+            },
+            record: {
+                kind: 'luogu-record',
+                pattern: DIGITS_RE,
+                labelKey: 'common.links.luoguRecord'
+            }
         };
 
         const ext = externalMap[prefix];
@@ -193,7 +219,7 @@ function parseLuoguPath(url: URL, source: 'luogu' | 'saver'): ParsedEnhancedLink
                 inSitePath: null,
                 canonicalHref: `https://www.luogu.com.cn/${prefix}/${id}${suffix}`,
                 externalHref: null,
-                parsedLabel: `${ext.prefixLabel}${id}`,
+                parsedLabel: i18n.global.t(ext.labelKey, { id }),
                 matchToken: id
             };
         }
@@ -270,7 +296,7 @@ function parseKnownOjLink(hostname: string, url: URL): ParsedEnhancedLink | null
             matchToken = id;
         } else if (parts[0] === 'contest' && parts[1] && DIGITS_RE.test(parts[1])) {
             id = parts[1];
-            parsedLabel = `CF 比赛 #${id}`;
+            parsedLabel = i18n.global.t('common.links.cfContest', { id });
             matchToken = id;
         } else if (parts[0] === 'gym' && parts[1] && DIGITS_RE.test(parts[1])) {
             id = parts[1];
@@ -283,7 +309,7 @@ function parseKnownOjLink(hostname: string, url: URL): ParsedEnhancedLink | null
             DIGITS_RE.test(parts[2])
         ) {
             id = parts[2];
-            parsedLabel = `CF 博客 #${id}`;
+            parsedLabel = i18n.global.t('common.links.cfBlog', { id });
             matchToken = id;
         } else if (parts[0] === 'profile' && parts[1] && HANDLE_RE.test(parts[1])) {
             id = parts[1];
@@ -360,7 +386,7 @@ function parseKnownOjLink(hostname: string, url: URL): ParsedEnhancedLink | null
             matchToken = id;
         } else if (parts[0] === 'contest' && parts[1] && DIGITS_RE.test(parts[1])) {
             id = parts[1];
-            parsedLabel = `${tag} 比赛 #${id}`;
+            parsedLabel = i18n.global.t('common.links.uojContest', { tag, id });
             matchToken = id;
         } else if (
             isUoj &&
@@ -370,7 +396,7 @@ function parseKnownOjLink(hostname: string, url: URL): ParsedEnhancedLink | null
             DIGITS_RE.test(parts[3])
         ) {
             id = parts[3];
-            parsedLabel = `UOJ 博客 #${id}`;
+            parsedLabel = i18n.global.t('common.links.uojBlog', { id });
             matchToken = id;
         }
 

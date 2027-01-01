@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { isCancel } from 'axios';
 import { NAlert, NButton, NEmpty, NSelect, NSpin } from 'naive-ui';
@@ -8,11 +9,13 @@ import {
     type ArchiveArticleSummary,
     type AuthorArticlesQuery
 } from '@/api/archive.ts';
-import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
+import { ARTICLE_CATEGORIES } from '@/utils/article-categories.ts';
+import { getCategoryLabel } from '@/utils/article.ts';
 import { formatDate } from '@/utils/render.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 
 const props = defineProps<{ uid: number; refreshKey?: number }>();
+const { t } = useI18n();
 const category = ref<number | null>(null);
 const sort = ref<'archived' | 'published'>('archived');
 const items = ref<ArchiveArticleSummary[]>([]);
@@ -22,14 +25,16 @@ const error = ref<string | null>(null);
 let requestId = 0;
 let activeController: AbortController | null = null;
 
-const categoryOptions = Object.entries(ARTICLE_CATEGORIES).map(([value, item]) => ({
-    value: Number(value),
-    label: item.label
-}));
-const sortOptions = [
-    { value: 'archived', label: '收录时间' },
-    { value: 'published', label: '发布时间' }
-];
+const categoryOptions = computed(() =>
+    Object.keys(ARTICLE_CATEGORIES).map(value => ({
+        value: Number(value),
+        label: getCategoryLabel(Number(value))
+    }))
+);
+const sortOptions = computed(() => [
+    { value: 'archived', label: t('user.authorArticles.sortArchived') },
+    { value: 'published', label: t('user.authorArticles.sortPublished') }
+]);
 
 async function loadPage(append = false) {
     if (loading.value || (append && !nextCursor.value)) return;
@@ -50,7 +55,7 @@ async function loadPage(append = false) {
         const response = await getAuthorArticles(requestedUid, query, controller.signal);
         if (id !== requestId) return;
         if (response.code !== 200) {
-            error.value = response.message || '作者文章加载失败';
+            error.value = resolveBackendMessage(response, t('user.authorArticles.loadFailed'));
             return;
         }
         if (append) {
@@ -62,7 +67,7 @@ async function loadPage(append = false) {
         nextCursor.value = response.data.nextCursor;
     } catch (failure) {
         if (id === requestId && !isCancel(failure)) {
-            error.value = requestErrorMessage(failure, '作者文章加载失败');
+            error.value = requestErrorMessage(failure, t('user.authorArticles.loadFailed'));
         }
     } finally {
         if (id === requestId) loading.value = false;
@@ -92,32 +97,37 @@ onUnmounted(() => {
     <div class="archive-author-articles">
         <div class="archive-filters">
             <label class="archive-filter">
-                <span>文章分类</span>
+                <span>{{ t('user.authorArticles.categoryLabel') }}</span>
                 <n-select
                     v-model:value="category"
                     :options="categoryOptions"
                     clearable
-                    placeholder="全部分类"
-                    :input-props="{ 'aria-label': '筛选作者文章分类' }"
+                    :placeholder="t('user.authorArticles.categoryAll')"
+                    :input-props="{ 'aria-label': t('user.authorArticles.categoryAria') }"
                 />
             </label>
             <label class="archive-filter">
-                <span>排序依据</span>
+                <span>{{ t('user.authorArticles.sortLabel') }}</span>
                 <n-select
                     v-model:value="sort"
                     :options="sortOptions"
-                    :input-props="{ 'aria-label': '作者文章排序依据' }"
+                    :input-props="{ 'aria-label': t('user.authorArticles.sortAria') }"
                 />
             </label>
         </div>
         <n-alert v-if="error" type="error">
             {{ error }}
             <div class="archive-state-actions">
-                <n-button :disabled="loading" @click="loadPage(items.length > 0)">重试</n-button>
+                <n-button :disabled="loading" @click="loadPage(items.length > 0)">{{
+                    t('common.actions.retry')
+                }}</n-button>
             </div>
         </n-alert>
-        <n-spin :show="loading" aria-label="正在加载作者文章">
-            <n-empty v-if="!loading && !error && !items.length" description="暂无文章" />
+        <n-spin :show="loading" :aria-label="t('user.authorArticles.loadingAria')">
+            <n-empty
+                v-if="!loading && !error && !items.length"
+                :description="t('user.authorArticles.empty')"
+            />
             <ul v-if="items.length" class="archive-articles">
                 <li v-for="item in items" :key="item.id" class="archive-article">
                     <RouterLink class="archive-article-title" :to="`/article/${item.id}`">{{
@@ -125,34 +135,36 @@ onUnmounted(() => {
                     }}</RouterLink>
                     <p v-if="item.summary" class="archive-summary">{{ item.summary }}</p>
                     <div class="archive-meta">
-                        <span>{{
-                            (ARTICLE_CATEGORIES[item.category] || UNKNOWN_CATEGORY).label
-                        }}</span>
+                        <span>{{ getCategoryLabel(item.category) }}</span>
                         <span
-                            >收录于
+                            >{{ t('user.authorArticles.archivedAt') }}
                             <time :datetime="item.createdAt">{{
                                 formatDate(item.createdAt)
                             }}</time></span
                         >
                         <span
-                            >发布于
+                            >{{ t('user.authorArticles.publishedAt') }}
                             <time v-if="item.publishedAt" :datetime="item.publishedAt">{{
                                 formatDate(item.publishedAt)
                             }}</time
-                            ><template v-else>未知</template></span
+                            ><template v-else>{{
+                                t('user.authorArticles.unknown')
+                            }}</template></span
                         >
                     </div>
                 </li>
             </ul>
-            <p v-if="loading && !items.length" class="archive-description" role="status">加载中…</p>
+            <p v-if="loading && !items.length" class="archive-description" role="status">
+                {{ t('common.status.loading') }}
+            </p>
         </n-spin>
         <div v-if="nextCursor" class="archive-load-more">
-            <n-button :loading="loading" :disabled="loading" @click="loadPage(true)"
-                >加载更多</n-button
-            >
+            <n-button :loading="loading" :disabled="loading" @click="loadPage(true)">{{
+                t('plaza.loadMore')
+            }}</n-button>
         </div>
         <p v-else-if="items.length && !loading && !error" class="archive-description archive-end">
-            已加载全部
+            {{ t('user.authorArticles.allLoaded') }}
         </p>
     </div>
 </template>

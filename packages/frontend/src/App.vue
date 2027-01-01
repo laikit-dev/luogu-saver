@@ -95,7 +95,7 @@
                                 />
                                 <n-back-top
                                     class="app-floating-control back-top-action"
-                                    aria-label="返回顶部"
+                                    :aria-label="t('nav.footer.backToTop')"
                                     :listen-to="getPageScrollElement"
                                     @click.capture="handleBackTopClick"
                                 />
@@ -112,7 +112,7 @@
                                                 class="footer-link"
                                             >
                                                 <Github :size="14" />
-                                                <span> GitHub </span>
+                                                <span> {{ t('nav.footer.github') }} </span>
                                             </a>
                                             <a
                                                 href="https://laikit.dev"
@@ -121,7 +121,7 @@
                                                 class="footer-link"
                                             >
                                                 <BookOpen :size="14" />
-                                                <span> 帮助文档 </span>
+                                                <span> {{ t('nav.footer.docs') }} </span>
                                             </a>
                                             <a
                                                 href="https://github.com/laikit-dev/luogu-saver/graphs/contributors"
@@ -130,7 +130,7 @@
                                                 class="footer-link"
                                             >
                                                 <Users :size="14" />
-                                                <span> 项目贡献者 </span>
+                                                <span> {{ t('nav.footer.contributors') }} </span>
                                             </a>
                                         </p>
                                     </n-gi>
@@ -143,9 +143,7 @@
                                                 class="footer-link"
                                             >
                                                 <MessagesSquare :size="14" />
-                                                <span
-                                                    >洛谷保存站用户群：1017248143（点击加入）</span
-                                                >
+                                                <span>{{ t('nav.footer.qqGroup') }}</span>
                                             </a>
                                         </p>
                                     </n-gi>
@@ -164,29 +162,33 @@
                                                 class="footer-link"
                                             >
                                                 <Server :size="14" />
-                                                <span>本站由雨云提供支持</span>
+                                                <span>{{ t('nav.footer.sponsoredBy') }}</span>
                                             </a>
                                         </p>
                                     </n-gi>
                                     <n-gi class="footer-copyright">
                                         <p class="footer-element">
                                             <Copyright :size="14" />
-                                            <span> 2025-{{ currentYear }} 洛谷保存站 </span>
+                                            <span>
+                                                {{
+                                                    t('nav.footer.copyright', { year: currentYear })
+                                                }}
+                                            </span>
                                         </p>
                                     </n-gi>
                                     <n-gi class="footer-legal">
                                         <p class="footer-element right-aligned">
                                             <router-link to="/privacy" class="footer-link">
                                                 <ShieldUser :size="14" />
-                                                <span>隐私协议</span>
+                                                <span>{{ t('nav.footer.privacy') }}</span>
                                             </router-link>
                                             <router-link to="/disclaimer" class="footer-link">
                                                 <CircleAlert :size="14" />
-                                                <span>免责声明</span>
+                                                <span>{{ t('nav.footer.disclaimer') }}</span>
                                             </router-link>
                                             <router-link to="/deletion" class="footer-link">
                                                 <Trash2 :size="14" />
-                                                <span>数据移除政策</span>
+                                                <span>{{ t('nav.footer.deletion') }}</span>
                                             </router-link>
                                         </p>
                                     </n-gi>

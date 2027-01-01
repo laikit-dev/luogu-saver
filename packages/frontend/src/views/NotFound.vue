@@ -1,23 +1,26 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { NButton, NIcon } from 'naive-ui';
 import { House, MapPinOff } from 'lucide-vue-next';
 import Card from '@/components/Card.vue';
 import CardTitle from '@/components/CardTitle.vue';
+
+const { t } = useI18n();
 </script>
 
 <template>
     <div class="not-found-page">
-        <CardTitle title="页面不存在" :icon="MapPinOff" />
+        <CardTitle :title="t('home.notFound.title')" :icon="MapPinOff" />
 
         <Card>
-            <p class="not-found-text">请检查链接是否完整，或通过首页搜索文章、剪贴板和用户。</p>
+            <p class="not-found-text">{{ t('home.notFound.desc') }}</p>
             <RouterLink v-slot="{ href, navigate }" to="/" custom>
                 <n-button tag="a" type="primary" :href="href" @click="navigate">
                     <template #icon>
                         <n-icon :component="House" />
                     </template>
-                    返回首页
+                    {{ t('home.notFound.backHome') }}
                 </n-button>
             </RouterLink>
         </Card>

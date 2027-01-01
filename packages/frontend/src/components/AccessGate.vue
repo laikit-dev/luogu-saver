@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NSpin } from 'naive-ui';
 import { ensureCurrentAuth } from '@/api/auth.ts';
 import { currentAuthState, isAuthenticated, startCpOAuthLogin } from '@/utils/auth.ts';
@@ -14,17 +15,19 @@ defineProps<{
     redirect: string;
 }>();
 
+const { t } = useI18n();
+
 onMounted(() => {
     void ensureCurrentAuth();
 });
 </script>
 
 <template>
-    <n-alert v-if="!isAuthenticated" type="warning" title="需要登录">
-        请先登录后访问此页面。
+    <n-alert v-if="!isAuthenticated" type="warning" :title="t('user.auth.loginRequiredTitle')">
+        {{ t('user.auth.loginRequiredDesc') }}
         <div class="access-gate-actions">
             <n-button type="primary" @click="startCpOAuthLogin(redirect)">
-                使用 CP OAuth 登录
+                {{ t('settings.account.login') }}
             </n-button>
         </div>
     </n-alert>
@@ -34,24 +37,34 @@ onMounted(() => {
         role="status"
     >
         <n-spin size="small" />
-        <span>正在确认账号权限…</span>
+        <span>{{ t('user.auth.checking') }}</span>
     </div>
-    <n-alert v-else-if="currentAuthState === 'expired'" type="warning" title="登录已失效">
-        当前登录状态已失效，请重新登录。
+    <n-alert
+        v-else-if="currentAuthState === 'expired'"
+        type="warning"
+        :title="t('user.auth.expiredTitle')"
+    >
+        {{ t('user.auth.expiredDesc') }}
         <div class="access-gate-actions">
             <n-button type="primary" @click="startCpOAuthLogin(redirect)">
-                使用 CP OAuth 重新登录
+                {{ t('settings.account.relogin') }}
             </n-button>
         </div>
     </n-alert>
-    <n-alert v-else-if="currentAuthState === 'failed'" type="error" title="无法确认账号权限">
-        账号信息加载失败，请重试。
+    <n-alert
+        v-else-if="currentAuthState === 'failed'"
+        type="error"
+        :title="t('user.auth.checkFailedTitle')"
+    >
+        {{ t('user.auth.checkFailedDesc') }}
         <div class="access-gate-actions">
-            <n-button @click="ensureCurrentAuth({ force: true })">重试</n-button>
+            <n-button @click="ensureCurrentAuth({ force: true })">{{
+                t('common.actions.retry')
+            }}</n-button>
         </div>
     </n-alert>
-    <n-alert v-else-if="!allowed" type="error" title="无权限">
-        当前账号没有访问此页面的权限。
+    <n-alert v-else-if="!allowed" type="error" :title="t('user.auth.forbiddenTitle')">
+        {{ t('user.auth.forbiddenDesc') }}
     </n-alert>
     <slot v-else />
 </template>

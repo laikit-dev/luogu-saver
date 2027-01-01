@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { isCancel } from 'axios';
 import { NAlert, NSkeleton, NSpace, NEmpty, NButton, NIcon, useMessage } from 'naive-ui';
@@ -19,7 +20,7 @@ import {
 } from '@/composables/useLuoguLinkOpenPreference';
 import socket from '@/utils/websocket';
 import { formatDate } from '@/utils/render';
-import { requestErrorMessage } from '@/utils/request';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request';
 import {
     splitTextWithEnhancedLinks,
     type ParsedEnhancedLink,
@@ -36,11 +37,12 @@ const props = defineProps<{
 }>();
 
 const COMMENTS_PAGE_LIMIT = 20;
-const LOAD_ERROR_MESSAGE = '评论加载失败';
-const REFRESH_ERROR_MESSAGE = '刷新评论失败';
 
 const message = useMessage();
 const router = useRouter();
+const { t } = useI18n();
+const LOAD_ERROR_MESSAGE = computed(() => t('article.commentsSection.loadFailed'));
+const REFRESH_ERROR_MESSAGE = computed(() => t('article.commentsSection.refreshFailed'));
 const { mode: luoguLinkOpenMode } = useLuoguLinkOpenPreference();
 
 const loading = ref(true);
@@ -90,7 +92,9 @@ function inSiteLinkLabel(seg: Extract<TextLinkSegment, { type: 'link' }>): strin
     if (parsed.kind === 'paste') {
         const paste = resolvedPastes.value[parsed.id];
         if (paste) {
-            return paste.authorName ? `${paste.authorName} 的剪贴板` : `剪贴板 ${paste.id}`;
+            return paste.authorName
+                ? t('article.commentsSection.pasteBy', { author: paste.authorName })
+                : t('article.commentsSection.pasteId', { id: paste.id });
         }
         return seg.rawUrl;
     }
@@ -113,7 +117,9 @@ function resolvePromptTitle(parsed: ParsedEnhancedLink): string | undefined {
     if (parsed.kind === 'paste') {
         const paste = resolvedPastes.value[parsed.id];
         if (!paste) return undefined;
-        return paste.authorName ? `${paste.authorName} 的剪贴板` : `剪贴板 ${paste.id}`;
+        return paste.authorName
+            ? t('article.commentsSection.pasteBy', { author: paste.authorName })
+            : t('article.commentsSection.pasteId', { id: paste.id });
     }
     return undefined;
 }
@@ -153,16 +159,24 @@ function linkTooltip(parsed: ParsedEnhancedLink): string {
     if (parsed.kind === 'paste') {
         const paste = resolvedPastes.value[parsed.id];
         if (paste) {
-            const meta = paste.authorName ? paste.authorName : `剪贴板 ${paste.id}`;
-            return paste.preview ? `[剪贴板 ${paste.id}] ${meta}: ${paste.preview}` : meta;
+            const meta = paste.authorName
+                ? paste.authorName
+                : t('article.commentsSection.pasteId', { id: paste.id });
+            return paste.preview
+                ? t('article.commentsSection.pastePreview', {
+                      id: paste.id,
+                      meta,
+                      preview: paste.preview
+                  })
+                : meta;
         }
     }
     if (isLuoguContentPrompt(parsed)) {
         return luoguLinkOpenMode.value === 'saver'
-            ? '站内打开'
+            ? t('article.commentsSection.openInSite')
             : parsed.externalHref || parsed.canonicalHref;
     }
-    return parsed.inSitePath ? '站内打开' : parsed.canonicalHref;
+    return parsed.inSitePath ? t('article.commentsSection.openInSite') : parsed.canonicalHref;
 }
 
 async function resolveCommentLinks(list: ArticleComment[]) {
@@ -264,7 +278,7 @@ async function load(append = false, silent = false, fresh = false) {
         );
         if (disposed || request !== loadRequest) return;
         if (res.code !== 200 || !res.data) {
-            const msg = res.message || LOAD_ERROR_MESSAGE;
+            const msg = resolveBackendMessage(res, LOAD_ERROR_MESSAGE.value);
             if (append) loadMoreError.value = msg;
             else if (loading.value) loadError.value = msg;
             return;
@@ -288,7 +302,7 @@ async function load(append = false, silent = false, fresh = false) {
         fetchedAt.value = res.data.commentsFetchedAt;
     } catch (error) {
         if (disposed || request !== loadRequest || isCancel(error)) return;
-        const msg = requestErrorMessage(error, LOAD_ERROR_MESSAGE);
+        const msg = requestErrorMessage(error, LOAD_ERROR_MESSAGE.value);
         if (append) loadMoreError.value = msg;
         else if (loading.value) loadError.value = msg;
     } finally {
@@ -306,12 +320,12 @@ async function handleRefresh() {
         const res = await refreshArticleComments(props.articleId);
         if (disposed) return;
         if (res.code !== 200) {
-            message.error(res.message || REFRESH_ERROR_MESSAGE);
+            message.error(resolveBackendMessage(res, REFRESH_ERROR_MESSAGE.value));
             return;
         }
-        message.info('已请求刷新评论，稍后将自动更新');
+        message.info(t('article.commentsSection.refreshRequested'));
     } catch (error) {
-        if (!disposed) message.error(requestErrorMessage(error, REFRESH_ERROR_MESSAGE));
+        if (!disposed) message.error(requestErrorMessage(error, REFRESH_ERROR_MESSAGE.value));
     } finally {
         refreshing.value = false;
     }
@@ -347,7 +361,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <Card :icon="MessagesSquare" title="评论">
+    <Card :icon="MessagesSquare" :title="t('article.comments')">
         <template #header-extra>
             <n-button
                 size="small"
@@ -359,7 +373,11 @@ onUnmounted(() => {
                 <template #icon>
                     <n-icon><RefreshCw /></n-icon>
                 </template>
-                {{ isRefreshing ? '刷新中' : '刷新' }}
+                {{
+                    isRefreshing
+                        ? t('article.commentsSection.refreshing')
+                        : t('common.actions.refresh')
+                }}
             </n-button>
         </template>
 
@@ -371,12 +389,12 @@ onUnmounted(() => {
         <n-alert v-else-if="loadError" type="error">
             {{ loadError }}
             <div class="comments-state-actions">
-                <n-button @click="load()">重试</n-button>
+                <n-button @click="load()">{{ t('common.actions.retry') }}</n-button>
             </div>
         </n-alert>
 
         <div v-else-if="comments.length === 0" class="comments-empty">
-            <n-empty description="暂无评论" />
+            <n-empty :description="t('article.commentsSection.empty')" />
         </div>
 
         <template v-else>
@@ -455,20 +473,24 @@ onUnmounted(() => {
             <n-alert v-if="loadMoreError" type="error" class="comments-load-more-error">
                 {{ loadMoreError }}
                 <div class="comments-state-actions">
-                    <n-button :disabled="loadingMore" @click="load(true)">重试</n-button>
+                    <n-button :disabled="loadingMore" @click="load(true)">{{
+                        t('common.actions.retry')
+                    }}</n-button>
                 </div>
             </n-alert>
 
             <div v-if="nextCursor" class="comments-load-more">
-                <n-button :loading="loadingMore" :disabled="loadingMore" @click="load(true)"
-                    >加载更多</n-button
-                >
+                <n-button :loading="loadingMore" :disabled="loadingMore" @click="load(true)">{{
+                    t('article.commentsSection.loadMore')
+                }}</n-button>
             </div>
-            <p v-else-if="!loadMoreError" class="comments-end">已加载全部</p>
+            <p v-else-if="!loadMoreError" class="comments-end">
+                {{ t('article.commentsSection.allLoaded') }}
+            </p>
         </template>
 
         <p v-if="!loading && !loadError && fetchedAt && comments.length > 0" class="comment-source">
-            评论来源于洛谷，最后同步于 {{ formatDate(fetchedAt) }}
+            {{ t('article.commentsSection.sourceFooter', { date: formatDate(fetchedAt) }) }}
         </p>
     </Card>
 </template>

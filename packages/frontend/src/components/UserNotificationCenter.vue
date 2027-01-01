@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NDrawer, NDrawerContent, NEmpty, NSpin, useMessage } from 'naive-ui';
 import {
     getUnreadNotificationCount,
@@ -10,16 +11,16 @@ import {
 } from '@/api/user-notification';
 import { authToken, isAuthenticated } from '@/utils/auth';
 import { formatDate } from '@/utils/render';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 
 const UNREAD_POLL_INTERVAL_MS = 120_000;
 const DRAWER_WIDTH = 'min(420px, calc(100vw - 32px))';
-const LIST_ERROR_MESSAGE = '通知加载失败，请重试。';
 
 const emit = defineEmits<{
     'update:unreadCount': [count: number];
 }>();
 
+const { t } = useI18n();
 const message = useMessage();
 
 const drawerVisible = ref(false);
@@ -60,7 +61,10 @@ async function loadNotifications(reset = true) {
         const response = await getUserNotifications(nextPage, pageSize);
         if (id !== listRequestId || revision !== authRevision) return;
         if (response.code !== 200) {
-            listError.value = { message: response.message || LIST_ERROR_MESSAGE, append: !reset };
+            listError.value = {
+                message: resolveBackendMessage(response, t('common.notifications.loadFailed')),
+                append: !reset
+            };
             return;
         }
         page.value = response.data.page;
@@ -72,7 +76,7 @@ async function loadNotifications(reset = true) {
     } catch (error) {
         if (id !== listRequestId || revision !== authRevision) return;
         listError.value = {
-            message: requestErrorMessage(error, LIST_ERROR_MESSAGE),
+            message: requestErrorMessage(error, t('common.notifications.loadFailed')),
             append: !reset
         };
     } finally {
@@ -93,7 +97,9 @@ async function handleItemClick(item: UserNotificationItem) {
         const response = await markUserNotificationsRead([item.id]);
         if (revision !== authRevision) return;
         if (response.code !== 200) {
-            message.error(response.message || '标记已读失败');
+            message.error(
+                resolveBackendMessage(response, t('common.notifications.markReadFailed'))
+            );
             return;
         }
         // The list may have been reloaded meanwhile; update whichever object is current.
@@ -102,7 +108,7 @@ async function handleItemClick(item: UserNotificationItem) {
         unreadCount.value = Math.max(0, unreadCount.value - response.data.updated);
     } catch (error) {
         if (revision !== authRevision) return;
-        message.error(requestErrorMessage(error, '标记已读失败'));
+        message.error(requestErrorMessage(error, t('common.notifications.markReadFailed')));
     } finally {
         if (revision === authRevision) pendingReadIds.delete(item.id);
     }
@@ -115,17 +121,17 @@ async function handleMarkAllRead() {
         const response = await markAllUserNotificationsRead();
         if (revision !== authRevision) return;
         if (response.code !== 200) {
-            message.error(response.message || '全部标为已读失败');
+            message.error(resolveBackendMessage(response, t('common.notifications.markAllFailed')));
             return;
         }
         notifications.value.forEach(item => {
             item.read = true;
         });
         unreadCount.value = 0;
-        message.success('已全部标为已读');
+        message.success(t('common.notifications.markAllSuccess'));
     } catch (error) {
         if (revision !== authRevision) return;
-        message.error(requestErrorMessage(error, '全部标为已读失败'));
+        message.error(requestErrorMessage(error, t('common.notifications.markAllFailed')));
     } finally {
         if (revision === authRevision) markingAll.value = false;
     }
@@ -201,7 +207,7 @@ defineExpose({
 <template>
     <template v-if="isAuthenticated">
         <n-drawer v-model:show="drawerVisible" :width="DRAWER_WIDTH">
-            <n-drawer-content title="站内通知" closable>
+            <n-drawer-content :title="t('common.notifications.title')" closable>
                 <template #footer>
                     <div class="drawer-footer">
                         <n-button
@@ -211,10 +217,10 @@ defineExpose({
                             :loading="markingAll"
                             @click="handleMarkAllRead"
                         >
-                            全部已读
+                            {{ t('common.notifications.markAllBtn') }}
                         </n-button>
                         <n-button size="small" secondary @click="loadNotifications(true)">
-                            刷新
+                            {{ t('common.actions.refresh') }}
                         </n-button>
                     </div>
                 </template>
@@ -224,7 +230,7 @@ defineExpose({
                         {{ listError.message }}
                         <div class="state-actions">
                             <n-button :disabled="loading" @click="loadNotifications(true)">
-                                重试
+                                {{ t('common.actions.retry') }}
                             </n-button>
                         </div>
                     </n-alert>
@@ -234,7 +240,7 @@ defineExpose({
                     ></div>
                     <n-empty
                         v-else-if="!listError && notifications.length === 0"
-                        description="暂无通知"
+                        :description="t('common.notifications.empty')"
                         class="empty-state"
                     />
                     <div v-else-if="notifications.length > 0" class="notification-list">
@@ -259,9 +265,9 @@ defineExpose({
                                             aria-hidden="true"
                                         ></span>
                                     </Transition>
-                                    <span v-if="!item.read" class="sr-only"
-                                        >未读，点击标为已读</span
-                                    >
+                                    <span v-if="!item.read" class="sr-only">{{
+                                        t('common.notifications.unreadSr')
+                                    }}</span>
                                 </span>
                                 <span v-if="item.content" class="item-content">{{
                                     item.content
@@ -274,7 +280,7 @@ defineExpose({
                             {{ listError.message }}
                             <div class="state-actions">
                                 <n-button :disabled="loading" @click="loadNotifications(false)">
-                                    重试
+                                    {{ t('common.actions.retry') }}
                                 </n-button>
                             </div>
                         </n-alert>
@@ -287,7 +293,7 @@ defineExpose({
                             :loading="loading"
                             @click="loadNotifications(false)"
                         >
-                            加载更多
+                            {{ t('common.notifications.loadMore') }}
                         </n-button>
                     </div>
                 </n-spin>

@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { NButton, NCheckbox, NCheckboxGroup } from 'naive-ui';
+
+const { t } = useI18n();
 
 export interface PermissionOption {
     value: number;
@@ -31,7 +34,7 @@ const emit = defineEmits<{
                 class="permission-filter-column"
                 @update:value="value => emit('update:revPerm', value as number[])"
             >
-                <strong class="permission-removed">移除</strong>
+                <strong class="permission-removed">{{ t('judgement.filters.remove') }}</strong>
                 <n-checkbox
                     v-for="permission in permissionList"
                     :key="`rev-${permission.value}`"
@@ -44,7 +47,7 @@ const emit = defineEmits<{
                 class="permission-filter-column"
                 @update:value="value => emit('update:addPerm', value as number[])"
             >
-                <strong class="permission-added">添加</strong>
+                <strong class="permission-added">{{ t('judgement.filters.add') }}</strong>
                 <n-checkbox
                     v-for="permission in permissionList"
                     :key="`add-${permission.value}`"
@@ -53,10 +56,10 @@ const emit = defineEmits<{
                 />
             </n-checkbox-group>
             <div class="permission-filter-column permission-special-row">
-                <strong>特殊</strong>
+                <strong>{{ t('judgement.filters.special') }}</strong>
                 <n-checkbox
                     :checked="noPerm"
-                    label="无权限变更（学术不端棕名）"
+                    :label="t('judgement.filters.noPermLabel')"
                     @update:checked="value => emit('update:noPerm', value)"
                 />
             </div>
@@ -68,9 +71,11 @@ const emit = defineEmits<{
                 :disabled="permissionFilterCount === 0"
                 @click="emit('clear')"
             >
-                清空
+                {{ t('judgement.filters.clear') }}
             </n-button>
-            <n-button type="primary" size="small" @click="emit('apply')">应用筛选</n-button>
+            <n-button type="primary" size="small" @click="emit('apply')">{{
+                t('judgement.filters.apply')
+            }}</n-button>
         </div>
     </div>
 </template>

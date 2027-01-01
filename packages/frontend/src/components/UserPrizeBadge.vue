@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 const props = withDefaults(
     defineProps<{
@@ -30,13 +33,13 @@ function levelColor(level: number): string | null {
 const oi = computed(() => {
     const color = levelColor(props.ccfLevel ?? 0);
     if (!color) return null;
-    return { color, label: `OI 等级 ${props.ccfLevel}` };
+    return { color, label: t('user.profile.prizeOi', { level: props.ccfLevel }) };
 });
 
 const xcpc = computed(() => {
     const color = levelColor(props.xcpcLevel ?? 0);
     if (!color) return null;
-    return { color, label: `ICPC/CCPC 等级 ${props.xcpcLevel}` };
+    return { color, label: t('user.profile.prizeXcpc', { level: props.xcpcLevel }) };
 });
 
 // OI: certified badge — 16x16 viewBox, fill-only path (Luogu's exact rendering).

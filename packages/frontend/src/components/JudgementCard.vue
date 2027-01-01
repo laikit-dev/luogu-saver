@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { NIcon } from 'naive-ui';
 import { UserCog, UserMinus, UserPlus, UserRound } from 'lucide-vue-next';
@@ -29,6 +30,7 @@ const props = defineProps<{
     reasonKeyword?: string;
 }>();
 
+const { t } = useI18n();
 const { buildLuoguUrl } = useLuoguSource();
 const records = computed(() => (props.groupItems?.length ? props.groupItems : [props.item]));
 const users = computed(() => {
@@ -64,22 +66,30 @@ const status = computed(() => {
     const { revoked_permission: revoked, added_permission: added } = props.item;
     if (!revoked && !added) {
         return {
-            label: '作弊惩罚',
+            label: t('judgement.status.record'),
             icon: UserRound,
             color: 'var(--ui-secondary-text-color)'
         };
     }
     if (revoked && added) {
         return {
-            label: '权限变更',
+            label: t('judgement.status.change'),
             icon: UserCog,
             color: 'var(--ui-secondary-text-color)'
         };
     }
     if (revoked) {
-        return { label: '取消权限', icon: UserMinus, color: 'var(--ui-error-color)' };
+        return {
+            label: t('judgement.status.revoked'),
+            icon: UserMinus,
+            color: 'var(--ui-error-color)'
+        };
     }
-    return { label: '授予权限', icon: UserPlus, color: 'var(--ui-success-color)' };
+    return {
+        label: t('judgement.status.added'),
+        icon: UserPlus,
+        color: 'var(--ui-success-color)'
+    };
 });
 </script>
 
@@ -106,7 +116,7 @@ const status = computed(() => {
                     :href="buildLuoguUrl(`/user/${user.uid}`)"
                     target="_blank"
                     rel="noopener noreferrer"
-                    :aria-label="`在洛谷查看 ${user.name} 的主页`"
+                    :aria-label="t('judgement.viewUserOnLuogu', { name: user.name })"
                 >
                     <span class="user-avatar-fallback" aria-hidden="true">
                         {{ (user.name || String(user.uid)).trim().slice(0, 1).toUpperCase() }}
@@ -114,7 +124,7 @@ const status = computed(() => {
                     <img
                         class="user-avatar"
                         :src="getLuoguAvatarUrl(user.uid)"
-                        :alt="`${user.name} 的头像`"
+                        :alt="t('judgement.userAvatarAlt', { name: user.name })"
                         loading="lazy"
                         @error="handleLuoguAvatarError"
                     />
@@ -156,14 +166,14 @@ const status = computed(() => {
 
         <ul v-if="revokedPermissions.length || addedPermissions.length" class="permission-list">
             <li v-for="name in revokedPermissions" :key="`removed-${name}`">
-                <span class="permission-removed">撤销</span>
+                <span class="permission-removed">{{ t('judgement.permissionRemoved') }}</span>
                 <span class="permission-name">{{ name }}</span>
-                权限
+                {{ t('judgement.permissionUnit') }}
             </li>
             <li v-for="name in addedPermissions" :key="`added-${name}`">
-                <span class="permission-added">授予</span>
+                <span class="permission-added">{{ t('judgement.permissionAdded') }}</span>
                 <span class="permission-name">{{ name }}</span>
-                权限
+                {{ t('judgement.permissionUnit') }}
             </li>
         </ul>
         <p v-if="displayOptions.reason" class="judgement-reason">

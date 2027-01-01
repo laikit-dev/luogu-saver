@@ -1,6 +1,7 @@
 import { computed, type Ref } from 'vue';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 import { GRAYSCALE_MODE_STORAGE_KEY } from '@/utils/constants.ts';
+import { i18n } from '@/i18n';
 
 export type UiGrayscaleMode = 'off' | 'on';
 
@@ -66,9 +67,14 @@ export function useGrayscaleMode() {
         }
     });
 
+    const grayscaleModeOptions = computed<UiGrayscaleModeOption[]>(() => [
+        { label: String(i18n.global.t('settings.grayscale.off')), value: 'off' },
+        { label: String(i18n.global.t('settings.grayscale.on')), value: 'on' }
+    ]);
+
     return {
         grayscaleEnabled,
         grayscaleMode,
-        grayscaleModeOptions: GRAYSCALE_MODE_OPTIONS
+        grayscaleModeOptions
     };
 }

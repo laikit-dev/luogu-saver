@@ -1,6 +1,7 @@
 import { computed, effectScope, ref, watch, type Ref } from 'vue';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 import { READING_FONT_STORAGE_KEY } from '@/utils/constants.ts';
+import { i18n } from '@/i18n';
 
 export type ReadingFontPreset = 'sans' | 'serif' | 'kai';
 
@@ -126,20 +127,40 @@ export function useReadingFont() {
         }
     });
 
+    const readingFontOptions = computed<ReadingFontOption[]>(() => [
+        {
+            label: String(i18n.global.t('settings.readingFont.sansLabel')),
+            value: 'sans',
+            description: String(i18n.global.t('settings.readingFont.sansDesc'))
+        },
+        {
+            label: String(i18n.global.t('settings.readingFont.serifLabel')),
+            value: 'serif',
+            description: String(i18n.global.t('settings.readingFont.serifDesc'))
+        },
+        {
+            label: String(i18n.global.t('settings.readingFont.kaiLabel')),
+            value: 'kai',
+            description: String(i18n.global.t('settings.readingFont.kaiDesc'))
+        }
+    ]);
+
     const currentReadingFontOption = computed(
         () =>
-            READING_FONT_OPTIONS.find(option => option.value === readingFont.value) ??
-            READING_FONT_OPTIONS[0]!
+            readingFontOptions.value.find(option => option.value === readingFont.value) ??
+            readingFontOptions.value[0]!
     );
 
-    const readingFontSelectOptions = READING_FONT_OPTIONS.map(({ label, value }) => ({
-        label,
-        value
-    }));
+    const readingFontSelectOptions = computed(() =>
+        readingFontOptions.value.map(({ label, value }) => ({
+            label,
+            value
+        }))
+    );
 
     return {
         readingFont,
-        readingFontOptions: READING_FONT_OPTIONS,
+        readingFontOptions,
         readingFontSelectOptions,
         currentReadingFontOption,
         readingFontLoading

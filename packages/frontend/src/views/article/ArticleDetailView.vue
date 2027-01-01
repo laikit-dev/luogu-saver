@@ -122,9 +122,9 @@ useBookmarkIcons(
     (headingId: string, headingText: string) => {
         const result = toggleBookmark(headingId, headingText);
         if (result === 'added') {
-            message.success(`已收藏段落: ${headingText.slice(0, 30)}`);
+            message.success(t('article.bookmarkAdded', { title: headingText.slice(0, 30) }));
         } else if (result === 'removed') {
-            message.success(`已取消收藏: ${headingText.slice(0, 30)}`);
+            message.success(t('article.bookmarkRemoved', { title: headingText.slice(0, 30) }));
         }
     }
 );
@@ -174,7 +174,7 @@ function handleArchiveUnavailable(code: number, reason?: string) {
     unavailableCode.value = code === 404 ? 404 : 403;
     forbiddenReason.value =
         code === 404 ? t('article.notFoundTitle') : reason || t('article.unavailableFallback');
-    document.title = `${unavailableTitle.value} - 洛谷保存站`;
+    document.title = `${unavailableTitle.value} - ${t('common.siteName')}`;
 }
 
 const isViewingLatest = computed(() => route.query.version === undefined);
@@ -188,12 +188,12 @@ const versionError = computed(() => {
     const queryVersion = route.query.version;
     if (queryVersion === undefined) return '';
     const parsedVersion = parsePositiveIntId(queryVersion);
-    if (parsedVersion === null) return '无效的版本号';
+    if (parsedVersion === null) return t('article.versionInvalid');
     if (loading.value || historyLoading.value) return '';
     if (historyError.value) return historyError.value;
     return versionHistory.value.some(version => version.version === parsedVersion)
         ? ''
-        : '所选归档版本不存在';
+        : t('article.versionMissing');
 });
 
 const versionContent = computed(() => {
@@ -241,7 +241,16 @@ const canCompareVersions = computed(
 const compareVersionOptions = computed<CompareVersionOption[]>(() =>
     versionHistory.value.map((ver, index) => ({
         value: ver.version,
-        label: `版本 ${ver.version}${index === 0 ? '（最新）' : ''} · ${formatDate(ver.createdAt)}`
+        label:
+            index === 0
+                ? t('article.versionOptionLatest', {
+                      version: ver.version,
+                      date: formatDate(ver.createdAt)
+                  })
+                : t('article.versionOption', {
+                      version: ver.version,
+                      date: formatDate(ver.createdAt)
+                  })
     }))
 );
 
@@ -250,8 +259,14 @@ function buildArticleCompareContent(version: number | null): CompareSnapshotCont
     const found = versionHistory.value.find(item => item.version === version);
     if (!found) return null;
     return {
-        fields: [{ label: '文章标题', before: found.title || '', after: found.title || '' }],
-        textLabel: '文章正文（Markdown 源码）',
+        fields: [
+            {
+                label: t('article.compareFieldTitle'),
+                before: found.title || '',
+                after: found.title || ''
+            }
+        ],
+        textLabel: t('article.compareBodyLabel'),
         text: found.content || ''
     };
 }
@@ -309,14 +324,14 @@ const loadRelevant = async (request: number) => {
         }
         if (res.code !== 200) {
             recommended.value = [];
-            recError.value = resolveBackendMessage(res, '获取相关推荐失败');
+            recError.value = resolveBackendMessage(res, t('article.relatedLoadFailed'));
             return;
         }
         recommended.value = res.data || [];
     } catch (err) {
         if (!isCurrent()) return;
         recommended.value = [];
-        recError.value = requestErrorMessage(err, '获取相关推荐失败');
+        recError.value = requestErrorMessage(err, t('article.relatedLoadFailed'));
     } finally {
         if (isCurrent()) recLoading.value = false;
     }
@@ -338,7 +353,7 @@ const loadHistory = async (request: number, fresh = false) => {
         }
         if (res.code !== 200 || !res.data) {
             versionHistory.value = [];
-            historyError.value = resolveBackendMessage(res, '历史版本加载失败');
+            historyError.value = resolveBackendMessage(res, t('article.historyLoadFailed'));
             return;
         }
         versionHistory.value = res.data
@@ -352,7 +367,7 @@ const loadHistory = async (request: number, fresh = false) => {
     } catch (err) {
         if (!disposed && request === dataRequest) {
             versionHistory.value = [];
-            historyError.value = requestErrorMessage(err, '历史版本加载失败');
+            historyError.value = requestErrorMessage(err, t('article.historyLoadFailed'));
         }
     } finally {
         if (!disposed && request === dataRequest) historyLoading.value = false;
@@ -368,15 +383,15 @@ let stopTaskListener: (() => void) | null = null;
 
 const getSaveReportTaskId = (response: ApiResponse<CreateWorkflowTemplateResponse>) => {
     if (response.code !== 200 || !response.data?.reportTaskIds?.save) {
-        throw new Error(resolveBackendMessage(response, '保存请求提交失败'));
+        throw new Error(resolveBackendMessage(response, t('article.saveRequestFailed')));
     }
 
     return response.data.reportTaskIds.save;
 };
 
-let pendingSaveCompleteText = '文章已保存';
+let pendingSaveCompleteText = '';
 
-const trackSaveTask = (taskId?: string, completeText = '文章已保存') => {
+const trackSaveTask = (taskId?: string, completeText = t('article.savedNotice')) => {
     if (!taskId) return;
     pendingSaveCompleteText = completeText;
     stopTaskListener?.();
@@ -385,7 +400,7 @@ const trackSaveTask = (taskId?: string, completeText = '文章已保存') => {
         (_data, meta) => {
             stopTaskListener = null;
             updating.value = false;
-            notifySaveCompleted(pendingSaveCompleteText);
+            notifySaveCompleted(pendingSaveCompleteText || t('article.savedNotice'));
             markStarPromptEligible();
             if (!meta?.alreadyRefreshed) {
                 void loadData(true);
@@ -396,10 +411,12 @@ const trackSaveTask = (taskId?: string, completeText = '文章已保存') => {
             updating.value = false;
             const detail = error?.trim();
             const retryDialog = dialog.error({
-                title: '保存失败',
-                content: detail ? `文章保存失败：${detail}` : '文章保存失败，请重试。',
-                positiveText: '重试',
-                negativeText: '取消',
+                title: t('article.saveFailedTitle'),
+                content: detail
+                    ? t('article.saveFailedWithDetail', { detail })
+                    : t('article.saveFailedRetry'),
+                positiveText: t('common.actions.retry'),
+                negativeText: t('common.actions.cancel'),
                 onPositiveClick: () => {
                     retryDialog.destroy();
                     void handleRetrySave();
@@ -412,7 +429,7 @@ const trackSaveTask = (taskId?: string, completeText = '文章已保存') => {
     );
 };
 
-const submitSaveArticle = async (completeText = '文章已保存') => {
+const submitSaveArticle = async (completeText = t('article.savedNotice')) => {
     const response = await saveArticle(articleId);
     trackSaveTask(getSaveReportTaskId(response), completeText);
     return response;
@@ -420,10 +437,10 @@ const submitSaveArticle = async (completeText = '文章已保存') => {
 
 const handleRetrySave = async () => {
     try {
-        const response = await requestSave(() => submitSaveArticle('文章已保存'));
-        if (response !== null) notifyWorkflowSubmitted(response, '正在重试保存…');
+        const response = await requestSave(() => submitSaveArticle(t('article.savedNotice')));
+        if (response !== null) notifyWorkflowSubmitted(response, t('article.retrySubmitted'));
     } catch (err) {
-        message.error(requestErrorMessage(err, '重试请求提交失败'));
+        message.error(requestErrorMessage(err, t('article.retryRequestFailed')));
     }
 };
 
@@ -432,12 +449,12 @@ const handleSaveMissing = async () => {
     try {
         const response = await requestSave(async () => {
             isSaving.value = true;
-            return await submitSaveArticle('文章已保存');
+            return await submitSaveArticle(t('article.savedNotice'));
         });
-        if (response !== null) notifyWorkflowSubmitted(response, '正在保存文章…');
+        if (response !== null) notifyWorkflowSubmitted(response, t('article.saveSubmitted'));
     } catch (err) {
         isSaving.value = false;
-        message.error(requestErrorMessage(err, '保存请求提交失败'));
+        message.error(requestErrorMessage(err, t('article.saveRequestFailed')));
     }
 };
 
@@ -461,7 +478,7 @@ const loadData = async (fresh = false) => {
         if (disposed || request !== dataRequest) return;
         if (res.code === 404) {
             notFound.value = true;
-            document.title = '文章未收录 - 洛谷保存站';
+            document.title = `${t('article.notFoundShort')} - ${t('common.siteName')}`;
             return;
         }
         if (res.code === 403) {
@@ -469,11 +486,11 @@ const loadData = async (fresh = false) => {
             return;
         }
         if (res.code !== 200 || !res.data) {
-            articleError.value = resolveBackendMessage(res, '文章加载失败');
+            articleError.value = resolveBackendMessage(res, t('article.loadFailed'));
             return;
         }
         article.value = res.data.deleted ? { ...res.data, content: undefined } : res.data;
-        document.title = `${article.value.deleted ? '[已删除] ' : ''}${article.value.title} - 洛谷保存站`;
+        document.title = `${article.value.deleted ? t('article.deletedPrefix') : ''}${article.value.title} - ${t('common.siteName')}`;
         if (article.value.deleted) {
             selectedVersion.value = null;
             return;
@@ -481,7 +498,7 @@ const loadData = async (fresh = false) => {
         void loadArticleExtras(request, fresh);
     } catch (err) {
         if (!disposed && request === dataRequest)
-            articleError.value = requestErrorMessage(err, '文章加载失败');
+            articleError.value = requestErrorMessage(err, t('article.loadFailed'));
     } finally {
         if (!disposed && request === dataRequest) loading.value = false;
     }
@@ -512,18 +529,18 @@ const handleUpdate = async () => {
         const response = await requestSave(async () => {
             router.replace({ query: {} });
             if (displayTitle.value) {
-                document.title = `${displayTitle.value} - 洛谷保存站`;
+                document.title = `${displayTitle.value} - ${t('common.siteName')}`;
             }
-            return await submitSaveArticle('文章已更新');
+            return await submitSaveArticle(t('article.updatedNotice'));
         });
         if (response !== null) {
-            notifyWorkflowSubmitted(response, '正在更新文章…');
+            notifyWorkflowSubmitted(response, t('article.updateSubmitted'));
         } else {
             updating.value = false;
         }
     } catch (err) {
         updating.value = false;
-        message.error(requestErrorMessage(err, '更新请求提交失败'));
+        message.error(requestErrorMessage(err, t('article.updateRequestFailed')));
     }
 };
 
@@ -535,10 +552,10 @@ const isAdmin = computed(() => hasRole(currentRole.value, UserRole.MODERATOR));
 const handleDelete = () => {
     if (!isAuthenticated.value) {
         dialog.warning({
-            title: '需要登录',
-            content: '提交删除申请需要登录，是否前往登录？',
-            positiveText: '去登录',
-            negativeText: '取消',
+            title: t('article.loginRequiredTitle'),
+            content: t('article.loginRequiredDelete'),
+            positiveText: t('article.goLogin'),
+            negativeText: t('common.actions.cancel'),
             onPositiveClick: () => startCpOAuthLogin(`/article/${articleId}`)
         });
         return;
@@ -549,22 +566,26 @@ const handleDelete = () => {
 
 const handleRestore = () => {
     dialog.warning({
-        title: '恢复文章',
-        content: `确认恢复文章「${article.value?.title || articleId}」？恢复后所有用户都可以重新搜索和查看该文章。`,
-        positiveText: '确认恢复',
-        negativeText: '取消',
+        title: t('article.restoreTitle'),
+        content: t('article.restoreConfirm', { title: article.value?.title || articleId }),
+        positiveText: t('article.restoreBtn'),
+        negativeText: t('common.actions.cancel'),
         onPositiveClick: async () => {
             restoring.value = true;
             try {
                 const response = await restoreArticle(articleId);
                 if (response.code !== 200) {
-                    message.error(resolveBackendMessage(response, '恢复文章失败'));
+                    message.error(resolveBackendMessage(response, t('article.restoreFailed')));
                     return;
                 }
-                message.success(response.data.restored ? '文章已恢复' : '文章已经处于可见状态');
+                message.success(
+                    response.data.restored
+                        ? t('article.restoredNotice')
+                        : t('article.alreadyVisibleNotice')
+                );
                 await loadData(true);
             } catch (error) {
-                message.error(requestErrorMessage(error, '恢复文章失败'));
+                message.error(requestErrorMessage(error, t('article.restoreFailed')));
             } finally {
                 restoring.value = false;
             }
@@ -573,10 +594,12 @@ const handleRestore = () => {
 };
 
 const currentCategory = computed(() => {
-    if (article.value?.category && ARTICLE_CATEGORIES[article.value.category]) {
-        return ARTICLE_CATEGORIES[article.value.category] || UNKNOWN_CATEGORY;
-    }
-    return UNKNOWN_CATEGORY;
+    const base =
+        (article.value?.category && ARTICLE_CATEGORIES[article.value.category]) || UNKNOWN_CATEGORY;
+    return {
+        ...base,
+        label: getCategoryLabel(article.value?.category)
+    };
 });
 
 const goBack = () => {
@@ -599,7 +622,7 @@ watch(
             tocResolved.value = false;
         }
         if (article.value)
-            document.title = `${article.value.deleted ? '[已删除] ' : ''}${displayTitle.value} - 洛谷保存站`;
+            document.title = `${article.value.deleted ? t('article.deletedPrefix') : ''}${displayTitle.value} - ${t('common.siteName')}`;
     },
     { immediate: true, flush: 'sync' }
 );
@@ -666,7 +689,7 @@ onMounted(() => {
         :style="{ transform: `scaleX(${readingProgress})` }"
         aria-hidden="true"
     />
-    <n-spin :show="isSaving" description="正在保存并处理..." class="saving-spin">
+    <n-spin :show="isSaving" :description="t('article.savingSpin')" class="saving-spin">
         <div
             class="article-layout"
             :class="{
@@ -684,12 +707,12 @@ onMounted(() => {
                         <CardTitle
                             :title="
                                 loading
-                                    ? pendingTitle || '正在加载文章…'
+                                    ? pendingTitle || t('article.loading')
                                     : forbiddenReason
                                       ? unavailableTitle
                                       : notFound
-                                        ? '文章未收录'
-                                        : displayTitle || '文章'
+                                        ? t('article.notFoundShort')
+                                        : displayTitle || t('article.title')
                             "
                             :icon="Newspaper"
                         />
@@ -725,8 +748,10 @@ onMounted(() => {
                                             <span>
                                                 {{
                                                     !isViewingLatest
-                                                        ? `归档版本 ${selectedVersion} 本站记录于`
-                                                        : '本站更新于'
+                                                        ? t('article.recordedAtVersion', {
+                                                              version: selectedVersion
+                                                          })
+                                                        : t('article.updatedAtSite')
                                                 }}
                                                 {{ formatDate(displayTime) }}
                                             </span>
@@ -738,7 +763,7 @@ onMounted(() => {
                                         size="small"
                                         :bordered="false"
                                     >
-                                        已删除
+                                        {{ t('article.deletedTag') }}
                                     </n-tag>
                                 </div>
 
@@ -909,18 +934,28 @@ onMounted(() => {
                                 </n-space>
                             </template>
 
-                            <n-alert v-if="article?.deleted" type="warning" title="文章已删除">
-                                该文章已删除。
+                            <n-alert
+                                v-if="article?.deleted"
+                                type="warning"
+                                :title="t('article.deletedTitle')"
+                            >
+                                {{ t('article.deletedBanner') }}
                             </n-alert>
                             <template v-else-if="article">
-                                <n-alert v-if="versionError" type="error" title="归档版本不可用">
+                                <n-alert
+                                    v-if="versionError"
+                                    type="error"
+                                    :title="t('article.versionUnavailable')"
+                                >
                                     {{ versionError }}
                                     <div class="state-actions">
-                                        <n-button @click="router.replace({ query: {} })"
-                                            >回到当前版本</n-button
-                                        >
-                                        <n-button v-if="historyError" @click="() => loadData(true)"
-                                            >重试</n-button
+                                        <n-button @click="router.replace({ query: {} })">{{
+                                            t('article.backToCurrent')
+                                        }}</n-button>
+                                        <n-button
+                                            v-if="historyError"
+                                            @click="() => loadData(true)"
+                                            >{{ t('common.actions.retry') }}</n-button
                                         >
                                     </div>
                                 </n-alert>
@@ -942,19 +977,21 @@ onMounted(() => {
                     <div class="detail-section">
                         <ArticleComments :article-id="article.id" />
                     </div>
-                    <section class="detail-section" aria-label="相关推荐">
-                        <Card title="相关推荐">
+                    <section class="detail-section" :aria-label="t('article.relatedTitle')">
+                        <Card :title="t('article.relatedTitle')">
                             <n-alert v-if="recError" type="error">
                                 {{ recError }}
                                 <div class="state-actions">
-                                    <n-button @click="retryRelevant">重试</n-button>
+                                    <n-button @click="retryRelevant">{{
+                                        t('common.actions.retry')
+                                    }}</n-button>
                                 </div>
                             </n-alert>
                             <div
                                 v-else-if="recLoading"
                                 class="article-list"
                                 role="status"
-                                aria-label="正在加载相关推荐"
+                                :aria-label="t('article.relatedLoading')"
                             >
                                 <div v-for="i in 3" :key="i" class="article-item">
                                     <n-skeleton text :repeat="2" />
@@ -979,7 +1016,7 @@ onMounted(() => {
                                             :style="getTagStyle('var(--ui-orange-color)')"
                                             size="small"
                                         >
-                                            标题相关
+                                            {{ t('article.relatedTitleMatch') }}
                                         </n-tag>
                                         <n-tag
                                             v-else-if="it.reason === 'vector'"
@@ -987,12 +1024,12 @@ onMounted(() => {
                                             :style="getTagStyle('var(--ui-cyan-color)')"
                                             size="small"
                                         >
-                                            相似文章
+                                            {{ t('article.relatedSimilar') }}
                                         </n-tag>
                                     </div>
 
                                     <p class="article-summary">
-                                        {{ it.summary || '暂无摘要' }}
+                                        {{ it.summary || t('article.noSummary') }}
                                     </p>
 
                                     <div class="article-meta">
@@ -1010,7 +1047,7 @@ onMounted(() => {
                                     </div>
                                 </li>
                             </ul>
-                            <n-empty v-else description="暂无相关推荐" />
+                            <n-empty v-else :description="t('article.relatedEmpty')" />
                         </Card>
                     </section>
                 </template>
@@ -1022,7 +1059,9 @@ onMounted(() => {
             >
                 <SidebarWidget
                     :title="
-                        versionHistory.length ? `历史版本 (${versionHistory.length})` : '历史版本'
+                        versionHistory.length
+                            ? t('article.historyWithCount', { count: versionHistory.length })
+                            : t('article.history')
                     "
                     :icon="Clock3"
                     class="version-card"
@@ -1037,7 +1076,7 @@ onMounted(() => {
                             <template #icon>
                                 <NIcon :component="GitCompareArrows" />
                             </template>
-                            比对
+                            {{ t('article.compareBtn') }}
                         </n-button>
                     </template>
                     <div v-if="loading || historyLoading" class="version-skeleton">
@@ -1048,10 +1087,12 @@ onMounted(() => {
                     <n-alert v-else-if="historyError" type="error">
                         {{ historyError }}
                         <div class="state-actions">
-                            <n-button @click="() => loadData(true)">重试</n-button>
+                            <n-button @click="() => loadData(true)">{{
+                                t('common.actions.retry')
+                            }}</n-button>
                         </div>
                     </n-alert>
-                    <ul v-else class="version-list" aria-label="归档版本列表">
+                    <ul v-else class="version-list" :aria-label="t('article.historyListAria')">
                         <li
                             v-for="(ver, index) in versionHistory"
                             :key="ver.version"
@@ -1070,11 +1111,11 @@ onMounted(() => {
                                     <span class="version-dot" aria-hidden="true"></span>
                                     <span class="version-item-top">
                                         <span class="version-item-heading">
-                                            <span class="version-number"
-                                                >版本 {{ ver.version }}</span
-                                            >
+                                            <span class="version-number">{{
+                                                t('article.versionLabel', { version: ver.version })
+                                            }}</span>
                                             <span v-if="index === 0" class="version-latest-badge">
-                                                最新
+                                                {{ t('article.latestBadge') }}
                                             </span>
                                         </span>
                                         <NIcon
@@ -1095,7 +1136,11 @@ onMounted(() => {
                                         <button
                                             type="button"
                                             class="version-quick-compare"
-                                            :aria-label="`将版本 ${ver.version} 与最新版本比对`"
+                                            :aria-label="
+                                                t('article.compareWithLatestAria', {
+                                                    version: ver.version
+                                                })
+                                            "
                                             @click.stop="
                                                 openVersionCompare(
                                                     ver.version,
@@ -1106,7 +1151,7 @@ onMounted(() => {
                                             <NIcon :component="GitCompareArrows" :size="14" />
                                         </button>
                                     </template>
-                                    与最新比对
+                                    {{ t('article.compareWithLatest') }}
                                 </n-tooltip>
                             </div>
                         </li>
@@ -1126,7 +1171,7 @@ onMounted(() => {
                 circle
                 size="large"
                 class="shadow-button"
-                aria-label="刷新查看最新内容"
+                :aria-label="t('article.refreshLatestAria')"
                 @click="triggerRefresh"
             >
                 <template #icon>
@@ -1154,7 +1199,7 @@ onMounted(() => {
         v-model:show="compareOpen"
         v-model:left-version="compareLeftVersion"
         v-model:right-version="compareRightVersion"
-        title="文章版本比对"
+        :title="t('article.compareModalTitle')"
         :options="compareVersionOptions"
         :left-content="compareLeftContent"
         :right-content="compareRightContent"

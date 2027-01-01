@@ -7,6 +7,7 @@ import JudgementCard from './JudgementCard.vue';
 import JudgementTable from './JudgementTable.vue';
 import type { JudgementItem } from '@/api/judgement.ts';
 import { presets } from '@/styles/theme/presets.ts';
+import { i18n } from '@/i18n';
 import { uiThemeKey } from '@/styles/theme/themeKeys.ts';
 import {
     formatJudgementTime,
@@ -58,6 +59,7 @@ async function renderItem(
                 ? h(JudgementTable, { items: [record], displayOptions, ...search })
                 : h(JudgementCard, { item: record, groupItems, displayOptions, ...search })
     });
+    app.use(i18n);
     app.use(router);
     app.provide(uiThemeKey, ref(presets.default.light));
     setupCssSsr(app);

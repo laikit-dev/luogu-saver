@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { isAxiosError } from 'axios';
 import {
@@ -61,21 +62,14 @@ import { markStarPromptEligible } from '@/composables/useStarPrompt.ts';
 import { formatJudgementTime, getJudgementPermissionNames } from '@/utils/judgement.ts';
 import { goBackIgnoringHash } from '@/utils/navigation-history';
 import { formatDate } from '@/utils/render.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { authToken, currentAuth } from '@/utils/auth.ts';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user.ts';
 import { getLuoguAvatarUrl } from '@/utils/media.ts';
 
-const USER_COLOR_LABELS: Record<string, string> = {
-    Purple: '紫名',
-    Red: '红名',
-    Orange: '橙名',
-    Green: '绿名',
-    Blue: '蓝名',
-    Gray: '灰名',
-    Cheater: '棕名'
-};
+const USER_COLOR_KEYS = new Set(['Purple', 'Red', 'Orange', 'Green', 'Blue', 'Gray', 'Cheater']);
 
+const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const message = useMessage();
@@ -161,7 +155,11 @@ const currentLocation = computed(() => ({
 const compareOptions = computed<CompareVersionOption[]>(() =>
     versions.value.map((item, index) => ({
         value: item.version,
-        label: `v${item.version}${index === 0 ? '（最新）' : ''} · ${formatDate(item.observedAt)} · ${formatLuoguUsername(item.name)}`
+        label: t(index === 0 ? 'user.snapshots.optionLatest' : 'user.snapshots.option', {
+            version: item.version,
+            date: formatDate(item.observedAt),
+            name: formatLuoguUsername(item.name)
+        })
     }))
 );
 
@@ -170,28 +168,42 @@ function toCompareContent(
     data: ProfileSnapshotData | UserProfile | null
 ): CompareSnapshotContent | null {
     if (!data) return null;
-    const colorLabel = USER_COLOR_LABELS[data.color] ?? data.color;
+    const colorLabel = USER_COLOR_KEYS.has(data.color)
+        ? t(`home.statistic.colors.${data.color}`)
+        : data.color;
     return {
         fields: [
             {
-                label: '用户名',
+                label: t('user.snapshots.fields.username'),
                 before: formatLuoguUsername(data.name),
                 after: formatLuoguUsername(data.name)
             },
-            { label: '名字颜色', before: colorLabel, after: colorLabel },
-            { label: 'OI 等级', before: `${data.ccfLevel} 级`, after: `${data.ccfLevel} 级` },
             {
-                label: 'ICPC/CCPC 等级',
-                before: `${data.xcpcLevel} 级`,
-                after: `${data.xcpcLevel} 级`
+                label: t('user.snapshots.fields.color'),
+                before: colorLabel,
+                after: colorLabel
             },
-            { label: '个性签名', before: data.slogan || '', after: data.slogan || '' }
+            {
+                label: t('user.snapshots.fields.oiLevel'),
+                before: t('user.profile.levelValue', { level: data.ccfLevel }),
+                after: t('user.profile.levelValue', { level: data.ccfLevel })
+            },
+            {
+                label: t('user.snapshots.fields.xcpcLevel'),
+                before: t('user.profile.levelValue', { level: data.xcpcLevel }),
+                after: t('user.profile.levelValue', { level: data.xcpcLevel })
+            },
+            {
+                label: t('user.snapshots.fields.slogan'),
+                before: data.slogan || '',
+                after: data.slogan || ''
+            }
         ],
-        listLabel: '获奖记录变更',
+        listLabel: t('user.snapshots.fields.prizes'),
         listItems: (data.prizes ?? []).map(
             p => `[${p.year}] ${p.contest}${p.event ? ` ${p.event}` : ''} · ${p.prize}`
         ),
-        textLabel: '个人介绍（Markdown 源码）',
+        textLabel: t('user.snapshots.fields.intro'),
         text: data.introduction || ''
     };
 }
@@ -229,7 +241,12 @@ async function ensureCompareSnapshotsLoaded() {
             [...new Set(needed)].map(async ver => {
                 const res = await getProfileVersion(targetUid, ver);
                 if (res.code !== 200 || !res.data) {
-                    throw new Error(res.message || `加载快照 v${ver} 失败`);
+                    throw new Error(
+                        resolveBackendMessage(
+                            res,
+                            t('user.snapshots.loadVersionFailed', { version: ver })
+                        )
+                    );
                 }
                 return res.data;
             })
@@ -242,7 +259,7 @@ async function ensureCompareSnapshotsLoaded() {
         snapshotCache.value = nextCache;
     } catch (error) {
         if (reqId === compareRequestId) {
-            compareError.value = requestErrorMessage(error, '加载比对快照失败');
+            compareError.value = requestErrorMessage(error, t('user.snapshots.compareLoadFailed'));
         }
     } finally {
         if (reqId === compareRequestId) compareLoading.value = false;
@@ -294,10 +311,10 @@ function selectVersion(version: number) {
 }
 
 function judgementTitle(item: JudgementItem): string {
-    if (item.revoked_permission && item.added_permission) return '权限发生变更';
-    if (item.revoked_permission) return '移除权限';
-    if (item.added_permission) return '添加权限';
-    return '无权限变更';
+    if (item.revoked_permission && item.added_permission) return t('user.profile.permChanged');
+    if (item.revoked_permission) return t('user.profile.permRemoved');
+    if (item.added_permission) return t('user.profile.permAdded');
+    return t('user.profile.permNone');
 }
 
 function judgementType(item: JudgementItem): 'success' | 'error' | 'warning' | 'default' {
@@ -322,7 +339,10 @@ async function loadVersions(fresh = false) {
             return;
         }
         if (response.code !== 200) {
-            versionsError.value = response.message || '历史快照列表加载失败';
+            versionsError.value = resolveBackendMessage(
+                response,
+                t('user.snapshots.listLoadFailed')
+            );
             return;
         }
         versions.value = response.data.versions;
@@ -332,7 +352,10 @@ async function loadVersions(fresh = false) {
                 versions.value = [];
                 versionsError.value = null;
             } else {
-                versionsError.value = requestErrorMessage(error, '历史快照列表加载失败');
+                versionsError.value = requestErrorMessage(
+                    error,
+                    t('user.snapshots.listLoadFailed')
+                );
             }
         }
     } finally {
@@ -349,7 +372,7 @@ async function loadSnapshot() {
     snapshotLoading.value = false;
     if (!hasVersionQuery.value || targetUid === null) return;
     if (version === null) {
-        snapshotError.value = '无效的版本号';
+        snapshotError.value = t('user.snapshots.invalidVersion');
         return;
     }
     const cached = snapshotCache.value.get(version);
@@ -363,7 +386,9 @@ async function loadSnapshot() {
         if (id !== snapshotRequestId || targetUid !== uid.value) return;
         if (response.code !== 200) {
             snapshotError.value =
-                response.code === 404 ? '该版本不存在' : response.message || '快照加载失败';
+                response.code === 404
+                    ? t('user.snapshots.notFound')
+                    : resolveBackendMessage(response, t('user.snapshots.loadFailed'));
             return;
         }
         snapshot.value = response.data;
@@ -372,7 +397,7 @@ async function loadSnapshot() {
         snapshotCache.value = nextCache;
     } catch (error) {
         if (id === snapshotRequestId) {
-            snapshotError.value = requestErrorMessage(error, '快照加载失败');
+            snapshotError.value = requestErrorMessage(error, t('user.snapshots.loadFailed'));
         }
     } finally {
         if (id === snapshotRequestId) snapshotLoading.value = false;
@@ -393,13 +418,13 @@ async function loadUserJudgements() {
         });
         if (requestId !== latestJudgementRequestId || requestedUid !== uid.value) return;
         if (response.code !== 200) {
-            throw new Error(response.message || '陶片记录加载失败');
+            throw new Error(resolveBackendMessage(response, t('user.profile.judgementLoadFailed')));
         }
         judgements.value = response.data.items;
         judgementTotal.value = response.data.pagination.total;
     } catch (error) {
         if (requestId !== latestJudgementRequestId || requestedUid !== uid.value) return;
-        judgementError.value = requestErrorMessage(error, '陶片记录加载失败');
+        judgementError.value = requestErrorMessage(error, t('user.profile.judgementLoadFailed'));
         judgements.value = [];
         judgementTotal.value = 0;
     } finally {
@@ -439,12 +464,12 @@ async function reload(silent = false) {
         if (requestId !== latestProfileRequestId || requestedUid !== uid.value) return;
         if (res.code === 404) {
             profile.value = null;
-            document.title = `UID ${requestedUid} 未收录 - 洛谷保存站`;
+            document.title = `${t('user.notArchivedPageTitle', { uid: requestedUid })} - ${t('common.siteName')}`;
         } else if (res.code !== 200 || !res.data) {
-            profileError.value = res.message || '用户主页加载失败';
+            profileError.value = resolveBackendMessage(res, t('user.profile.loadFailed'));
         } else {
             profile.value = res.data;
-            document.title = `${formatLuoguUsername(res.data.name)} 的用户归档 - 洛谷保存站`;
+            document.title = `${t('user.archiveTitleOf', { name: formatLuoguUsername(res.data.name) })} - ${t('common.siteName')}`;
             stopSaving();
             if (!activeProfileTaskId.value) {
                 if (
@@ -454,14 +479,14 @@ async function reload(silent = false) {
                     trackSaveTask(res.data.profileRefreshTaskId, requestedUid, uidGeneration, true);
                 } else if (!res.data.profileRefreshTaskId) {
                     profileRefreshError.value = res.data.profileStale
-                        ? '自动刷新失败，可点击刷新重试'
+                        ? t('user.profile.autoRefreshFailed')
                         : null;
                 }
             }
         }
     } catch (error) {
         if (requestId !== latestProfileRequestId || requestedUid !== uid.value) return;
-        profileError.value = requestErrorMessage(error, '用户主页加载失败');
+        profileError.value = requestErrorMessage(error, t('user.profile.loadFailed'));
     } finally {
         if (requestId === latestProfileRequestId) loading.value = false;
     }
@@ -481,7 +506,7 @@ function trackSaveTask(taskId: string, targetUid: number, generation: number, ba
             activeProfileTaskId.value = null;
             stopSaveTaskListener = null;
             if (!background) {
-                notifySaveCompleted('用户主页已更新');
+                notifySaveCompleted(t('user.profile.updatedNotice'));
                 markStarPromptEligible();
             }
             if (!meta?.alreadyRefreshed) {
@@ -497,15 +522,17 @@ function trackSaveTask(taskId: string, targetUid: number, generation: number, ba
             const detail = error?.trim();
             if (background) {
                 profileRefreshError.value = detail
-                    ? `自动刷新失败：${detail}`
-                    : '自动刷新失败，可点击刷新重试';
+                    ? t('user.profile.autoRefreshFailedDetail', { detail })
+                    : t('user.profile.autoRefreshFailed');
                 return;
             }
             profileDialog = dialog.error({
-                title: '保存失败',
-                content: detail ? `用户主页保存失败：${detail}` : '用户主页保存失败，请重试。',
-                positiveText: '重试',
-                negativeText: '取消',
+                title: t('article.saveFailedTitle'),
+                content: detail
+                    ? t('user.profile.saveFailedDetail', { detail })
+                    : t('user.profile.saveFailedRetry'),
+                positiveText: t('common.actions.retry'),
+                negativeText: t('common.actions.cancel'),
                 onPositiveClick: async () => {
                     if (generation !== uidGeneration || disposed) return;
                     try {
@@ -513,7 +540,7 @@ function trackSaveTask(taskId: string, targetUid: number, generation: number, ba
                         await submitProfileSave(targetUid);
                     } catch (error) {
                         if (generation !== uidGeneration || disposed) return;
-                        message.error(requestErrorMessage(error, '保存请求提交失败'));
+                        message.error(requestErrorMessage(error, t('article.saveRequestFailed')));
                         stopSaving();
                     }
                 },
@@ -534,7 +561,7 @@ async function submitProfileSave(targetUid: number) {
     profileRefreshError.value = null;
     const response = await refreshUserProfile(targetUid);
     if (response.code !== 200 || !response.data?.taskId) {
-        throw new Error(response.message || '保存请求提交失败');
+        throw new Error(resolveBackendMessage(response, t('article.saveRequestFailed')));
     }
     trackSaveTask(response.data.taskId, targetUid, generation);
     return response;
@@ -547,10 +574,11 @@ async function handleManualRefresh() {
     refreshing.value = true;
     try {
         await submitProfileSave(targetUid);
-        if (generation === uidGeneration && !disposed) message.info('已提交刷新任务');
+        if (generation === uidGeneration && !disposed)
+            message.info(t('user.profile.refreshSubmitted'));
     } catch (error) {
         if (generation === uidGeneration && !disposed)
-            message.error(requestErrorMessage(error, '刷新请求提交失败'));
+            message.error(requestErrorMessage(error, t('user.profile.refreshRequestFailed')));
     } finally {
         if (generation === uidGeneration && !disposed) refreshing.value = false;
     }
@@ -573,13 +601,13 @@ async function loadArchiveStats(fresh = false) {
         const response = await getUserArchiveStats(requestedUid, fresh);
         if (requestId !== latestStatsRequestId) return;
         if (response.code !== 200) {
-            statsError.value = response.message || '归档统计加载失败';
+            statsError.value = resolveBackendMessage(response, t('user.stats.loadFailed'));
             return;
         }
         stats.value = response.data;
     } catch (error) {
         if (requestId === latestStatsRequestId)
-            statsError.value = requestErrorMessage(error, '归档统计加载失败');
+            statsError.value = requestErrorMessage(error, t('user.stats.loadFailed'));
     } finally {
         if (requestId === latestStatsRequestId) statsLoading.value = false;
     }
@@ -623,7 +651,7 @@ watch(
         judgementError.value = null;
         judgementLoading.value = false;
         activeTab.value = 'profile';
-        document.title = '用户归档 - 洛谷保存站';
+        document.title = `${t('user.archiveTitle')} - ${t('common.siteName')}`;
         if (uid.value === null) {
             loading.value = false;
             return;
@@ -716,7 +744,7 @@ onUnmounted(() => {
 
 <template>
     <div class="user-profile-page">
-        <n-alert v-if="uid === null" type="error">无效的洛谷 UID</n-alert>
+        <n-alert v-if="uid === null" type="error">{{ t('user.invalidUid') }}</n-alert>
 
         <div v-else class="profile-layout">
             <aside class="profile-rail">
@@ -725,14 +753,14 @@ onUnmounted(() => {
                         {{ profileError }}
                         <div class="state-actions">
                             <n-button size="small" :loading="loading" @click="reload()">
-                                重试
+                                {{ t('common.actions.retry') }}
                             </n-button>
                         </div>
                     </n-alert>
 
                     <n-spin
                         :show="isSaving"
-                        :description="isSaving ? '正在保存并处理…' : undefined"
+                        :description="isSaving ? t('user.profile.savingSpin') : undefined"
                     >
                         <div v-if="loading && !profile" class="identity-skeleton" role="status">
                             <div class="identity-top">
@@ -787,7 +815,7 @@ onUnmounted(() => {
                                     @click="activeTab = 'articles'"
                                 >
                                     <strong>{{ stats.articles }}</strong>
-                                    <span>文章</span>
+                                    <span>{{ t('user.stats.articles') }}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -795,7 +823,7 @@ onUnmounted(() => {
                                     @click="activeTab = 'articles'"
                                 >
                                     <strong>{{ stats.versions }}</strong>
-                                    <span>修订</span>
+                                    <span>{{ t('user.stats.versions') }}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -803,7 +831,7 @@ onUnmounted(() => {
                                     @click="activeTab = 'profile'"
                                 >
                                     <strong>{{ stats.profiles }}</strong>
-                                    <span>快照</span>
+                                    <span>{{ t('user.stats.profiles') }}</span>
                                 </button>
                             </div>
                             <n-alert v-else-if="statsError" type="error" class="identity-alert">
@@ -814,22 +842,34 @@ onUnmounted(() => {
                                         :loading="statsLoading"
                                         @click="() => loadArchiveStats(true)"
                                     >
-                                        重试
+                                        {{ t('common.actions.retry') }}
                                     </n-button>
                                 </div>
                             </n-alert>
 
                             <dl class="identity-meta">
                                 <div v-if="profile.ccfLevel > 0">
-                                    <dt>OI 等级</dt>
-                                    <dd>{{ profile.ccfLevel }} 级</dd>
+                                    <dt>{{ t('user.profile.oiLevel') }}</dt>
+                                    <dd>
+                                        {{
+                                            t('user.profile.levelValue', {
+                                                level: profile.ccfLevel
+                                            })
+                                        }}
+                                    </dd>
                                 </div>
                                 <div v-if="profile.xcpcLevel > 0">
                                     <dt>ICPC/CCPC</dt>
-                                    <dd>{{ profile.xcpcLevel }} 级</dd>
+                                    <dd>
+                                        {{
+                                            t('user.profile.levelValue', {
+                                                level: profile.xcpcLevel
+                                            })
+                                        }}
+                                    </dd>
                                 </div>
                                 <div>
-                                    <dt>主页更新</dt>
+                                    <dt>{{ t('user.profile.updatedAt') }}</dt>
                                     <dd>
                                         <time
                                             v-if="profile.profileFetchedAt"
@@ -837,15 +877,17 @@ onUnmounted(() => {
                                         >
                                             {{ formatDate(profile.profileFetchedAt) }}
                                         </time>
-                                        <template v-else>尚未拉取</template>
+                                        <template v-else>{{
+                                            t('user.profile.notFetched')
+                                        }}</template>
                                     </dd>
                                 </div>
                             </dl>
                         </div>
 
                         <div v-else-if="!loading && !profileError" class="identity-empty">
-                            <h1 class="identity-name">洛谷 UID {{ uid }}</h1>
-                            <p class="identity-slogan">该用户主页尚未收录</p>
+                            <h1 class="identity-name">{{ t('user.luoguUid', { uid }) }}</h1>
+                            <p class="identity-slogan">{{ t('user.notArchived') }}</p>
                         </div>
                     </n-spin>
 
@@ -863,10 +905,10 @@ onUnmounted(() => {
                             </template>
                             {{
                                 isProfileRefreshing
-                                    ? '后台刷新中'
+                                    ? t('user.profile.bgRefreshing')
                                     : profile
-                                      ? '刷新主页'
-                                      : '保存主页'
+                                      ? t('user.profile.refreshBtn')
+                                      : t('user.profile.saveBtn')
                             }}
                         </n-button>
                         <LuoguSourceButton :path="`/user/${uid}`" size="small" block />
@@ -876,7 +918,7 @@ onUnmounted(() => {
                         v-if="profile?.profileStale && !isProfileRefreshing && !profileRefreshError"
                         class="identity-stale-hint"
                     >
-                        本地主页较旧，可点击「刷新主页」同步最新内容
+                        {{ t('user.profile.staleHint') }}
                     </div>
 
                     <n-alert v-if="profileRefreshError" type="error" class="identity-refresh-error">
@@ -886,7 +928,11 @@ onUnmounted(() => {
 
                 <SidebarWidget
                     v-if="versionsLoading || versions.length > 0 || versionsError"
-                    :title="versions.length ? `主页快照 (${versions.length})` : '主页快照'"
+                    :title="
+                        versions.length
+                            ? t('user.snapshots.titleWithCount', { count: versions.length })
+                            : t('user.snapshots.title')
+                    "
                     :icon="Clock3"
                     class="snapshot-rail-card"
                 >
@@ -900,7 +946,7 @@ onUnmounted(() => {
                             <template #icon>
                                 <n-icon :component="GitCompareArrows" />
                             </template>
-                            比对
+                            {{ t('article.compareBtn') }}
                         </n-button>
                     </template>
 
@@ -918,12 +964,12 @@ onUnmounted(() => {
                                 :loading="versionsLoading"
                                 @click="() => loadVersions(true)"
                             >
-                                重试
+                                {{ t('common.actions.retry') }}
                             </n-button>
                         </div>
                     </n-alert>
 
-                    <ul v-else class="version-list" aria-label="主页历史快照列表">
+                    <ul v-else class="version-list" :aria-label="t('user.snapshots.listAria')">
                         <li
                             v-for="(ver, index) in versions"
                             :key="ver.version"
@@ -946,10 +992,14 @@ onUnmounted(() => {
                                     <span class="version-item-top">
                                         <span class="version-item-heading">
                                             <span class="version-number">
-                                                快照 v{{ ver.version }}
+                                                {{
+                                                    t('user.snapshots.label', {
+                                                        version: ver.version
+                                                    })
+                                                }}
                                             </span>
                                             <span v-if="index === 0" class="version-latest-badge">
-                                                最新
+                                                {{ t('article.latestBadge') }}
                                             </span>
                                         </span>
                                         <n-icon
@@ -976,13 +1026,17 @@ onUnmounted(() => {
                                         <button
                                             type="button"
                                             class="version-quick-compare"
-                                            :aria-label="`将快照 v${ver.version} 与最新快照比对`"
+                                            :aria-label="
+                                                t('user.snapshots.compareWithLatestAria', {
+                                                    version: ver.version
+                                                })
+                                            "
                                             @click.stop="compareSnapshotWithLatest(ver.version)"
                                         >
                                             <n-icon :component="GitCompareArrows" :size="14" />
                                         </button>
                                     </template>
-                                    与最新比对
+                                    {{ t('article.compareWithLatest') }}
                                 </n-tooltip>
                             </div>
                         </li>
@@ -997,7 +1051,7 @@ onUnmounted(() => {
                     :animated="false"
                     class="profile-tabs"
                 >
-                    <n-tab-pane name="profile" tab="个人主页" display-directive="if">
+                    <n-tab-pane name="profile" :tab="t('user.tabs.profile')" display-directive="if">
                         <ProfileSnapshotContent
                             :uid="uid"
                             :current-profile="profile"
@@ -1023,7 +1077,11 @@ onUnmounted(() => {
 
                     <n-tab-pane
                         name="articles"
-                        :tab="stats ? `归档文章 (${stats.articles})` : '归档文章'"
+                        :tab="
+                            stats
+                                ? t('user.tabs.articlesCount', { count: stats.articles })
+                                : t('user.tabs.articles')
+                        "
                         display-directive="if"
                     >
                         <Card>
@@ -1033,7 +1091,11 @@ onUnmounted(() => {
 
                     <n-tab-pane
                         name="judgements"
-                        :tab="judgementTotal > 0 ? `陶片放逐 (${judgementTotal})` : '陶片放逐'"
+                        :tab="
+                            judgementTotal > 0
+                                ? t('user.tabs.judgementsCount', { count: judgementTotal })
+                                : t('user.tabs.judgements')
+                        "
                         display-directive="if"
                     >
                         <Card>
@@ -1050,7 +1112,7 @@ onUnmounted(() => {
                                         :loading="judgementLoading"
                                         @click="loadUserJudgements"
                                     >
-                                        重试
+                                        {{ t('common.actions.retry') }}
                                     </n-button>
                                 </div>
                             </n-alert>
@@ -1062,7 +1124,7 @@ onUnmounted(() => {
                                         !judgementError &&
                                         judgements.length === 0
                                     "
-                                    description="该用户暂无陶片记录"
+                                    :description="t('user.profile.noJudgements')"
                                 />
 
                                 <n-timeline v-else class="judgement-timeline">
@@ -1100,7 +1162,9 @@ onUnmounted(() => {
                                                 + {{ name }}
                                             </n-tag>
                                         </div>
-                                        <div v-else class="judgement-no-permission">无权限变更</div>
+                                        <div v-else class="judgement-no-permission">
+                                            {{ t('user.profile.permNone') }}
+                                        </div>
                                         <p v-if="item.reason" class="judgement-reason">
                                             {{ item.reason }}
                                         </p>
@@ -1130,7 +1194,7 @@ onUnmounted(() => {
             v-model:show="compareOpen"
             v-model:left-version="compareLeftVersion"
             v-model:right-version="compareRightVersion"
-            title="主页快照比对"
+            :title="t('user.snapshots.compareTitle')"
             :options="compareOptions"
             :left-content="compareLeftContent"
             :right-content="compareRightContent"
@@ -1146,7 +1210,7 @@ onUnmounted(() => {
                     circle
                     size="large"
                     class="shadow-button"
-                    aria-label="刷新最新主页"
+                    :aria-label="t('user.profile.refreshLatestAria')"
                     @click="triggerRefresh"
                 >
                     <template #icon>

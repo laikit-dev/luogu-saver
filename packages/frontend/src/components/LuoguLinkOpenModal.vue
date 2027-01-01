@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { NButton, NCheckbox, NModal, NSpace } from 'naive-ui';
 import {
@@ -7,6 +8,7 @@ import {
     useLuoguLinkOpenPreference
 } from '@/composables/useLuoguLinkOpenPreference';
 
+const { t } = useI18n();
 const router = useRouter();
 const { mode, pendingPrompt, closePrompt } = useLuoguLinkOpenPreference();
 const modalReady = ref(false);
@@ -25,7 +27,9 @@ watch(pendingPrompt, next => {
 });
 
 const modalTitle = computed(() =>
-    pendingPrompt.value?.kind === 'paste' ? '打开洛谷剪贴板链接' : '打开洛谷文章链接'
+    pendingPrompt.value?.kind === 'paste'
+        ? t('common.luoguLinkModal.pasteTitle')
+        : t('common.luoguLinkModal.articleTitle')
 );
 
 const saverHref = computed(() =>
@@ -88,12 +92,14 @@ function handleOpenLuoguOriginalAux(event: MouseEvent) {
         @update:show="handleShowUpdate"
     >
         <div v-if="pendingPrompt" class="luogu-link-prompt">
-            <p class="prompt-desc">检测到洛谷原站文章或剪贴板链接，是否改从保存站查看？</p>
+            <p class="prompt-desc">{{ t('common.luoguLinkModal.desc') }}</p>
             <p v-if="pendingPrompt.title" class="prompt-title">{{ pendingPrompt.title }}</p>
             <div class="prompt-url">{{ pendingPrompt.externalHref }}</div>
             <div class="prompt-remember">
-                <n-checkbox v-model:checked="rememberChoice">记住我的选择</n-checkbox>
-                <div class="prompt-hint">之后可在「设置 → 导航」中修改</div>
+                <n-checkbox v-model:checked="rememberChoice">{{
+                    t('common.luoguLinkModal.remember')
+                }}</n-checkbox>
+                <div class="prompt-hint">{{ t('common.luoguLinkModal.hint') }}</div>
             </div>
             <n-space justify="end" class="prompt-actions">
                 <n-button
@@ -106,7 +112,7 @@ function handleOpenLuoguOriginalAux(event: MouseEvent) {
                     @click="handleOpenLuoguOriginal"
                     @auxclick="handleOpenLuoguOriginalAux"
                 >
-                    打开洛谷原站
+                    {{ t('common.luoguLinkModal.openOriginal') }}
                 </n-button>
                 <n-button
                     tag="a"
@@ -116,7 +122,7 @@ function handleOpenLuoguOriginalAux(event: MouseEvent) {
                     @click="handleOpenInSaver"
                     @auxclick="handleOpenInSaverAux"
                 >
-                    从保存站查看
+                    {{ t('common.luoguLinkModal.openSaver') }}
                 </n-button>
             </n-space>
         </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import MarkedText from '@/components/MarkedText.vue';
 import { isJudgementSuspendedName } from '@/utils/judgement.ts';
 import { markMatchingText } from '@/utils/render.ts';
@@ -8,6 +9,8 @@ const props = defineProps<{
     record: { name: string; current_name?: string; previous_recorded_names?: string[] };
     searchName?: string;
 }>();
+
+const { t } = useI18n();
 
 const matchingName = computed(() => {
     const term = props.searchName?.trim();
@@ -24,7 +27,8 @@ const matchingName = computed(() => {
 
 <template>
     <div v-if="matchingName" class="judgement-recorded-name">
-        曾用名：<MarkedText :text="matchingName" :keyword="searchName" />
+        {{ t('judgement.formerNamePrefix')
+        }}<MarkedText :text="matchingName" :keyword="searchName" />
     </div>
 </template>
 

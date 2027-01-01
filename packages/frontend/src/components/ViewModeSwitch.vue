@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { NButton, NButtonGroup, NIcon, NTooltip, useMessage } from 'naive-ui';
 import { LayoutGrid, Star } from 'lucide-vue-next';
 import { canUseFocusView, type ViewMode } from '@/composables/useViewMode';
@@ -12,10 +13,11 @@ const emit = defineEmits<{
 }>();
 
 const message = useMessage();
+const { t } = useI18n();
 
 const handleSwitch = (mode: ViewMode) => {
     if (mode === 'focus' && !canUseFocusView(window.innerWidth)) {
-        message.warning('屏幕宽度不足，无法使用聚焦视图');
+        message.warning(t('paste.viewMode.screenTooNarrow'));
         return;
     }
     emit('update:modelValue', mode);
@@ -23,7 +25,12 @@ const handleSwitch = (mode: ViewMode) => {
 </script>
 
 <template>
-    <n-button-group size="small" role="group" aria-label="阅读视图" class="view-mode-switch">
+    <n-button-group
+        size="small"
+        role="group"
+        :aria-label="t('paste.viewMode.groupAria')"
+        class="view-mode-switch"
+    >
         <n-tooltip>
             <template #trigger>
                 <n-button
@@ -37,10 +44,10 @@ const handleSwitch = (mode: ViewMode) => {
                     <template #icon>
                         <NIcon :component="LayoutGrid" />
                     </template>
-                    综合
+                    {{ t('paste.viewMode.default') }}
                 </n-button>
             </template>
-            默认视图，内容显示区域较窄
+            {{ t('paste.viewMode.defaultHint') }}
         </n-tooltip>
         <n-tooltip>
             <template #trigger>
@@ -55,10 +62,10 @@ const handleSwitch = (mode: ViewMode) => {
                     <template #icon>
                         <NIcon :component="Star" />
                     </template>
-                    聚焦
+                    {{ t('paste.viewMode.focus') }}
                 </n-button>
             </template>
-            聚焦于正文内容，内容显示区域较宽，还可以使用段落收藏
+            {{ t('paste.viewMode.focusHint') }}
         </n-tooltip>
     </n-button-group>
 </template>

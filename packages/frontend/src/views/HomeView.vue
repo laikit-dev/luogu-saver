@@ -226,9 +226,9 @@ function handleSearch() {
         </header>
 
         <div class="home-information">
-            <section class="announcement-section" aria-label="站点公告">
+            <section class="announcement-section" :aria-label="t('home.announcement.regionLabel')">
                 <Card
-                    :title="announcement?.title || '公告'"
+                    :title="announcement?.title || t('home.announcement.title')"
                     :icon="Megaphone"
                     class="announcement-card ui-stagger-item"
                     :class="{ 'is-empty': !announcement }"
@@ -245,21 +245,21 @@ function handleSearch() {
                         class="announcement-status"
                         role="status"
                     >
-                        正在加载公告...
+                        {{ t('home.announcement.loading') }}
                     </p>
                     <p
                         v-else-if="announcementState === 'failed'"
                         class="announcement-status is-error"
                         role="status"
                     >
-                        公告加载失败
+                        {{ t('home.announcement.loadFailed') }}
                     </p>
-                    <n-empty v-else description="暂无公告" size="small" />
+                    <n-empty v-else :description="t('home.announcement.empty')" size="small" />
                 </Card>
             </section>
 
-            <aside class="home-sidebar" aria-label="站点信息">
-                <div class="stats-section" aria-label="站点内容统计">
+            <aside class="home-sidebar" :aria-label="t('home.sidebarLabel')">
+                <div class="stats-section" :aria-label="t('home.statsSectionLabel')">
                     <Card class="stat-card ui-stagger-item" :style="{ '--stagger-index': 3 }">
                         <div class="stat-item">
                             <span class="stat-icon-wrapper">

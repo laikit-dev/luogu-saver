@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NEmpty, NSpin, NTag } from 'naive-ui';
 import { CircleCheck, Clock3, Server, TriangleAlert } from 'lucide-vue-next';
 import Card from '@/components/Card.vue';
@@ -12,7 +13,9 @@ import websocket, {
     socketReconnectAttempt,
     socketReconnecting
 } from '@/utils/websocket.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
+
+const { t } = useI18n();
 
 const QUEUE_STATS_ROOM = 'stats:queues';
 const QUEUE_STATS_EVENT = 'stats:queues:update';
@@ -46,12 +49,13 @@ const totals = computed(() => {
 
 function queueStatus(queue: QueueStatsItem) {
     if (queue.isPaused || queue.counts.paused > 0)
-        return { label: '暂停', type: 'warning' as const };
+        return { label: t('home.queues.statusPaused'), type: 'warning' as const };
     if (pendingCount(queue) > 0 || queue.counts.delayed > 0) {
-        return { label: '有堆积', type: 'warning' as const };
+        return { label: t('home.queues.statusBacklog'), type: 'warning' as const };
     }
-    if (queue.counts.active > 0) return { label: '运行中', type: 'info' as const };
-    return { label: '正常', type: 'success' as const };
+    if (queue.counts.active > 0)
+        return { label: t('home.queues.statusRunning'), type: 'info' as const };
+    return { label: t('home.queues.statusHealthy'), type: 'success' as const };
 }
 
 async function refresh() {
@@ -62,13 +66,13 @@ async function refresh() {
         const response = await getQueueStats();
         if (id !== requestId) return;
         if (response.code !== 200) {
-            error.value = response.message || '队列状态加载失败';
+            error.value = resolveBackendMessage(response, t('home.queues.loadFailed'));
             return;
         }
         stats.value = response.data;
     } catch (failure) {
         if (id !== requestId) return;
-        error.value = requestErrorMessage(failure, '队列状态加载失败');
+        error.value = requestErrorMessage(failure, t('home.queues.loadFailed'));
     } finally {
         if (id === requestId) loading.value = false;
     }
@@ -98,7 +102,7 @@ defineExpose({
 </script>
 
 <template>
-    <section aria-label="队列状态">
+    <section :aria-label="t('home.queues.regionLabel')">
         <div class="queue-summary-grid">
             <Card
                 title="WebSocket"
@@ -112,22 +116,28 @@ defineExpose({
                             socketConnected ? 'success' : socketReconnecting ? 'warning' : 'error'
                         "
                     >
-                        {{ socketConnected ? '已连接' : socketReconnecting ? '重连中' : '已断开' }}
+                        {{
+                            socketConnected
+                                ? t('home.queues.wsConnected')
+                                : socketReconnecting
+                                  ? t('home.queues.wsReconnecting')
+                                  : t('home.queues.wsDisconnected')
+                        }}
                     </n-tag>
                     <div class="summary-value">
                         {{
                             socketReconnectAttempt
-                                ? `第 ${socketReconnectAttempt} 次重连`
-                                : '实时更新中'
+                                ? t('home.queues.wsAttempt', { attempt: socketReconnectAttempt })
+                                : t('home.queues.wsRealtime')
                         }}
                     </div>
                     <div class="summary-hint">
-                        {{ socketLastError || '断线后会自动重新连接' }}
+                        {{ socketLastError || t('home.queues.wsAutoReconnect') }}
                     </div>
                 </div>
             </Card>
             <Card
-                title="等待任务"
+                :title="t('home.queues.waitingTasks')"
                 :icon="Clock3"
                 class="ui-stagger-item"
                 :style="{ '--stagger-index': 1 }"
@@ -139,7 +149,7 @@ defineExpose({
                 </div>
             </Card>
             <Card
-                title="运行任务"
+                :title="t('home.queues.activeTasks')"
                 :icon="CircleCheck"
                 class="ui-stagger-item"
                 :style="{ '--stagger-index': 2 }"
@@ -151,7 +161,7 @@ defineExpose({
                 </div>
             </Card>
             <Card
-                title="失败任务"
+                :title="t('home.queues.failedTasks')"
                 :icon="TriangleAlert"
                 class="ui-stagger-item"
                 :style="{ '--stagger-index': 3 }"
@@ -173,19 +183,21 @@ defineExpose({
         <n-alert v-if="error" type="error" class="queue-error">
             {{ error }}
             <div class="queue-error-actions">
-                <n-button :disabled="loading" @click="refresh">重试</n-button>
+                <n-button :disabled="loading" @click="refresh">{{
+                    t('common.actions.retry')
+                }}</n-button>
             </div>
         </n-alert>
 
         <div v-if="loading && !stats" class="loading-block" role="status">
             <n-spin size="small" />
-            <span>正在加载队列状态...</span>
+            <span>{{ t('home.queues.loading') }}</span>
         </div>
 
         <n-empty
             v-else-if="stats && !stats.queues.length"
             class="queue-empty"
-            description="暂无任务队列"
+            :description="t('home.queues.empty')"
         />
 
         <div v-else-if="stats" class="queue-grid">
@@ -204,19 +216,19 @@ defineExpose({
                 <div class="queue-card-body">
                     <div class="queue-metrics">
                         <div class="metric">
-                            <span>并发</span>
+                            <span>{{ t('home.queues.concurrency') }}</span>
                             <strong :class="{ 'is-zero': queue.concurrency === 0 }">{{
                                 queue.concurrency
                             }}</strong>
                         </div>
                         <div class="metric">
-                            <span>等待</span>
+                            <span>{{ t('home.queues.waiting') }}</span>
                             <strong :class="{ 'is-zero': pendingCount(queue) === 0 }">{{
                                 pendingCount(queue)
                             }}</strong>
                         </div>
                         <div class="metric">
-                            <span>运行</span>
+                            <span>{{ t('home.queues.active') }}</span>
                             <strong
                                 :class="{
                                     'is-zero': queue.counts.active === 0,
@@ -227,31 +239,31 @@ defineExpose({
                             </strong>
                         </div>
                         <div class="metric">
-                            <span>延迟</span>
+                            <span>{{ t('home.queues.delayed') }}</span>
                             <strong :class="{ 'is-zero': queue.counts.delayed === 0 }">{{
                                 queue.counts.delayed
                             }}</strong>
                         </div>
                         <div class="metric">
-                            <span>等待依赖</span>
+                            <span>{{ t('home.queues.waitingChildren') }}</span>
                             <strong :class="{ 'is-zero': queue.counts.waitingChildren === 0 }">{{
                                 queue.counts.waitingChildren
                             }}</strong>
                         </div>
                         <div class="metric">
-                            <span>优先等待</span>
+                            <span>{{ t('home.queues.prioritized') }}</span>
                             <strong :class="{ 'is-zero': queue.counts.prioritized === 0 }">{{
                                 queue.counts.prioritized
                             }}</strong>
                         </div>
                         <div class="metric">
-                            <span>已挂起</span>
+                            <span>{{ t('home.queues.paused') }}</span>
                             <strong :class="{ 'is-zero': queue.counts.paused === 0 }">{{
                                 queue.counts.paused
                             }}</strong>
                         </div>
                         <div class="metric">
-                            <span>失败</span>
+                            <span>{{ t('home.queues.failed') }}</span>
                             <strong
                                 :class="{
                                     'is-zero': queue.counts.failed === 0,
@@ -262,7 +274,7 @@ defineExpose({
                             </strong>
                         </div>
                         <div class="metric">
-                            <span>完成</span>
+                            <span>{{ t('home.queues.completed') }}</span>
                             <strong :class="{ 'is-zero': queue.counts.completed === 0 }">{{
                                 queue.counts.completed
                             }}</strong>

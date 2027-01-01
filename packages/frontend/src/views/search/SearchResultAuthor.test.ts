@@ -4,6 +4,7 @@ import { renderToString } from 'vue/server-renderer';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { setup as setupCssSsr } from '@css-render/vue3-ssr';
 import type { ArticleSearchHit } from '@/api/search';
+import { i18n } from '@/i18n';
 import SearchResultAuthor from './SearchResultAuthor.vue';
 
 const hit: ArticleSearchHit = {
@@ -35,6 +36,7 @@ function renderHit(value: ArticleSearchHit) {
     });
     const app = createSSRApp({ render: () => h(SearchResultAuthor, { hit: value }) });
     app.use(router);
+    app.use(i18n);
     setupCssSsr(app);
     return renderToString(app);
 }

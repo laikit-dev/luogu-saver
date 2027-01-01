@@ -95,6 +95,10 @@ const NAV_ITEM_LABEL_KEYS: Record<string, string> = {
     plaza: 'nav.sidebar.plaza',
     judgement: 'nav.sidebar.judgement',
     statistic: 'nav.sidebar.statistic',
+    benben: 'nav.sidebar.benben',
+    paintboard: 'nav.sidebar.paintboard',
+    'paintboard/view': 'nav.sidebar.paintboardView',
+    'paintboard/token': 'nav.sidebar.paintboardToken',
     'solution-formatter': 'nav.sidebar.solutionFixer'
 };
 
@@ -113,11 +117,13 @@ const { isEntryVisible, hasUnreadRelease, hasUnreadAreaEntry } = useWhatsNew();
 const hasThemeUpdates = computed(() => hasUnreadAreaEntry('theme'));
 const hasSettingsUpdates = computed(() => hasUnreadAreaEntry('settings'));
 
-const quickThemeModes: Array<{ value: UiThemeMode; label: string; icon: typeof Sun }> = [
-    { value: 'auto', label: '自动', icon: Monitor },
-    { value: 'light', label: '浅色', icon: Sun },
-    { value: 'dark', label: '深色', icon: Moon }
-];
+const quickThemeModes = computed<Array<{ value: UiThemeMode; label: string; icon: typeof Sun }>>(
+    () => [
+        { value: 'auto', label: t('nav.account.modeAuto'), icon: Monitor },
+        { value: 'light', label: t('nav.account.modeLight'), icon: Sun },
+        { value: 'dark', label: t('nav.account.modeDark'), icon: Moon }
+    ]
+);
 
 const openSubmenus = reactive<Record<string, boolean>>({});
 const openBranchPopovers = reactive<Record<string, boolean>>({});
@@ -126,7 +132,9 @@ const avatarLoadFailed = ref(false);
 
 const registeredUser = computed(() => currentAuth.value?.registeredUser ?? null);
 const accountDisplayName = computed(
-    () => registeredUser.value?.name || (currentAuth.value ? `用户 ${currentAuth.value.uid}` : '')
+    () =>
+        registeredUser.value?.name ||
+        (currentAuth.value ? t('nav.account.userFallback', { uid: currentAuth.value.uid }) : '')
 );
 const accountInitial = computed(() => {
     const name = accountDisplayName.value.trim();
@@ -174,10 +182,10 @@ function toggleSubmenu(key: string) {
 
 function openPaintboardDialog() {
     dialog.info({
-        title: '冬日绘板',
+        title: t('nav.paintboardDialog.title'),
         content: () =>
             h('span', [
-                '活动尚未开始，',
+                t('nav.paintboardDialog.prefix'),
                 h(
                     'a',
                     {
@@ -186,12 +194,12 @@ function openPaintboardDialog() {
                         rel: 'noopener noreferrer',
                         style: { color: 'var(--ui-link-color)' }
                     },
-                    '有关公告'
+                    t('nav.paintboardDialog.linkText')
                 ),
-                '请点击前往查看，敬请期待。'
+                t('nav.paintboardDialog.suffix')
             ]),
-        positiveText: '查看公告',
-        negativeText: '取消',
+        positiveText: t('nav.paintboardDialog.viewAnnouncement'),
+        negativeText: t('common.actions.cancel'),
         onPositiveClick: () => {
             window.open(PAINTBOARD_ANNOUNCEMENT_URL, '_blank', 'noopener,noreferrer');
         }
@@ -249,15 +257,15 @@ async function handleSyncProfile() {
     try {
         const res = await refreshUserProfile(luoguUid);
         if (res.code !== 200 || !res.data?.taskId) {
-            throw new Error(resolveBackendMessage(res, '个人主页同步提交失败'));
+            throw new Error(resolveBackendMessage(res, t('nav.account.syncFailed')));
         }
         setPendingProfileSyncTask(Number(luoguUid), res.data.taskId);
         accountPopoverOpen.value = false;
         emit('navigate');
-        message.success('已提交个人主页同步任务');
+        message.success(t('nav.account.syncSubmitted'));
         await router.push(`/user/${luoguUid}`);
     } catch (error) {
-        message.error(requestErrorMessage(error, '个人主页同步提交失败'));
+        message.error(requestErrorMessage(error, t('nav.account.syncFailed')));
     } finally {
         syncingProfile.value = false;
     }
@@ -266,10 +274,10 @@ async function handleSyncProfile() {
 function handleLogoutClick() {
     accountPopoverOpen.value = false;
     dialog.warning({
-        title: '退出当前账号？',
-        content: '退出后会清除本地保存的登录状态，需要重新通过 CP OAuth 登录。',
-        positiveText: '退出登录',
-        negativeText: '取消',
+        title: t('nav.account.logoutTitle'),
+        content: t('nav.account.logoutContent'),
+        positiveText: t('nav.account.logout'),
+        negativeText: t('common.actions.cancel'),
         positiveButtonProps: { type: 'error' },
         onPositiveClick: async () => {
             try {
@@ -278,7 +286,7 @@ function handleLogoutClick() {
                 // Always clear local token even if server revocation fails.
             }
             clearAuthToken();
-            message.success('已退出登录');
+            message.success(t('nav.account.logoutSuccess'));
         }
     });
 }
@@ -295,7 +303,7 @@ function handleLogoutClick() {
                 v-if="sidebarLogoNavEnabled"
                 to="/"
                 class="brand-lockup brand-link"
-                aria-label="返回首页"
+                :aria-label="t('nav.sidebar.backHome')"
                 @click="emit('navigate')"
             >
                 <n-icon class="brand-logo" :component="LuoguLogo" />
@@ -324,7 +332,7 @@ function handleLogoutClick() {
                 v-if="mode === 'mobile'"
                 type="button"
                 class="header-icon-btn mobile-close-btn"
-                aria-label="关闭导航菜单"
+                :aria-label="t('nav.mobile.closeMenu')"
                 @click="emit('close-mobile')"
             >
                 <n-icon :size="20" :component="X" />
@@ -349,7 +357,7 @@ function handleLogoutClick() {
         </div>
 
         <!-- Scrollable Primary Navigation -->
-        <nav class="sidebar-nav" aria-label="主导航">
+        <nav class="sidebar-nav" :aria-label="t('nav.sidebar.primaryNav')">
             <div
                 v-for="(group, groupIndex) in PRIMARY_NAV_GROUPS"
                 :key="group.key"
@@ -530,7 +538,9 @@ function handleLogoutClick() {
                                     class="nav-link"
                                     :aria-label="
                                         collapsed
-                                            ? `${getNavItemLabel(item.key, item.label)}（站外链接）`
+                                            ? t('nav.sidebar.externalLinkLabel', {
+                                                  label: getNavItemLabel(item.key, item.label)
+                                              })
                                             : undefined
                                     "
                                     @click="handleExternalClick()"
@@ -547,7 +557,11 @@ function handleLogoutClick() {
                                     />
                                 </a>
                             </template>
-                            {{ getNavItemLabel(item.key, item.label) }}（站外）
+                            {{
+                                t('nav.sidebar.externalTag', {
+                                    label: getNavItemLabel(item.key, item.label)
+                                })
+                            }}
                         </n-tooltip>
 
                         <!-- Internal Route Leaf -->
@@ -598,7 +612,11 @@ function handleLogoutClick() {
                         type="button"
                         class="utility-btn whats-new-btn"
                         :class="{ 'is-collapsed': collapsed }"
-                        :aria-label="hasUnreadRelease ? '更新速览（有新功能）' : '更新速览'"
+                        :aria-label="
+                            hasUnreadRelease
+                                ? t('nav.sidebar.whatsNewHasNew')
+                                : t('nav.sidebar.whatsNewShort')
+                        "
                         @click="handleOpenWhatsNew"
                     >
                         <n-icon
@@ -616,7 +634,11 @@ function handleLogoutClick() {
                         ></span>
                     </button>
                 </template>
-                {{ hasUnreadRelease ? '更新速览（有新功能）' : '更新速览' }}
+                {{
+                    hasUnreadRelease
+                        ? t('nav.sidebar.whatsNewHasNew')
+                        : t('nav.sidebar.whatsNewShort')
+                }}
             </n-tooltip>
 
             <div
@@ -634,8 +656,10 @@ function handleLogoutClick() {
                             class="utility-btn"
                             :aria-label="
                                 unreadNotificationCount > 0
-                                    ? `站内通知（${unreadNotificationCount} 条未读）`
-                                    : '站内通知'
+                                    ? t('nav.sidebar.notificationsUnread', {
+                                          count: unreadNotificationCount
+                                      })
+                                    : t('nav.sidebar.notificationsLabel')
                             "
                             @click="handleOpenNotifications"
                         >
@@ -669,8 +693,10 @@ function handleLogoutClick() {
                     </template>
                     {{
                         unreadNotificationCount > 0
-                            ? `站内通知（${unreadNotificationCount} 未读）`
-                            : '站内通知'
+                            ? t('nav.sidebar.notificationsUnreadShort', {
+                                  count: unreadNotificationCount
+                              })
+                            : t('nav.sidebar.notificationsLabel')
                     }}
                 </n-tooltip>
 
@@ -679,7 +705,11 @@ function handleLogoutClick() {
                         <button
                             type="button"
                             class="utility-btn"
-                            :aria-label="hasThemeUpdates ? '主题编辑器（有新特性）' : '主题编辑器'"
+                            :aria-label="
+                                hasThemeUpdates
+                                    ? t('nav.sidebar.themeEditorHasNew')
+                                    : t('nav.sidebar.themeEditor')
+                            "
                             @click="handleOpenTheme"
                         >
                             <n-icon
@@ -697,7 +727,11 @@ function handleLogoutClick() {
                             ></span>
                         </button>
                     </template>
-                    {{ hasThemeUpdates ? '主题编辑器（有新特性）' : '主题编辑器' }}
+                    {{
+                        hasThemeUpdates
+                            ? t('nav.sidebar.themeEditorHasNew')
+                            : t('nav.sidebar.themeEditor')
+                    }}
                 </n-tooltip>
 
                 <n-tooltip placement="right" :disabled="!collapsed">
@@ -709,8 +743,8 @@ function handleLogoutClick() {
                             :aria-label="
                                 collapsed
                                     ? hasSettingsUpdates
-                                        ? '设置（有新特性）'
-                                        : '设置'
+                                        ? t('nav.sidebar.settingsHasNew')
+                                        : t('nav.sidebar.settings')
                                     : undefined
                             "
                             :aria-current="activeKey === 'settings' ? 'page' : undefined"
@@ -731,7 +765,11 @@ function handleLogoutClick() {
                             ></span>
                         </router-link>
                     </template>
-                    {{ hasSettingsUpdates ? '设置（有新特性）' : '设置' }}
+                    {{
+                        hasSettingsUpdates
+                            ? t('nav.sidebar.settingsHasNew')
+                            : t('nav.sidebar.settings')
+                    }}
                 </n-tooltip>
 
                 <n-tooltip placement="right" :disabled="!collapsed">
@@ -740,7 +778,7 @@ function handleLogoutClick() {
                             to="/about"
                             class="utility-btn"
                             :class="{ 'is-active': activeKey === 'about' }"
-                            :aria-label="collapsed ? '关于' : undefined"
+                            :aria-label="collapsed ? t('nav.sidebar.about') : undefined"
                             :aria-current="activeKey === 'about' ? 'page' : undefined"
                             @click="emit('navigate')"
                         >
@@ -754,7 +792,7 @@ function handleLogoutClick() {
                             }}</span>
                         </router-link>
                     </template>
-                    关于
+                    {{ t('nav.sidebar.about') }}
                 </n-tooltip>
             </div>
 
@@ -766,14 +804,14 @@ function handleLogoutClick() {
                         <button
                             type="button"
                             class="account-login-btn"
-                            :aria-label="collapsed ? '使用 CP OAuth 登录' : undefined"
+                            :aria-label="collapsed ? t('nav.account.loginAria') : undefined"
                             @click="handleLogin"
                         >
                             <n-icon :size="17" :component="LogIn" />
-                            <span v-if="!collapsed">CP OAuth 登录</span>
+                            <span v-if="!collapsed">{{ t('nav.account.login') }}</span>
                         </button>
                     </template>
-                    使用 CP OAuth 登录
+                    {{ t('nav.account.loginAria') }}
                 </n-tooltip>
 
                 <!-- Auth Expired / Failed -->
@@ -784,8 +822,8 @@ function handleLogoutClick() {
                             class="account-card is-warning"
                             :aria-label="
                                 currentAuthState === 'expired'
-                                    ? '登录已失效，前往设置重新登录'
-                                    : '账号信息加载失败，前往设置处理'
+                                    ? t('nav.account.expiredAria')
+                                    : t('nav.account.loadFailedAria')
                             "
                             @click="emit('navigate')"
                         >
@@ -796,16 +834,18 @@ function handleLogoutClick() {
                                 <span class="account-name">
                                     {{
                                         currentAuthState === 'expired'
-                                            ? '登录已失效'
-                                            : '账号加载失败'
+                                            ? t('nav.account.expired')
+                                            : t('nav.account.loadFailed')
                                     }}
                                 </span>
-                                <span class="account-sub">前往设置处理</span>
+                                <span class="account-sub">{{ t('nav.account.goSettings') }}</span>
                             </span>
                         </router-link>
                     </template>
                     {{
-                        currentAuthState === 'expired' ? '登录已失效，前往重新登录' : '账号加载失败'
+                        currentAuthState === 'expired'
+                            ? t('nav.account.expiredTooltip')
+                            : t('nav.account.loadFailed')
                     }}
                 </n-tooltip>
 
@@ -830,7 +870,9 @@ function handleLogoutClick() {
                                     <button
                                         type="button"
                                         class="account-card"
-                                        :aria-label="collapsed ? accountDisplayName : '账号菜单'"
+                                        :aria-label="
+                                            collapsed ? accountDisplayName : t('nav.account.menu')
+                                        "
                                         :aria-expanded="accountPopoverOpen"
                                     >
                                         <span class="account-avatar">
@@ -851,7 +893,7 @@ function handleLogoutClick() {
                                                 {{
                                                     registeredUser?.luoguUid
                                                         ? `UID ${registeredUser.luoguUid}`
-                                                        : '已登录'
+                                                        : t('nav.account.loggedIn')
                                                 }}
                                             </span>
                                         </span>
@@ -872,7 +914,7 @@ function handleLogoutClick() {
                         <div class="account-popover-header">
                             <div class="account-popover-name">{{ accountDisplayName }}</div>
                             <div v-if="registeredUser?.luoguUid" class="account-popover-uid">
-                                洛谷 UID {{ registeredUser.luoguUid }}
+                                {{ t('nav.account.luoguUid', { uid: registeredUser.luoguUid }) }}
                             </div>
                         </div>
 
@@ -880,7 +922,7 @@ function handleLogoutClick() {
                             v-if="uiThemeMode"
                             class="account-theme-switcher"
                             role="radiogroup"
-                            aria-label="配色模式"
+                            :aria-label="t('nav.account.colorMode')"
                         >
                             <button
                                 v-for="option in quickThemeModes"
@@ -906,7 +948,7 @@ function handleLogoutClick() {
                             @click="handleAccountNavigate"
                         >
                             <n-icon :size="16" :component="User" class="nav-icon" />
-                            <span>我的主页</span>
+                            <span>{{ t('nav.account.myProfile') }}</span>
                         </router-link>
 
                         <button
@@ -916,7 +958,7 @@ function handleLogoutClick() {
                             @click="handleOpenBookmarks"
                         >
                             <n-icon :size="16" :component="Bookmark" class="nav-icon" />
-                            <span>我的段落收藏</span>
+                            <span>{{ t('nav.account.myBookmarks') }}</span>
                         </button>
 
                         <button
@@ -933,7 +975,11 @@ function handleLogoutClick() {
                                 class="nav-icon"
                                 :class="{ 'is-spinning': syncingProfile }"
                             />
-                            <span>{{ syncingProfile ? '正在同步个人主页…' : '同步个人主页' }}</span>
+                            <span>{{
+                                syncingProfile
+                                    ? t('nav.account.syncingProfile')
+                                    : t('nav.account.syncProfile')
+                            }}</span>
                         </button>
 
                         <router-link
@@ -958,7 +1004,7 @@ function handleLogoutClick() {
                             @click="handleLogoutClick"
                         >
                             <n-icon :size="16" :component="LogOut" class="nav-icon" />
-                            <span>退出登录</span>
+                            <span>{{ t('nav.account.logout') }}</span>
                         </button>
                     </div>
                 </n-popover>
@@ -969,7 +1015,7 @@ function handleLogoutClick() {
                         <n-spin :size="14" />
                     </span>
                     <span v-if="!collapsed" class="account-meta">
-                        <span class="account-name">正在确认身份…</span>
+                        <span class="account-name">{{ t('nav.account.checking') }}</span>
                     </span>
                 </div>
             </div>

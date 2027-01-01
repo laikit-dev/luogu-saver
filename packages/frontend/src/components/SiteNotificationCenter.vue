@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NCard, NModal } from 'naive-ui';
 import {
     getCurrentNotifications,
@@ -12,6 +13,7 @@ import { NOTIFICATION_READ_STORAGE_KEY } from '@/utils/constants';
 import { sanitizeRichHtml } from '@/utils/html-sanitizer';
 type LocalReadState = Record<string, string>;
 
+const { t } = useI18n();
 const notifications = ref<CurrentNotificationsResponse>({ banners: [], popups: [] });
 const localReadState = ref<LocalReadState>(readLocalState());
 const sanitizedHtmlCache = new Map<string, string>();
@@ -286,7 +288,7 @@ onBeforeUnmount(() => {
                             :disabled="activePopupIndex === 0"
                             @click="showPreviousPopup"
                         >
-                            上一条
+                            {{ t('common.notifications.prev') }}
                         </n-button>
                         <span class="popup-index">{{ popupPositionText }}</span>
                         <n-button
@@ -294,11 +296,11 @@ onBeforeUnmount(() => {
                             :disabled="activePopupIndex >= visiblePopups.length - 1"
                             @click="showNextPopup"
                         >
-                            下一条
+                            {{ t('common.notifications.next') }}
                         </n-button>
                     </div>
                     <n-button type="primary" @click="dismissNotification(visiblePopup)">
-                        知道了
+                        {{ t('common.notifications.gotIt') }}
                     </n-button>
                 </div>
             </template>

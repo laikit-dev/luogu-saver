@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NIcon } from 'naive-ui';
 import { Sparkles, X } from 'lucide-vue-next';
 import { useWhatsNew } from '@/composables/useWhatsNew.ts';
@@ -19,6 +20,7 @@ const emit = defineEmits<{
     'update:visible': [visible: boolean];
 }>();
 
+const { t } = useI18n();
 const { release, canShowCornerPill, dismissCornerPill, markReleaseSeen, syncStoredState } =
     useWhatsNew();
 const show = ref(false);
@@ -88,7 +90,7 @@ onUnmounted(() => {
 <template>
     <div class="whats-new-prompt-region" aria-live="polite" aria-atomic="true">
         <Transition name="ui-float-up">
-            <aside v-if="show" class="whats-new-pill" aria-label="近期新功能提示">
+            <aside v-if="show" class="whats-new-pill" :aria-label="t('common.whatsNew.pillAria')">
                 <n-icon :size="15" :component="Sparkles" class="pill-icon" />
                 <span class="pill-text">{{ release.cornerSummary }}</span>
                 <n-button
@@ -98,12 +100,12 @@ onUnmounted(() => {
                     class="pill-action-btn"
                     @click="handleOpen"
                 >
-                    看看
+                    {{ t('common.whatsNew.pillAction') }}
                 </n-button>
                 <button
                     type="button"
                     class="pill-dismiss-btn"
-                    aria-label="忽略此次更新提示"
+                    :aria-label="t('common.whatsNew.pillDismissAria')"
                     @click="handleDismiss"
                 >
                     <n-icon :size="14" :component="X" />

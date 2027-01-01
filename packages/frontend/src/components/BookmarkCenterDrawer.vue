@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import {
     NButton,
@@ -33,6 +34,7 @@ const drawerShow = computed({
     }
 });
 
+const { t } = useI18n();
 const uiTheme = inject(uiThemeKey);
 const router = useRouter();
 const dialog = useDialog();
@@ -64,7 +66,12 @@ const totalCount = computed(() =>
 
 function getGroupTitle(group: ContentBookmarkGroup): string {
     if (group.contentTitle) return group.contentTitle;
-    return group.type === 'article' ? `文章 ${group.contentId}` : `剪贴板 ${group.contentId}`;
+    return t(
+        group.type === 'article'
+            ? 'common.bookmarks.articleFallback'
+            : 'common.bookmarks.pasteFallback',
+        { id: group.contentId }
+    );
 }
 
 const filteredGroups = computed(() => {
@@ -97,22 +104,22 @@ async function navigateToBookmark(group: ContentBookmarkGroup, headingId: string
 function handleDeleteBookmark(type: BookmarkContentType, contentId: string, bookmarkId: string) {
     deleteContentBookmark(type, contentId, bookmarkId);
     reloadGroups();
-    message.success('已删除该段落收藏');
+    message.success(t('common.bookmarks.deleted'));
 }
 
 function handleClearAll() {
     if (totalCount.value === 0) return;
     dialog.warning({
-        title: '清空全部段落收藏？',
-        content: `这会删除全部 ${totalCount.value} 条段落收藏，且无法恢复。`,
-        positiveText: '清空',
-        negativeText: '取消',
+        title: t('common.bookmarks.clearTitle'),
+        content: t('common.bookmarks.clearContent', { count: totalCount.value }),
+        positiveText: t('common.bookmarks.clearBtn'),
+        negativeText: t('common.actions.cancel'),
         positiveButtonProps: { type: 'error' },
         onPositiveClick: () => {
             clearAllContentBookmarks();
             reloadGroups();
             searchQuery.value = '';
-            message.success('已清空全部段落收藏');
+            message.success(t('common.bookmarks.cleared'));
         }
     });
 }
@@ -132,7 +139,7 @@ function handleClearAll() {
         }"
     >
         <n-drawer-content
-            title="我的段落收藏"
+            :title="t('common.bookmarks.title')"
             closable
             :style="{ '--n-color': uiTheme?.cardColor }"
         >
@@ -141,8 +148,8 @@ function handleClearAll() {
                     v-if="groups.length > 0"
                     v-model:value="searchQuery"
                     clearable
-                    aria-label="筛选段落收藏"
-                    placeholder="筛选文章、标题或收藏名…"
+                    :aria-label="t('common.bookmarks.filterAria')"
+                    :placeholder="t('common.bookmarks.filterPlaceholder')"
                 >
                     <template #prefix>
                         <n-icon :component="Search" />
@@ -152,14 +159,14 @@ function handleClearAll() {
                 <n-empty
                     v-if="groups.length === 0"
                     class="bookmark-empty"
-                    description="暂无段落收藏"
+                    :description="t('common.bookmarks.empty')"
                 >
                     <template #icon>
                         <n-icon :component="Bookmark" />
                     </template>
                     <template #extra>
                         <span class="empty-hint">
-                            在任意文章或剪贴板的章节标题左侧点击星标，即可快速收藏到此处。
+                            {{ t('common.bookmarks.emptyHint') }}
                         </span>
                     </template>
                 </n-empty>
@@ -167,7 +174,7 @@ function handleClearAll() {
                 <n-empty
                     v-else-if="filteredGroups.length === 0"
                     class="bookmark-empty"
-                    description="没有匹配的段落收藏"
+                    :description="t('common.bookmarks.noMatch')"
                 />
 
                 <div v-else class="bookmark-group-list">
@@ -182,7 +189,13 @@ function handleClearAll() {
                                 :type="group.type === 'article' ? 'info' : 'success'"
                                 :bordered="false"
                             >
-                                {{ group.type === 'article' ? '文章' : '剪贴板' }}
+                                {{
+                                    t(
+                                        group.type === 'article'
+                                            ? 'common.bookmarks.articleType'
+                                            : 'common.bookmarks.pasteType'
+                                    )
+                                }}
                             </n-tag>
                             <router-link
                                 :to="`/${group.type}/${group.contentId}`"
@@ -217,7 +230,7 @@ function handleClearAll() {
                                     <n-button
                                         text
                                         size="tiny"
-                                        aria-label="跳转到该段落"
+                                        :aria-label="t('common.bookmarks.jumpAria')"
                                         @click="navigateToBookmark(group, bookmark.headingId)"
                                     >
                                         <template #icon>
@@ -228,7 +241,7 @@ function handleClearAll() {
                                         text
                                         size="tiny"
                                         type="error"
-                                        aria-label="删除段落收藏"
+                                        :aria-label="t('common.bookmarks.deleteAria')"
                                         @click="
                                             handleDeleteBookmark(
                                                 group.type,
@@ -250,9 +263,11 @@ function handleClearAll() {
 
             <template v-if="totalCount > 0" #footer>
                 <div class="bookmark-drawer-footer">
-                    <span class="footer-count">共 {{ totalCount }} 条收藏</span>
+                    <span class="footer-count">{{
+                        t('common.bookmarks.totalCount', { count: totalCount })
+                    }}</span>
                     <n-button size="small" secondary type="error" @click="handleClearAll">
-                        清空全部
+                        {{ t('common.bookmarks.clearAll') }}
                     </n-button>
                 </div>
             </template>

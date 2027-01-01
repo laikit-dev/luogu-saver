@@ -1,5 +1,7 @@
+import { watch } from 'vue';
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { initNavigationHistory } from '@/utils/navigation-history.ts';
+import { i18n } from '@/i18n';
 const routes: RouteRecordRaw[] = [
     {
         path: '/',
@@ -34,8 +36,43 @@ const router = createRouter({
     routes
 });
 
-const DEFAULT_TITLE = '洛谷保存站';
 const CANONICAL_ORIGIN = 'https://www.luogu.me';
+
+const ROUTE_TITLE_KEYS: Record<string, string> = {
+    home: 'nav.routeTitles.home',
+    about: 'nav.routeTitles.about',
+    admin: 'nav.routeTitles.admin',
+    'admin-review': 'nav.routeTitles.adminReview',
+    'admin-site': 'nav.routeTitles.adminSite',
+    'admin-users': 'nav.routeTitles.adminUsers',
+    'admin-ops': 'nav.routeTitles.adminOps',
+    'article-detail': 'nav.routeTitles.article',
+    'auth-callback': 'nav.routeTitles.authCallback',
+    judgement: 'nav.routeTitles.judgement',
+    privacy: 'nav.routeTitles.privacy',
+    disclaimer: 'nav.routeTitles.disclaimer',
+    deletion: 'nav.routeTitles.deletion',
+    'paste-detail': 'nav.routeTitles.paste',
+    plaza: 'nav.routeTitles.plaza',
+    search: 'nav.routeTitles.search',
+    settings: 'nav.routeTitles.settings',
+    statistic: 'nav.routeTitles.statistic',
+    'user-profile': 'nav.routeTitles.userProfile',
+    'workflow-tracker': 'nav.routeTitles.workflowTracker',
+    'not-found': 'nav.routeTitles.notFound'
+};
+
+function syncDocumentTitle(routeName: unknown, metaTitle: unknown): void {
+    if (typeof document === 'undefined') return;
+    const siteName = String(i18n.global.t('common.siteName'));
+    const titleKey = typeof routeName === 'string' ? ROUTE_TITLE_KEYS[routeName] : undefined;
+    const pageTitle = titleKey
+        ? String(i18n.global.t(titleKey))
+        : typeof metaTitle === 'string'
+          ? metaTitle
+          : '';
+    document.title = pageTitle ? `${pageTitle} - ${siteName}` : siteName;
+}
 
 function syncCanonicalLink(path: string): void {
     if (typeof document === 'undefined') return;
@@ -51,10 +88,20 @@ function syncCanonicalLink(path: string): void {
 
 router.afterEach((to, from) => {
     if (to.path !== from.path || from.matched.length === 0) {
-        document.title = to.meta.title ? `${to.meta.title} - ${DEFAULT_TITLE}` : DEFAULT_TITLE;
+        syncDocumentTitle(to.name, to.meta.title);
         syncCanonicalLink(to.path);
     }
 });
+
+watch(
+    () => i18n.global.locale.value,
+    () => {
+        const current = router.currentRoute.value;
+        if (current.matched.length > 0) {
+            syncDocumentTitle(current.name, current.meta.title);
+        }
+    }
+);
 initNavigationHistory(router);
 
 export default router;

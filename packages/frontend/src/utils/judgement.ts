@@ -1,5 +1,6 @@
 import type { JudgementItem } from '@/api/judgement.ts';
 import { isSuspendedUsername, SUSPENDED_USERNAME_LABEL } from '@/utils/user.ts';
+import { i18n } from '@/i18n';
 
 export function isJudgementSuspendedName(name: string): boolean {
     return isSuspendedUsername(name) || name.trim() === SUSPENDED_USERNAME_LABEL;
@@ -62,11 +63,13 @@ export const judgementPermissions: Readonly<Record<number, string>> = {
 
 export function getJudgementPermissionNames(value: number): string[] {
     if (!value) return [];
-    const names = Object.entries(judgementPermissions)
-        .map(([permission, name]) => ({ permission: Number(permission), name }))
-        .filter(({ permission }) => (value & permission) === permission)
-        .map(({ name }) => name);
-    return names.length > 0 ? names : [`未知权限 (${value})`];
+    const names = Object.keys(judgementPermissions)
+        .map(permission => Number(permission))
+        .filter(permission => (value & permission) === permission)
+        .map(permission => String(i18n.global.t(`judgement.permissions.${permission}`)));
+    return names.length > 0
+        ? names
+        : [String(i18n.global.t('judgement.permissions.unknown', { value }))];
 }
 
 export interface JudgementDisplayOptions {

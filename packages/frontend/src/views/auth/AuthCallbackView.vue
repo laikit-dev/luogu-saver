@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { NButton, NIcon, NSpin } from 'naive-ui';
 import { AlertCircle, ExternalLink, LogIn, RotateCcw } from 'lucide-vue-next';
@@ -11,39 +12,25 @@ const CP_OAUTH_BINDINGS_URL = 'https://www.cpoauth.com/profile?tab=bindings';
 
 const route = useRoute();
 const router = useRouter();
-const errorTitle = ref('登录失败');
+const { t } = useI18n();
+const errorTitle = ref('');
 const errorMessage = ref('');
 const showBindLuoguAction = ref(false);
 
 type CallbackErrorCopy = { title: string; message: string };
 
-const DEFAULT_CALLBACK_ERROR: CallbackErrorCopy = {
-    title: '登录失败',
-    message: '登录未能完成，请稍后重新登录。'
-};
-const UNLINKED_LUOGU_ERROR: CallbackErrorCopy = {
-    title: '尚未绑定洛谷账号',
-    message:
-        '当前 CP OAuth 账号尚未绑定洛谷账号。请先前往 CP OAuth 完成洛谷账号绑定，再返回重新登录。'
-};
-const ALREADY_BOUND_LUOGU_ERROR: CallbackErrorCopy = {
-    title: '洛谷账号已被绑定',
-    message: '该洛谷账号已绑定到其他 CP OAuth 账号，请切换对应账号或检查绑定设置。'
-};
-
-const callbackErrorMessages: Record<string, CallbackErrorCopy> = {
-    access_denied: {
-        title: '已取消授权',
-        message: '你已取消 CP OAuth 授权，未完成登录。'
-    },
-    invalid_request: {
-        title: '登录失败',
-        message: '登录回调参数无效，请重新登录。'
-    },
-    luogu_account_not_linked: UNLINKED_LUOGU_ERROR,
-    luogu_account_already_bound: ALREADY_BOUND_LUOGU_ERROR,
-    login_failed: DEFAULT_CALLBACK_ERROR
-};
+const getDefaultCallbackError = (): CallbackErrorCopy => ({
+    title: t('user.auth.callback.failedTitle'),
+    message: t('user.auth.callback.failedDesc')
+});
+const getUnlinkedLuoguError = (): CallbackErrorCopy => ({
+    title: t('user.auth.callback.unlinkedTitle'),
+    message: t('user.auth.callback.unlinkedDesc')
+});
+const getAlreadyBoundLuoguError = (): CallbackErrorCopy => ({
+    title: t('user.auth.callback.alreadyBoundTitle'),
+    message: t('user.auth.callback.alreadyBoundDesc')
+});
 
 function resolveCallbackError(error: string, rawMessage: unknown): CallbackErrorCopy {
     const message = typeof rawMessage === 'string' ? rawMessage : '';
@@ -53,17 +40,29 @@ function resolveCallbackError(error: string, rawMessage: unknown): CallbackError
         message.includes('尚未绑定洛谷账号');
     if (isUnlinkedLuogu) {
         showBindLuoguAction.value = true;
-        return UNLINKED_LUOGU_ERROR;
+        return getUnlinkedLuoguError();
     }
 
     const isAlreadyBound =
         error === 'luogu_account_already_bound' ||
         message === 'Luogu account is already bound to another CP OAuth account';
     if (isAlreadyBound) {
-        return ALREADY_BOUND_LUOGU_ERROR;
+        return getAlreadyBoundLuoguError();
     }
 
-    return callbackErrorMessages[error] ?? DEFAULT_CALLBACK_ERROR;
+    if (error === 'access_denied') {
+        return {
+            title: t('user.auth.callback.cancelledTitle'),
+            message: t('user.auth.callback.cancelledDesc')
+        };
+    }
+    if (error === 'invalid_request') {
+        return {
+            title: t('user.auth.callback.failedTitle'),
+            message: t('user.auth.callback.invalidParamsDesc')
+        };
+    }
+    return getDefaultCallbackError();
 }
 
 onMounted(async () => {
@@ -77,14 +76,16 @@ onMounted(async () => {
 
     const code = route.query.code as string | undefined;
     if (!code) {
-        errorMessage.value = '登录回调缺少登录凭据，请重新登录。';
+        errorTitle.value = t('user.auth.callback.failedTitle');
+        errorMessage.value = t('user.auth.callback.missingCodeDesc');
         return;
     }
 
     try {
         const response = await exchangeCpOAuthCode(code);
         if (response.code !== 200 || !response.data?.token) {
-            errorMessage.value = '登录凭据无效或已过期，请重新登录。';
+            errorTitle.value = t('user.auth.callback.failedTitle');
+            errorMessage.value = t('user.auth.callback.invalidCodeDesc');
             return;
         }
         setAuthToken(response.data.token);
@@ -98,7 +99,8 @@ onMounted(async () => {
             redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/'
         );
     } catch {
-        errorMessage.value = '登录未能完成，请稍后重新登录。';
+        errorTitle.value = t('user.auth.callback.failedTitle');
+        errorMessage.value = t('user.auth.callback.failedDesc');
     }
 });
 </script>
@@ -124,7 +126,7 @@ onMounted(async () => {
                         <template #icon>
                             <n-icon :component="ExternalLink" />
                         </template>
-                        前往 CP OAuth 绑定
+                        {{ t('user.auth.callback.goBindBtn') }}
                     </n-button>
                     <n-button
                         :type="showBindLuoguAction ? 'default' : 'primary'"
@@ -134,9 +136,11 @@ onMounted(async () => {
                         <template #icon>
                             <n-icon :component="RotateCcw" />
                         </template>
-                        重新登录
+                        {{ t('user.auth.callback.reloginBtn') }}
                     </n-button>
-                    <n-button secondary @click="router.replace('/')">返回首页</n-button>
+                    <n-button secondary @click="router.replace('/')">{{
+                        t('home.notFound.backHome')
+                    }}</n-button>
                 </div>
             </div>
 
@@ -144,8 +148,8 @@ onMounted(async () => {
                 <div class="auth-badge" aria-hidden="true">
                     <n-icon :component="LogIn" :size="24" />
                 </div>
-                <h1 class="auth-title">正在验证登录…</h1>
-                <p class="auth-desc">正在确认 CP OAuth 凭据并同步账号状态，请稍候。</p>
+                <h1 class="auth-title">{{ t('user.auth.callback.verifyingTitle') }}</h1>
+                <p class="auth-desc">{{ t('user.auth.callback.verifyingDesc') }}</p>
                 <div class="auth-spinner">
                     <n-spin size="medium" />
                 </div>

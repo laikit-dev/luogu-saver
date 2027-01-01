@@ -67,7 +67,6 @@ import {
     type CdnRegionPreference
 } from '@/composables/useCdnRegion.ts';
 import { uiThemeModeKey, uiThemePresetKey } from '@/styles/theme/themeKeys.ts';
-import { THEME_MODE_OPTIONS } from '@/styles/theme/defaultPreset.ts';
 
 const message = useMessage();
 const dialog = useDialog();
@@ -82,7 +81,11 @@ const localeOptions = computed(() => [
 ]);
 const uiThemePreset = inject(uiThemePresetKey)!;
 const uiThemeMode = inject(uiThemeModeKey)!;
-const themeModeOptions = [...THEME_MODE_OPTIONS];
+const themeModeOptions = computed(() => [
+    { label: t('settings.themeMode.auto'), value: 'auto' },
+    { label: t('settings.themeMode.light'), value: 'light' },
+    { label: t('settings.themeMode.dark'), value: 'dark' }
+]);
 const sidebarLogoNavEnabled = inject('sidebarLogoNavEnabled') as Ref<boolean | null>;
 const logoNavEnabled = computed({
     get: () => sidebarLogoNavEnabled.value ?? true,
@@ -104,13 +107,18 @@ const cdnProbeResult = ref<CdnProbeLatencyResult | null>(null);
 
 const cdnProbeSummary = computed(() => {
     if (!cdnProbeResult.value) return '';
-    const formatMs = (ms: number | null) => (ms === null ? '超时' : `${ms}ms`);
-    return `国内 ${formatMs(cdnProbeResult.value.cnMs)} · Vercel ${formatMs(cdnProbeResult.value.vercelMs)} · R2 ${formatMs(cdnProbeResult.value.r2Ms)}`;
+    const formatMs = (ms: number | null) =>
+        ms === null ? t('settings.connection.probeTimeout') : `${ms}ms`;
+    return t('settings.connection.probeSummary', {
+        cn: formatMs(cdnProbeResult.value.cnMs),
+        vercel: formatMs(cdnProbeResult.value.vercelMs),
+        r2: formatMs(cdnProbeResult.value.r2Ms)
+    });
 });
 
 function handleCdnRegionChange(next: CdnRegionPreference) {
     setCdnRegion(next);
-    message.info('正在切换静态资源线路…');
+    message.info(t('settings.connection.switchingCdn'));
     window.setTimeout(() => {
         window.location.reload();
     }, 150);
@@ -142,12 +150,16 @@ const trackingEnabled = computed({
     get: () => trackingAllowed.value,
     set: value => {
         trackingConsent.value = value ? 'allowed' : 'denied';
-        message.success(value ? '数据追踪已开启' : '数据追踪已关闭');
+        message.success(value ? t('settings.tracking.turnedOn') : t('settings.tracking.turnedOff'));
     }
 });
 
 const deviceId = useLocalStorage(DEVICE_ID_STORAGE_KEY, '');
-const authStatus = computed(() => (isAuthenticated.value ? '已登录' : '未登录'));
+const authStatus = computed(() =>
+    isAuthenticated.value
+        ? t('settings.account.statusLoggedIn')
+        : t('settings.account.statusLoggedOut')
+);
 const authTagType = computed(() => (isAuthenticated.value ? 'success' : 'default'));
 const registeredUser = computed(() => currentAuth.value?.registeredUser || null);
 const accountLoadFailed = computed(
@@ -165,13 +177,13 @@ async function handleLogout() {
         // Always clear local token even if server revocation fails.
     }
     clearAuthToken();
-    message.success('已退出登录');
+    message.success(t('settings.account.logoutSuccess'));
 }
 
 function resetDeviceId() {
     deviceId.value = null;
     if (trackingEnabled.value) deviceId.value = generateDeviceId();
-    message.success('设备 ID 已重置');
+    message.success(t('settings.tracking.resetSuccess'));
 }
 
 // Removes through the shared `useLocalStorage` refs so views opened later in this session do not
@@ -184,25 +196,35 @@ function removeStoredKeys(matches: (key: string) => boolean): number {
 
 function clearSaveCache() {
     const count = removeStoredKeys(key => key.startsWith(CACHE_STORAGE_KEY));
-    message.success(count ? `已清理 ${count} 项保存缓存` : '没有可清理的保存缓存');
+    message.success(
+        count ? t('settings.localData.cacheCleared', { count }) : t('settings.localData.noCache')
+    );
 }
 
 function clearContentBookmarks() {
     dialog.warning({
-        title: '删除全部段落收藏？',
-        content: '这会删除所有文章和剪贴板内容的段落收藏，且无法恢复。',
-        positiveText: '删除',
-        negativeText: '取消',
+        title: t('settings.localData.bookmarksDialogTitle'),
+        content: t('settings.localData.bookmarksDialogContent'),
+        positiveText: t('common.actions.delete'),
+        negativeText: t('common.actions.cancel'),
         onPositiveClick: () => {
             const count = removeStoredKeys(key => key.startsWith(CONTENT_BOOKMARK_STORAGE_PREFIX));
-            message.success(count ? `已删除 ${count} 项段落收藏数据` : '没有可删除的段落收藏');
+            message.success(
+                count
+                    ? t('settings.localData.bookmarksCleared', { count })
+                    : t('settings.localData.noBookmarks')
+            );
         }
     });
 }
 
 function clearJudgementDisplayOptions() {
     const count = removeStoredKeys(key => key === JUDGEMENT_DISPLAY_OPTIONS_STORAGE_KEY);
-    message.success(count ? '已删除陶片放逐内容显示偏好' : '没有可删除的陶片放逐内容显示偏好');
+    message.success(
+        count
+            ? t('settings.localData.judgementPrefCleared')
+            : t('settings.localData.noJudgementPref')
+    );
 }
 
 async function copyText(text: string, successText: string) {
@@ -210,7 +232,7 @@ async function copyText(text: string, successText: string) {
         await navigator.clipboard.writeText(text);
         message.success(successText);
     } catch {
-        message.error('复制失败');
+        message.error(t('settings.tracking.copyFailed'));
     }
 }
 
@@ -222,32 +244,38 @@ onMounted(() => {
 
 <template>
     <div class="settings-page">
-        <CardTitle title="设置" :icon="Settings" />
+        <CardTitle :title="t('settings.title')" :icon="Settings" />
 
         <div class="settings-grid">
-            <Card title="账号" :icon="KeyRound" class="settings-card">
+            <Card :title="t('settings.account.title')" :icon="KeyRound" class="settings-card">
                 <n-space vertical size="large">
                     <template v-if="!isAuthenticated">
-                        <div class="account-meta">使用 CP OAuth 登录，并绑定你的洛谷账号。</div>
+                        <div class="account-meta">{{ t('settings.account.loginHint') }}</div>
                         <n-button type="primary" @click="startCpOAuthLogin('/settings')">
-                            使用 CP OAuth 登录
+                            {{ t('settings.account.login') }}
                         </n-button>
                     </template>
 
-                    <n-alert v-else-if="accountLoadFailed" type="error" title="账号信息加载失败">
+                    <n-alert
+                        v-else-if="accountLoadFailed"
+                        type="error"
+                        :title="t('settings.account.loadFailedTitle')"
+                    >
                         {{
                             currentAuthState === 'expired'
-                                ? '当前登录状态已失效，请重新登录。'
-                                : '无法读取账号信息，请重试。'
+                                ? t('settings.account.expiredDesc')
+                                : t('settings.account.loadFailedDesc')
                         }}
                         <div class="alert-actions">
-                            <n-button @click="refreshAccount">重试</n-button>
+                            <n-button @click="refreshAccount">{{
+                                t('common.actions.retry')
+                            }}</n-button>
                             <n-button
                                 v-if="currentAuthState === 'expired'"
                                 type="primary"
                                 @click="startCpOAuthLogin('/settings')"
                             >
-                                使用 CP OAuth 重新登录
+                                {{ t('settings.account.relogin') }}
                             </n-button>
                             <LogoutButton @confirm="handleLogout" />
                         </div>
@@ -257,10 +285,17 @@ onMounted(() => {
                         <div class="account-row">
                             <div>
                                 <div class="account-name">
-                                    {{ registeredUser?.name || `用户 ${currentAuth.uid}` }}
+                                    {{
+                                        registeredUser?.name ||
+                                        t('settings.account.userFallback', { uid: currentAuth.uid })
+                                    }}
                                 </div>
                                 <div class="account-meta">
-                                    洛谷 UID：{{ registeredUser?.luoguUid || '-' }}
+                                    {{
+                                        t('settings.account.luoguUid', {
+                                            uid: registeredUser?.luoguUid || '-'
+                                        })
+                                    }}
                                 </div>
                             </div>
                             <n-tag :type="authTagType">{{ authStatus }}</n-tag>
@@ -268,11 +303,13 @@ onMounted(() => {
 
                         <div class="detail-list">
                             <div class="detail-row">
-                                <span class="detail-label">权限值</span>
+                                <span class="detail-label">{{ t('settings.account.role') }}</span>
                                 <span class="detail-value">{{ currentAuth.role }}</span>
                             </div>
                             <div class="detail-row">
-                                <span class="detail-label">绑定时间</span>
+                                <span class="detail-label">{{
+                                    t('settings.account.boundAt')
+                                }}</span>
                                 <span class="detail-value">
                                     {{
                                         registeredUser?.createdAt
@@ -288,7 +325,7 @@ onMounted(() => {
                                 <template #icon>
                                     <n-icon :component="RefreshCw" />
                                 </template>
-                                刷新账号信息
+                                {{ t('settings.account.refresh') }}
                             </n-button>
                             <LogoutButton @confirm="handleLogout" />
                         </n-space>
@@ -296,20 +333,24 @@ onMounted(() => {
 
                     <div v-else class="loading-state" role="status">
                         <n-spin size="small" />
-                        <span>正在加载账号信息…</span>
+                        <span>{{ t('settings.account.loading') }}</span>
                     </div>
                 </n-space>
             </Card>
 
-            <Card title="隐私与数据追踪" :icon="ChartNoAxesCombined" class="settings-card">
+            <Card
+                :title="t('settings.tracking.title')"
+                :icon="ChartNoAxesCombined"
+                class="settings-card"
+            >
                 <n-space vertical size="large">
                     <div class="setting-row">
                         <div>
                             <div id="tracking-setting-title" class="setting-title">
-                                允许推荐数据追踪
+                                {{ t('settings.tracking.allowTitle') }}
                             </div>
                             <div id="tracking-setting-desc" class="setting-desc">
-                                开启后会记录浏览的文章和设备 ID，用于文章广场推荐。
+                                {{ t('settings.tracking.allowDesc') }}
                             </div>
                         </div>
                         <n-switch
@@ -321,77 +362,95 @@ onMounted(() => {
 
                     <div class="detail-list">
                         <div class="detail-row">
-                            <span class="detail-label">状态</span>
+                            <span class="detail-label">{{ t('settings.tracking.status') }}</span>
                             <span class="detail-value">
                                 <n-tag :type="trackingEnabled ? 'success' : 'default'">
-                                    {{ trackingEnabled ? '已开启' : '已关闭' }}
+                                    {{
+                                        trackingEnabled
+                                            ? t('settings.tracking.enabled')
+                                            : t('settings.tracking.disabled')
+                                    }}
                                 </n-tag>
                             </span>
                         </div>
                         <div class="detail-row">
-                            <span class="detail-label">设备 ID</span>
-                            <span class="detail-value mono-text">{{ deviceId || '未生成' }}</span>
+                            <span class="detail-label">{{ t('settings.tracking.deviceId') }}</span>
+                            <span class="detail-value mono-text">{{
+                                deviceId || t('settings.tracking.notGenerated')
+                            }}</span>
                         </div>
                     </div>
 
                     <n-space>
-                        <n-button secondary @click="resetDeviceId">重置设备 ID</n-button>
+                        <n-button secondary @click="resetDeviceId">{{
+                            t('settings.tracking.resetDeviceId')
+                        }}</n-button>
                         <n-button
                             secondary
                             :disabled="!deviceId"
-                            @click="copyText(deviceId!, '设备 ID 已复制')"
+                            @click="copyText(deviceId!, t('settings.tracking.copied'))"
                         >
-                            复制设备 ID
+                            {{ t('settings.tracking.copyDeviceId') }}
                         </n-button>
                     </n-space>
                 </n-space>
             </Card>
 
-            <Card title="本地数据" :icon="Trash2" class="settings-card">
+            <Card :title="t('settings.localData.title')" :icon="Trash2" class="settings-card">
                 <div class="setting-list">
                     <div class="setting-row">
                         <div>
-                            <div class="setting-title">保存缓存</div>
+                            <div class="setting-title">
+                                {{ t('settings.localData.saveCacheTitle') }}
+                            </div>
                             <div class="setting-desc">
-                                清理文章自动更新与保存相关的本地时间戳缓存。
+                                {{ t('settings.localData.saveCacheDesc') }}
                             </div>
                         </div>
                         <n-button secondary type="warning" @click="clearSaveCache">
-                            清理缓存
+                            {{ t('settings.localData.clearCacheBtn') }}
                         </n-button>
                     </div>
 
                     <div class="setting-row">
                         <div>
-                            <div class="setting-title">文章段落收藏</div>
-                            <div class="setting-desc">删除所有文章和剪贴板内容的段落收藏。</div>
+                            <div class="setting-title">
+                                {{ t('settings.localData.bookmarksTitle') }}
+                            </div>
+                            <div class="setting-desc">
+                                {{ t('settings.localData.bookmarksDesc') }}
+                            </div>
                         </div>
                         <n-button secondary type="warning" @click="clearContentBookmarks">
-                            删除收藏
+                            {{ t('settings.localData.clearBookmarksBtn') }}
                         </n-button>
                     </div>
 
                     <div class="setting-row">
                         <div>
-                            <div class="setting-title">陶片放逐内容显示偏好</div>
-                            <div class="setting-desc">删除已保存的显示方式和内容显示选项。</div>
+                            <div class="setting-title">
+                                {{ t('settings.localData.judgementPrefTitle') }}
+                            </div>
+                            <div class="setting-desc">
+                                {{ t('settings.localData.judgementPrefDesc') }}
+                            </div>
                         </div>
                         <n-button secondary type="warning" @click="clearJudgementDisplayOptions">
-                            删除偏好
+                            {{ t('settings.localData.clearJudgementPrefBtn') }}
                         </n-button>
                     </div>
                 </div>
             </Card>
 
-            <Card title="导航" :icon="Navigation" class="settings-card">
+            <Card :title="t('settings.navigation.title')" :icon="Navigation" class="settings-card">
                 <div class="setting-list">
                     <div class="setting-row">
                         <div>
                             <div id="logo-nav-setting-title" class="setting-title">
-                                侧边栏 Logo 点击导航
+                                {{ t('settings.navigation.logoNavTitle') }}
                             </div>
                             <div id="logo-nav-setting-desc" class="setting-desc">
-                                启用后点击侧边栏 Logo 会跳转到首页
+                                {{ t('settings.navigation.logoNavDesc') }}
                             </div>
                         </div>
                         <n-switch
@@ -404,10 +463,10 @@ onMounted(() => {
                     <div class="setting-row">
                         <div>
                             <div id="luogu-link-open-mode-title" class="setting-title">
-                                洛谷文章 / 剪贴板链接打开方式
+                                {{ t('settings.navigation.linkOpenTitle') }}
                             </div>
                             <div id="luogu-link-open-mode-desc" class="setting-desc">
-                                点击正文或评论中的洛谷原站文章、剪贴板链接时的打开方式。
+                                {{ t('settings.navigation.linkOpenDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -421,7 +480,7 @@ onMounted(() => {
                 </div>
             </Card>
 
-            <Card title="外观" :icon="Palette" class="settings-card">
+            <Card :title="t('settings.appearance.title')" :icon="Palette" class="settings-card">
                 <div class="setting-list">
                     <div class="setting-row">
                         <div>
@@ -444,10 +503,10 @@ onMounted(() => {
                     <div class="setting-block">
                         <div>
                             <div id="theme-preset-setting-title" class="setting-title">
-                                主题预设
+                                {{ t('settings.appearance.themePresetTitle') }}
                             </div>
                             <div id="theme-preset-setting-desc" class="setting-desc">
-                                选择站点整体配色风格，支持与浅色或深色模式组合使用。
+                                {{ t('settings.appearance.themePresetDesc') }}
                             </div>
                         </div>
                         <n-alert
@@ -456,7 +515,7 @@ onMounted(() => {
                             :bordered="false"
                             class="grayscale-override-alert"
                         >
-                            低饱和度模式下切换主题预设仅生效背景色系，强调色与自定义颜色配置不生效。
+                            {{ t('settings.appearance.grayscalePresetNote') }}
                         </n-alert>
                         <ThemePresetGrid
                             v-model="uiThemePreset"
@@ -469,9 +528,11 @@ onMounted(() => {
 
                     <div class="setting-row">
                         <div>
-                            <div id="theme-mode-setting-title" class="setting-title">配色模式</div>
+                            <div id="theme-mode-setting-title" class="setting-title">
+                                {{ t('settings.appearance.themeModeTitle') }}
+                            </div>
                             <div id="theme-mode-setting-desc" class="setting-desc">
-                                默认跟随系统自动切换浅色与深色，也可固定为浅色或深色。
+                                {{ t('settings.appearance.themeModeDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -489,13 +550,13 @@ onMounted(() => {
                                 id="surface-style-setting-title"
                                 class="setting-title setting-title-with-badge"
                             >
-                                <span>界面风格</span>
+                                <span>{{ t('settings.appearance.surfaceStyleTitle') }}</span>
                                 <span v-if="isFeatureNew('flat-surface')" class="feature-new-tag">
-                                    新
+                                    {{ t('settings.newBadge') }}
                                 </span>
                             </div>
                             <div id="surface-style-setting-desc" class="setting-desc">
-                                切换卡片式投影分层或无卡片扁平风格，可与任意配色自由组合。
+                                {{ t('settings.appearance.surfaceStyleDesc') }}
                             </div>
                         </div>
                         <n-radio-group
@@ -519,16 +580,16 @@ onMounted(() => {
                                 id="grayscale-mode-setting-title"
                                 class="setting-title setting-title-with-badge"
                             >
-                                <span>低饱和度模式</span>
+                                <span>{{ t('settings.appearance.grayscaleTitle') }}</span>
                                 <span
                                     v-if="isFeatureNew('low-saturation-mode')"
                                     class="feature-new-tag"
                                 >
-                                    新
+                                    {{ t('settings.newBadge') }}
                                 </span>
                             </div>
                             <div id="grayscale-mode-setting-desc" class="setting-desc">
-                                将全站强调色与界面元素切换为低饱和度色系，高级设置中的自定义颜色配置将失效。
+                                {{ t('settings.appearance.grayscaleDesc') }}
                             </div>
                         </div>
                         <n-radio-group
@@ -549,10 +610,10 @@ onMounted(() => {
                     <div class="setting-row">
                         <div>
                             <div id="reading-font-setting-title" class="setting-title">
-                                文章阅读字体
+                                {{ t('settings.appearance.readingFontTitle') }}
                             </div>
                             <div id="reading-font-setting-desc" class="setting-desc">
-                                选择文章正文与题解阅读时使用的中英文字体。
+                                {{ t('settings.appearance.readingFontDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -573,7 +634,7 @@ onMounted(() => {
                             >
                                 <span>{{ t('settings.autoPangu.title') }}</span>
                                 <span v-if="isFeatureNew('auto-pangu')" class="feature-new-tag">
-                                    新
+                                    {{ t('settings.newBadge') }}
                                 </span>
                             </div>
                             <div id="auto-pangu-setting-desc" class="setting-desc">
@@ -589,9 +650,11 @@ onMounted(() => {
 
                     <div class="setting-row">
                         <div>
-                            <div id="code-font-setting-title" class="setting-title">代码字体</div>
+                            <div id="code-font-setting-title" class="setting-title">
+                                {{ t('settings.appearance.codeFontTitle') }}
+                            </div>
                             <div id="code-font-setting-desc" class="setting-desc">
-                                选择代码块与行内代码使用的等宽字体，支持自定义系统字体栈。
+                                {{ t('settings.appearance.codeFontDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -606,15 +669,15 @@ onMounted(() => {
                     <div v-if="codeFont === 'custom'" class="setting-row">
                         <div>
                             <div id="custom-code-font-setting-title" class="setting-title">
-                                自定义代码字体
+                                {{ t('settings.appearance.customCodeFontTitle') }}
                             </div>
                             <div id="custom-code-font-setting-desc" class="setting-desc">
-                                输入本地已安装的字体名称或字体栈，多个字体请用逗号分隔。
+                                {{ t('settings.appearance.customCodeFontDesc') }}
                             </div>
                         </div>
                         <n-input
                             v-model:value="customCodeFont"
-                            placeholder="例如：Maple Mono, Sarasa Mono SC"
+                            :placeholder="t('settings.appearance.customCodeFontPlaceholder')"
                             clearable
                             class="source-select"
                             aria-labelledby="custom-code-font-setting-title"
@@ -629,10 +692,10 @@ onMounted(() => {
                     <div class="setting-row">
                         <div>
                             <div id="motion-preference-setting-title" class="setting-title">
-                                界面动效
+                                {{ t('settings.appearance.motionTitle') }}
                             </div>
                             <div id="motion-preference-setting-desc" class="setting-desc">
-                                默认跟随系统减弱动态效果偏好，也可手动开启标准动效或减少动效。
+                                {{ t('settings.appearance.motionDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -646,13 +709,15 @@ onMounted(() => {
                 </div>
             </Card>
 
-            <Card title="连接信息" :icon="Cloud" class="settings-card">
+            <Card :title="t('settings.connection.title')" :icon="Cloud" class="settings-card">
                 <n-space vertical size="large">
                     <div class="setting-row">
                         <div>
-                            <div class="setting-title">原站地址</div>
+                            <div class="setting-title">
+                                {{ t('settings.connection.sourceTitle') }}
+                            </div>
                             <div class="setting-desc">
-                                原站按钮会打开当前选择的洛谷域名（陶片放逐页除外）。
+                                {{ t('settings.connection.sourceDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -665,12 +730,10 @@ onMounted(() => {
                     <div class="setting-row">
                         <div>
                             <div id="cdn-region-setting-title" class="setting-title">
-                                静态资源 CDN
+                                {{ t('settings.connection.cdnTitle') }}
                             </div>
                             <div id="cdn-region-setting-desc" class="setting-desc">
-                                自动模式下大陆默认使用雨云 ROS 静态资源、海外走 Vercel Edge
-                                同源加速，也可手动切换为国内、Vercel 或 Cloudflare
-                                R2，切换后将刷新页面生效。
+                                {{ t('settings.connection.cdnDesc') }}
                             </div>
                         </div>
                         <n-select
@@ -685,26 +748,34 @@ onMounted(() => {
 
                     <div class="detail-list">
                         <div class="detail-row">
-                            <span class="detail-label">原站地址</span>
+                            <span class="detail-label">{{
+                                t('settings.connection.sourceTitle')
+                            }}</span>
                             <span class="detail-value mono-text">{{ sourceBaseUrl }}</span>
                         </div>
                         <div class="detail-row">
-                            <span class="detail-label">当前资源线路</span>
+                            <span class="detail-label">{{
+                                t('settings.connection.activeCdnLabel')
+                            }}</span>
                             <span class="detail-value">{{ activeCdnLabel }}</span>
                         </div>
                         <div v-if="cdnProbeSummary" class="detail-row">
-                            <span class="detail-label">测速结果</span>
+                            <span class="detail-label">{{
+                                t('settings.connection.probeResultLabel')
+                            }}</span>
                             <span class="detail-value mono-text">{{ cdnProbeSummary }}</span>
                         </div>
                         <div class="detail-row">
-                            <span class="detail-label">API 地址</span>
+                            <span class="detail-label">{{
+                                t('settings.connection.apiUrlLabel')
+                            }}</span>
                             <span class="detail-value mono-text">{{ API_BASE_URL }}</span>
                         </div>
                     </div>
 
                     <n-space>
                         <n-button secondary :loading="cdnProbing" @click="handleProbeCdn">
-                            节点测速
+                            {{ t('settings.connection.probeBtn') }}
                         </n-button>
                     </n-space>
                 </n-space>

@@ -1,6 +1,7 @@
 import { computed, effectScope, ref, watch, type Ref } from 'vue';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 import { CODE_FONT_STORAGE_KEY, CUSTOM_CODE_FONT_STORAGE_KEY } from '@/utils/constants.ts';
+import { i18n } from '@/i18n';
 
 export type CodeFontPreset = 'jetbrains-mono' | 'system' | 'cascadia' | 'fira-code' | 'custom';
 
@@ -120,10 +121,18 @@ export function useCodeFont() {
         }
     });
 
+    const codeFontOptions = computed<CodeFontOption[]>(() => [
+        { label: 'JetBrains Mono', value: 'jetbrains-mono' },
+        { label: String(i18n.global.t('settings.codeFont.system')), value: 'system' },
+        { label: 'Cascadia Code', value: 'cascadia' },
+        { label: 'Fira Code', value: 'fira-code' },
+        { label: String(i18n.global.t('settings.codeFont.custom')), value: 'custom' }
+    ]);
+
     return {
         codeFont,
         customCodeFont,
-        codeFontOptions: CODE_FONT_OPTIONS,
+        codeFontOptions,
         customInputActive
     };
 }

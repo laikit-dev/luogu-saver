@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink, useRoute } from 'vue-router';
 import { NDataTable, type DataTableColumns } from 'naive-ui';
 import Card from '@/components/Card.vue';
@@ -28,6 +29,7 @@ const props = defineProps<{
     nameSearch?: string;
     reasonKeyword?: string;
 }>();
+const { t } = useI18n();
 const { buildLuoguUrl } = useLuoguSource();
 const route = useRoute();
 
@@ -111,8 +113,8 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                             hash: route.hash,
                             state: { [JUDGEMENT_UID_HISTORY_STATE]: true }
                         },
-                        'aria-label': `查看 UID ${uid} 的全部陶片`,
-                        title: '查看此用户名下所有记录'
+                        'aria-label': t('judgement.viewAllForUid', { uid }),
+                        title: t('judgement.viewAllForUserTitle')
                     },
                     { default: () => String(uid) }
                 )
@@ -120,7 +122,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
     ];
     if (props.displayOptions.avatar) {
         result.push({
-            title: '头像',
+            title: t('judgement.table.avatar'),
             key: 'avatar',
             width: 64,
             render: row =>
@@ -131,7 +133,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                         href: buildLuoguUrl(`/user/${row.uid}`),
                         target: '_blank',
                         rel: 'noopener noreferrer',
-                        'aria-label': `在洛谷查看 ${row.name} 的主页`
+                        'aria-label': t('judgement.viewUserOnLuogu', { name: row.name })
                     },
                     [
                         h(
@@ -142,7 +144,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
                         h('img', {
                             class: 'user-avatar',
                             src: getLuoguAvatarUrl(row.uid),
-                            alt: `${row.name} 的头像`,
+                            alt: t('judgement.userAvatarAlt', { name: row.name }),
                             loading: 'lazy',
                             onError: handleLuoguAvatarError
                         })
@@ -151,9 +153,9 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
         });
     }
     result.push(
-        { title: '用户', key: 'name', minWidth: 210, render: renderUser },
+        { title: t('judgement.table.user'), key: 'name', minWidth: 210, render: renderUser },
         {
-            title: '权限变更',
+            title: t('judgement.table.permissions'),
             key: 'permissions',
             minWidth: 190,
             render: renderPermissionChanges
@@ -161,7 +163,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
     );
     if (props.displayOptions.reason) {
         result.push({
-            title: '原因',
+            title: t('judgement.table.reason'),
             key: 'reason',
             minWidth: 300,
             render: row =>
@@ -170,7 +172,7 @@ const columns = computed<DataTableColumns<JudgementItem>>(() => {
     }
     if (props.displayOptions.time) {
         result.push({
-            title: '时间',
+            title: t('judgement.table.time'),
             key: 'time',
             width: 180,
             render: row => formatJudgementTime(row.time)

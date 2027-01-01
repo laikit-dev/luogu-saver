@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import type { Router } from 'vue-router';
 import { useLocalStorage } from '@/composables/useLocalStorage';
 import { LUOGU_LINK_OPEN_MODE_STORAGE_KEY } from '@/utils/constants';
+import { i18n } from '@/i18n';
 
 export type LuoguLinkOpenMode = 'ask' | 'saver' | 'luogu';
 
@@ -71,9 +72,15 @@ export function openLuoguContentLink(request: LuoguLinkPromptRequest, router: Ro
 }
 
 export function useLuoguLinkOpenPreference() {
+    const modeOptions = computed<{ label: string; value: LuoguLinkOpenMode }[]>(() => [
+        { label: String(i18n.global.t('settings.linkOpen.ask')), value: 'ask' },
+        { label: String(i18n.global.t('settings.linkOpen.saver')), value: 'saver' },
+        { label: String(i18n.global.t('settings.linkOpen.luogu')), value: 'luogu' }
+    ]);
+
     return {
         mode,
-        modeOptions: LUOGU_LINK_OPEN_MODE_OPTIONS,
+        modeOptions,
         pendingPrompt: pendingLinkPrompt,
         closePrompt
     };

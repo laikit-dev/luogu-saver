@@ -92,7 +92,7 @@ let stopTaskListener: (() => void) | null = null;
 let dataRequest = 0;
 let disposed = false;
 
-const title = computed(() => `剪贴板 ${pasteId}`);
+const title = computed(() => t('paste.itemTitle', { id: pasteId }));
 
 // View mode
 const { viewMode, isFocus, setViewMode } = useViewMode();
@@ -122,16 +122,16 @@ useBookmarkIcons(
     (headingId: string, headingText: string) => {
         const result = toggleBookmark(headingId, headingText);
         if (result === 'added') {
-            message.success(`已收藏段落: ${headingText.slice(0, 30)}`);
+            message.success(t('article.bookmarkAdded', { title: headingText.slice(0, 30) }));
         } else if (result === 'removed') {
-            message.success(`已取消收藏: ${headingText.slice(0, 30)}`);
+            message.success(t('article.bookmarkRemoved', { title: headingText.slice(0, 30) }));
         }
     }
 );
 
 onMounted(() => {
     if (!reducedMotion.value) {
-        stopRevealCurtain = playArticleRevealCurtain('正在加载剪贴板');
+        stopRevealCurtain = playArticleRevealCurtain(t('paste.loadingCurtain'));
     }
     const scrollEl = document.querySelector<HTMLElement>('.page-scroll-container');
     if (scrollEl && !route.hash) {
@@ -158,15 +158,15 @@ const triggerRefresh = () => {
 
 const getSaveReportTaskId = (response: ApiResponse<CreateWorkflowTemplateResponse>) => {
     if (response.code !== 200 || !response.data?.reportTaskIds?.save) {
-        throw new Error(resolveBackendMessage(response, '保存请求提交失败'));
+        throw new Error(resolveBackendMessage(response, t('article.saveRequestFailed')));
     }
 
     return response.data.reportTaskIds.save;
 };
 
-let pendingSaveCompleteText = '剪贴板已保存';
+let pendingSaveCompleteText = '';
 
-const trackSaveTask = (taskId?: string, completeText = '剪贴板已保存') => {
+const trackSaveTask = (taskId?: string, completeText = t('paste.savedNotice')) => {
     if (!taskId) return;
     pendingSaveCompleteText = completeText;
     stopTaskListener?.();
@@ -175,7 +175,7 @@ const trackSaveTask = (taskId?: string, completeText = '剪贴板已保存') => 
         (_data, meta) => {
             stopTaskListener = null;
             updating.value = false;
-            notifySaveCompleted(pendingSaveCompleteText);
+            notifySaveCompleted(pendingSaveCompleteText || t('paste.savedNotice'));
             markStarPromptEligible();
             if (!meta?.alreadyRefreshed) {
                 void loadData(true);
@@ -186,10 +186,12 @@ const trackSaveTask = (taskId?: string, completeText = '剪贴板已保存') => 
             updating.value = false;
             const detail = error?.trim();
             const retryDialog = dialog.error({
-                title: '保存失败',
-                content: detail ? `剪贴板保存失败：${detail}` : '剪贴板保存失败，请重试。',
-                positiveText: '重试',
-                negativeText: '取消',
+                title: t('article.saveFailedTitle'),
+                content: detail
+                    ? t('paste.saveFailedWithDetail', { detail })
+                    : t('paste.saveFailedRetry'),
+                positiveText: t('common.actions.retry'),
+                negativeText: t('common.actions.cancel'),
                 onPositiveClick: () => {
                     retryDialog.destroy();
                     void handleRetrySave();
@@ -202,7 +204,7 @@ const trackSaveTask = (taskId?: string, completeText = '剪贴板已保存') => 
     );
 };
 
-const submitSavePaste = async (completeText = '剪贴板已保存') => {
+const submitSavePaste = async (completeText = t('paste.savedNotice')) => {
     const response = await savePaste(pasteId);
     trackSaveTask(getSaveReportTaskId(response), completeText);
     return response;
@@ -210,10 +212,10 @@ const submitSavePaste = async (completeText = '剪贴板已保存') => {
 
 const handleRetrySave = async () => {
     try {
-        const response = await requestSave(() => submitSavePaste('剪贴板已保存'));
-        if (response !== null) notifyWorkflowSubmitted(response, '正在重试保存…');
+        const response = await requestSave(() => submitSavePaste(t('paste.savedNotice')));
+        if (response !== null) notifyWorkflowSubmitted(response, t('article.retrySubmitted'));
     } catch (error) {
-        message.error(requestErrorMessage(error, '重试请求提交失败'));
+        message.error(requestErrorMessage(error, t('article.retryRequestFailed')));
     }
 };
 
@@ -222,12 +224,12 @@ const handleSaveMissing = async () => {
     try {
         const response = await requestSave(async () => {
             isSaving.value = true;
-            return await submitSavePaste('剪贴板已保存');
+            return await submitSavePaste(t('paste.savedNotice'));
         });
-        if (response !== null) notifyWorkflowSubmitted(response, '正在保存剪贴板…');
+        if (response !== null) notifyWorkflowSubmitted(response, t('paste.saveSubmitted'));
     } catch (error) {
         isSaving.value = false;
-        message.error(requestErrorMessage(error, '保存请求提交失败'));
+        message.error(requestErrorMessage(error, t('article.saveRequestFailed')));
     }
 };
 
@@ -244,25 +246,25 @@ const loadData = async (fresh = false) => {
         if (res.code === 404) {
             paste.value = null;
             notFound.value = true;
-            document.title = '剪贴板未收录 - 洛谷保存站';
+            document.title = `${t('paste.notFoundShort')} - ${t('common.siteName')}`;
             return;
         }
         if (res.code === 403) {
             paste.value = null;
             forbiddenReason.value = resolveBackendMessage(res, t('paste.unavailableFallback'));
-            document.title = '剪贴板不可查看 - 洛谷保存站';
+            document.title = `${t('paste.unavailableTitle')} - ${t('common.siteName')}`;
             return;
         }
         if (res.code !== 200 || !res.data) {
-            loadError.value = resolveBackendMessage(res, '剪贴板加载失败');
+            loadError.value = resolveBackendMessage(res, t('paste.loadFailed'));
             return;
         }
 
         paste.value = res.data.deleted ? { ...res.data, content: '' } : res.data;
-        document.title = `${paste.value.deleted ? '[已删除] ' : ''}${title.value} - 洛谷保存站`;
+        document.title = `${paste.value.deleted ? t('article.deletedPrefix') : ''}${title.value} - ${t('common.siteName')}`;
     } catch (error) {
         if (disposed || request !== dataRequest) return;
-        loadError.value = requestErrorMessage(error, '剪贴板加载失败');
+        loadError.value = requestErrorMessage(error, t('paste.loadFailed'));
     } finally {
         if (!disposed && request === dataRequest) loading.value = false;
     }
@@ -288,15 +290,15 @@ const handleUpdate = async () => {
     if (!pasteId || isUpdating.value) return;
     updating.value = true;
     try {
-        const response = await requestSave(() => submitSavePaste('剪贴板已更新'));
+        const response = await requestSave(() => submitSavePaste(t('paste.updatedNotice')));
         if (response !== null) {
-            notifyWorkflowSubmitted(response, '正在更新剪贴板…');
+            notifyWorkflowSubmitted(response, t('paste.updateSubmitted'));
         } else {
             updating.value = false;
         }
     } catch (error) {
         updating.value = false;
-        message.error(requestErrorMessage(error, '更新请求提交失败'));
+        message.error(requestErrorMessage(error, t('article.updateRequestFailed')));
     }
 };
 
@@ -308,10 +310,10 @@ const isAdmin = computed(() => hasRole(currentRole.value, UserRole.MODERATOR));
 const handleDelete = () => {
     if (!isAuthenticated.value) {
         dialog.warning({
-            title: '需要登录',
-            content: '提交删除申请需要登录，是否前往登录？',
-            positiveText: '去登录',
-            negativeText: '取消',
+            title: t('article.loginRequiredTitle'),
+            content: t('article.loginRequiredDelete'),
+            positiveText: t('article.goLogin'),
+            negativeText: t('common.actions.cancel'),
             onPositiveClick: () => startCpOAuthLogin(`/paste/${pasteId}`)
         });
         return;
@@ -322,21 +324,25 @@ const handleDelete = () => {
 
 const handleRestore = () => {
     dialog.warning({
-        title: '恢复剪贴板',
-        content: `确认恢复剪贴板 ${pasteId}？恢复后所有用户都可以重新查看该内容。`,
-        positiveText: '确认恢复',
-        negativeText: '取消',
+        title: t('paste.restoreTitle'),
+        content: t('paste.restoreConfirm', { id: pasteId }),
+        positiveText: t('article.restoreBtn'),
+        negativeText: t('common.actions.cancel'),
         onPositiveClick: async () => {
             restoring.value = true;
             try {
                 const response = await restorePaste(pasteId);
                 if (response.code !== 200) {
-                    throw new Error(resolveBackendMessage(response, '恢复剪贴板失败'));
+                    throw new Error(resolveBackendMessage(response, t('paste.restoreFailed')));
                 }
-                message.success(response.data.restored ? '剪贴板已恢复' : '剪贴板已经处于可见状态');
+                message.success(
+                    response.data.restored
+                        ? t('paste.restoredNotice')
+                        : t('paste.alreadyVisibleNotice')
+                );
                 await loadData(true);
             } catch (error) {
-                message.error(requestErrorMessage(error, '恢复剪贴板失败'));
+                message.error(requestErrorMessage(error, t('paste.restoreFailed')));
             } finally {
                 restoring.value = false;
             }
@@ -346,7 +352,7 @@ const handleRestore = () => {
 </script>
 
 <template>
-    <n-spin :show="isSaving" description="正在保存并处理..." class="saving-spin">
+    <n-spin :show="isSaving" :description="t('article.savingSpin')" class="saving-spin">
         <div
             class="paste-layout"
             :class="{
@@ -378,7 +384,10 @@ const handleRestore = () => {
                                     <span class="meta-sep" aria-hidden="true" />
                                     <span class="reading-meta-item reading-meta-time">
                                         <NIcon :component="CalendarDays" :size="14" />
-                                        <span>本站更新于 {{ formatDate(paste.updatedAt) }}</span>
+                                        <span
+                                            >{{ t('article.updatedAtSite') }}
+                                            {{ formatDate(paste.updatedAt) }}</span
+                                        >
                                     </span>
                                     <n-tag
                                         v-if="paste.deleted"
@@ -386,7 +395,7 @@ const handleRestore = () => {
                                         size="small"
                                         :bordered="false"
                                     >
-                                        已删除
+                                        {{ t('article.deletedTag') }}
                                     </n-tag>
                                 </div>
 
@@ -575,8 +584,12 @@ const handleRestore = () => {
                                 </n-space>
                             </template>
 
-                            <n-alert v-if="paste?.deleted" type="warning" title="剪贴板已删除">
-                                该剪贴板已删除。
+                            <n-alert
+                                v-if="paste?.deleted"
+                                type="warning"
+                                :title="t('paste.deletedTitle')"
+                            >
+                                {{ t('paste.deletedBanner') }}
                             </n-alert>
                             <MarkdownViewer
                                 v-else-if="paste"
@@ -615,7 +628,7 @@ const handleRestore = () => {
                 circle
                 size="large"
                 class="shadow-button"
-                aria-label="刷新查看最新内容"
+                :aria-label="t('article.refreshLatestAria')"
                 @click="triggerRefresh"
             >
                 <template #icon>

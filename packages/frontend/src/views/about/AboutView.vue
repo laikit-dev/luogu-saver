@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, inject, type Ref } from 'vue';
+import { computed, onMounted, ref, inject, type Ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NGrid, NGi, NStatistic, NIcon } from 'naive-ui';
 import {
     LayoutGrid,
@@ -22,6 +23,7 @@ import { uiThemeKey } from '@/styles/theme/themeKeys.ts';
 import type { ApiResponse } from '@/types/common';
 
 const themeVars = inject(uiThemeKey)!;
+const { t } = useI18n();
 
 // MUST equal `foundDate` in App.vue. See spec/about-page.spec.md §3.5 / §6.4.
 const FOUNDING_DATE = new Date('2025-02-12T00:00:00Z').getTime();
@@ -34,28 +36,28 @@ const daysInOperation = ref(Math.floor((Date.now() - FOUNDING_DATE) / MS_PER_DAY
 
 const REPO_URL = 'https://github.com/laikit-dev/luogu-saver';
 
-const features = [
+const features = computed(() => [
     {
         icon: Newspaper,
-        label: '内容归档',
-        desc: '抓取并长期保存洛谷的文章与剪贴板,即使原内容被删除也可访问。'
+        label: t('home.about.features.archiveLabel'),
+        desc: t('home.about.features.archiveDesc')
     },
     {
         icon: Search,
-        label: '全文检索',
-        desc: '对已保存的内容建立索引,支持按关键词快速检索。'
+        label: t('home.about.features.searchLabel'),
+        desc: t('home.about.features.searchDesc')
     },
     {
         icon: Share2,
-        label: '文章广场',
-        desc: '集中浏览已归档的文章,发现值得阅读的内容。'
+        label: t('home.about.features.plazaLabel'),
+        desc: t('home.about.features.plazaDesc')
     },
     {
         icon: AtSign,
-        label: '用户主页',
-        desc: '展示用户的等级认证徽章与获奖记录。'
+        label: t('home.about.features.profileLabel'),
+        desc: t('home.about.features.profileDesc')
     }
-];
+]);
 
 async function loadCount(
     request: () => Promise<ApiResponse<{ count: number }>>,
@@ -77,30 +79,39 @@ onMounted(() => {
 
 <template>
     <div class="about-view">
-        <CardTitle title="关于 Luogu Saver" :icon="Info" />
+        <CardTitle :title="t('home.about.title')" :icon="Info" />
 
-        <Card :icon="LayoutGrid" title="项目简介" class="about-card">
+        <Card :icon="LayoutGrid" :title="t('home.about.introTitle')" class="about-card">
             <p class="about-paragraph">
-                Luogu Saver（简称
-                LGS）是一个面向洛谷的内容归档应用。它将洛谷上的文章、剪贴板等用户生成内容抓取并长期保存，使有价值的内容在原始页面被删除或失效后，依然可以被检索与阅读。
+                {{ t('home.about.introBody') }}
             </p>
         </Card>
 
-        <Card :icon="ChartNoAxesColumnIncreasing" title="运行统计" class="about-card">
+        <Card
+            :icon="ChartNoAxesColumnIncreasing"
+            :title="t('home.about.statsTitle')"
+            class="about-card"
+        >
             <n-grid :x-gap="20" :y-gap="20" cols="1 s:3" responsive="screen">
                 <n-gi>
-                    <n-statistic label="已运行天数" :value="daysInOperation" />
+                    <n-statistic :label="t('home.about.daysRunning')" :value="daysInOperation" />
                 </n-gi>
                 <n-gi>
-                    <n-statistic label="已归档文章" :value="articleCount ?? '—'" />
+                    <n-statistic
+                        :label="t('home.about.archivedArticles')"
+                        :value="articleCount ?? '—'"
+                    />
                 </n-gi>
                 <n-gi>
-                    <n-statistic label="已归档剪贴板" :value="pasteCount ?? '—'" />
+                    <n-statistic
+                        :label="t('home.about.archivedPastes')"
+                        :value="pasteCount ?? '—'"
+                    />
                 </n-gi>
             </n-grid>
         </Card>
 
-        <Card :icon="List" title="核心功能" class="about-card">
+        <Card :icon="List" :title="t('home.about.featuresTitle')" class="about-card">
             <ul class="feature-list">
                 <li v-for="feature in features" :key="feature.label" class="feature-item">
                     <n-icon
@@ -117,9 +128,9 @@ onMounted(() => {
             </ul>
         </Card>
 
-        <Card :icon="Globe2" title="开源与贡献" class="about-card">
+        <Card :icon="Globe2" :title="t('home.about.openSourceTitle')" class="about-card">
             <p class="about-paragraph">
-                本项目在 GitHub 上开源，采用 AGPL-3.0 许可证。欢迎通过提交 Pull Request 参与改进。
+                {{ t('home.about.openSourceBody') }}
             </p>
             <a
                 class="about-link"
@@ -133,11 +144,11 @@ onMounted(() => {
             </a>
         </Card>
 
-        <Card :icon="CloudDownload" title="数据来源与免责声明" class="about-card">
+        <Card :icon="CloudDownload" :title="t('home.about.disclaimerTitle')" class="about-card">
             <ul class="disclaimer-list">
-                <li>本站归档的全部内容均来源于洛谷，其版权归原作者所有。</li>
-                <li>本项目为非官方归档工具，与洛谷官方无任何隶属或背书关系。</li>
-                <li>如相关权利人提出合理要求，本站将配合移除对应内容。</li>
+                <li>{{ t('home.about.disclaimer1') }}</li>
+                <li>{{ t('home.about.disclaimer2') }}</li>
+                <li>{{ t('home.about.disclaimer3') }}</li>
             </ul>
         </Card>
     </div>

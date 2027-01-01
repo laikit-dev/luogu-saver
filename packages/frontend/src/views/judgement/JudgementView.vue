@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router';
 import { isCancel } from 'axios';
 import {
-    dateZhCN,
     NAlert,
     NButton,
     NConfigProvider,
@@ -46,8 +46,9 @@ import {
     judgementPermissions,
     type JudgementDisplayOptions
 } from '@/utils/judgement.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
+import { useLocale } from '@/composables/useLocale.ts';
 import {
     JUDGEMENT_UID_HISTORY_STATE,
     readJudgementRoute,
@@ -56,6 +57,8 @@ import {
 } from './judgementRouteQuery.ts';
 import { readJudgementScroll, restoreJudgementScroll } from './judgementScroll.ts';
 
+const { t } = useI18n();
+const { naiveDateLocale } = useLocale();
 const route = useRoute();
 const router = useRouter();
 const routeState = computed(() => readJudgementRoute(route.query));
@@ -80,7 +83,12 @@ const pageSizeOptions = computed(() =>
     [...new Set([20, 50, 100, 200, 500, limit.value])]
         .sort((a, b) => a - b)
         .map(value => ({
-            label: `${value} ${displayLayout.value === 'card' ? '张/页' : '条/页'}`,
+            label: t(
+                displayLayout.value === 'card'
+                    ? 'judgement.filters.pageSizeCard'
+                    : 'judgement.filters.pageSizeRow',
+                { value }
+            ),
             value
         }))
 );
@@ -147,32 +155,36 @@ watch(
     { deep: true }
 );
 
-const permissionList = Object.entries(judgementPermissions)
-    .filter(([, label]) => !label.startsWith('未知权限'))
-    .map(([value, label]) => ({
-        value: Number(value),
-        label
-    }));
-const permissionLabelMap = new Map(permissionList.map(item => [item.value, item.label]));
+const permissionList = computed(() =>
+    Object.entries(judgementPermissions)
+        .filter(([, label]) => !label.startsWith('未知权限'))
+        .map(([value]) => ({
+            value: Number(value),
+            label: t(`judgement.permissions.${value}`)
+        }))
+);
+const permissionLabelMap = computed(
+    () => new Map(permissionList.value.map(item => [item.value, item.label]))
+);
 
 function getPermissionLabel(perm: number): string {
-    return permissionLabelMap.get(perm) ?? String(perm);
+    return permissionLabelMap.value.get(perm) ?? String(perm);
 }
 
-const dateRangeShortcuts = {
-    '近 24 小时': () => {
+const dateRangeShortcuts = computed(() => ({
+    [t('judgement.filters.shortcut24h')]: () => {
         const end = Date.now();
         return [end - 24 * 60 * 60 * 1000, end] as [number, number];
     },
-    '近 7 天': () => {
+    [t('judgement.filters.shortcut7d')]: () => {
         const end = Date.now();
         return [end - 7 * 24 * 60 * 60 * 1000, end] as [number, number];
     },
-    '近 30 天': () => {
+    [t('judgement.filters.shortcut30d')]: () => {
         const end = Date.now();
         return [end - 30 * 24 * 60 * 60 * 1000, end] as [number, number];
     }
-};
+}));
 
 const permissionFilterCount = computed(
     () => filterRevPerm.value.length + filterAddPerm.value.length + (filterNoPerm.value ? 1 : 0)
@@ -268,7 +280,7 @@ async function loadJudgements() {
         const response = await getJudgements(buildQueryParams(), controller.signal);
         if (requestId !== latestRequestId) return;
         if (response.code !== 200) {
-            errorMessage.value = response.message || '陶片放逐记录加载失败';
+            errorMessage.value = resolveBackendMessage(response, t('judgement.filters.loadFailed'));
             judgements.value = [];
             total.value = 0;
             return;
@@ -294,7 +306,7 @@ async function loadJudgements() {
     } catch (error) {
         if (requestId !== latestRequestId || isCancel(error)) return;
         console.error('[JudgementView] Failed to load judgements:', error);
-        errorMessage.value = requestErrorMessage(error, '陶片放逐记录加载失败');
+        errorMessage.value = requestErrorMessage(error, t('judgement.filters.loadFailed'));
         judgements.value = [];
         total.value = 0;
     } finally {
@@ -398,7 +410,7 @@ onUnmounted(() => {
 
 <template>
     <div class="judgement-page">
-        <CardTitle title="陶片放逐" :icon="Hammer">
+        <CardTitle :title="t('judgement.title')" :icon="Hammer">
             <template #extra>
                 <n-button
                     v-if="canReturnFromUid"
@@ -407,12 +419,12 @@ onUnmounted(() => {
                     @click="returnToPreviousPage"
                 >
                     <template #icon><n-icon :component="ArrowLeft" /></template>
-                    返回
+                    {{ t('common.actions.back') }}
                 </n-button>
                 <LuoguSourceButton path="/judgement" size="small" fixed-host="luogu.com.cn" />
                 <n-button size="small" secondary :loading="loading" @click="loadJudgements">
                     <template #icon><n-icon :component="RefreshCw" /></template>
-                    刷新
+                    {{ t('common.actions.refresh') }}
                 </n-button>
             </template>
         </CardTitle>
@@ -421,8 +433,8 @@ onUnmounted(() => {
             <n-button
                 v-if="canReturnFromUid"
                 class="app-floating-control judgement-history-back-action"
-                aria-label="返回上一页"
-                title="返回上一页"
+                :aria-label="t('judgement.filters.backPrev')"
+                :title="t('judgement.filters.backPrev')"
                 @click="returnToPreviousPage"
             >
                 <template #icon><ArrowLeft :size="20" /></template>
@@ -436,8 +448,8 @@ onUnmounted(() => {
                     class="filter-reason-input"
                     clearable
                     :maxlength="200"
-                    aria-label="按处理原因筛选"
-                    placeholder="搜索处理原因…"
+                    :aria-label="t('judgement.filters.reasonAria')"
+                    :placeholder="t('judgement.filters.reasonPlaceholder')"
                     @keydown.enter="handleSearch"
                     @clear="handleFilterClear"
                 >
@@ -450,8 +462,8 @@ onUnmounted(() => {
                     class="filter-name-input"
                     clearable
                     :maxlength="100"
-                    aria-label="按用户名筛选"
-                    placeholder="用户名"
+                    :aria-label="t('judgement.filters.usernameAria')"
+                    :placeholder="t('judgement.filters.usernamePlaceholder')"
                     @keydown.enter="handleSearch"
                     @clear="handleFilterClear"
                 >
@@ -467,7 +479,7 @@ onUnmounted(() => {
                     :show-button="false"
                     clearable
                     placeholder="UID"
-                    :input-props="{ 'aria-label': '按 UID 筛选' }"
+                    :input-props="{ 'aria-label': t('judgement.filters.uidAria') }"
                     @keydown.enter="handleSearch"
                     @clear="handleFilterClear"
                 >
@@ -477,12 +489,16 @@ onUnmounted(() => {
                 </n-input-number>
                 <n-button type="primary" class="filter-submit-btn" @click="handleSearch">
                     <template #icon><n-icon :component="Search" /></template>
-                    查询
+                    {{ t('judgement.filters.queryBtn') }}
                 </n-button>
             </div>
 
-            <div class="filter-toolbar" role="region" aria-label="快捷筛选与显示设置">
-                <n-config-provider abstract :date-locale="dateZhCN">
+            <div
+                class="filter-toolbar"
+                role="region"
+                :aria-label="t('judgement.filters.toolbarAria')"
+            >
+                <n-config-provider abstract :date-locale="naiveDateLocale">
                     <n-date-picker
                         v-model:value="filterTimeRange"
                         class="filter-date-picker"
@@ -490,8 +506,8 @@ onUnmounted(() => {
                         clearable
                         :shortcuts="dateRangeShortcuts"
                         :actions="['confirm']"
-                        start-placeholder="开始时间"
-                        end-placeholder="结束时间"
+                        :start-placeholder="t('judgement.filters.startPlaceholder')"
+                        :end-placeholder="t('judgement.filters.endPlaceholder')"
                         @update:value="handleSearch"
                     />
                 </n-config-provider>
@@ -516,8 +532,12 @@ onUnmounted(() => {
                             :aria-expanded="expandedPanel === 'permissions'"
                         >
                             <template #icon><n-icon :component="SlidersHorizontal" /></template>
-                            权限筛选{{
-                                permissionFilterCount > 0 ? ` (${permissionFilterCount})` : ''
+                            {{
+                                permissionFilterCount > 0
+                                    ? t('judgement.filters.permBtnCount', {
+                                          count: permissionFilterCount
+                                      })
+                                    : t('judgement.filters.permBtn')
                             }}
                         </n-button>
                     </template>
@@ -546,7 +566,11 @@ onUnmounted(() => {
                     @click="setPanelOpen('permissions', expandedPanel !== 'permissions')"
                 >
                     <template #icon><n-icon :component="SlidersHorizontal" /></template>
-                    权限筛选{{ permissionFilterCount > 0 ? ` (${permissionFilterCount})` : '' }}
+                    {{
+                        permissionFilterCount > 0
+                            ? t('judgement.filters.permBtnCount', { count: permissionFilterCount })
+                            : t('judgement.filters.permBtn')
+                    }}
                 </n-button>
 
                 <n-popover
@@ -566,7 +590,7 @@ onUnmounted(() => {
                             :aria-expanded="expandedPanel === 'display'"
                         >
                             <template #icon><n-icon :component="LayoutGrid" /></template>
-                            显示选项
+                            {{ t('judgement.display.button') }}
                         </n-button>
                     </template>
                     <div class="popover-panel display-popover-panel">
@@ -587,13 +611,13 @@ onUnmounted(() => {
                     @click="setPanelOpen('display', expandedPanel !== 'display')"
                 >
                     <template #icon><n-icon :component="LayoutGrid" /></template>
-                    显示选项
+                    {{ t('judgement.display.button') }}
                 </n-button>
 
                 <n-modal
                     :show="mobileViewport && expandedPanel === 'permissions'"
                     preset="card"
-                    title="权限筛选"
+                    :title="t('judgement.filters.permBtn')"
                     :bordered="false"
                     class="mobile-filter-popup"
                     style="width: min(440px, calc(100vw - 24px))"
@@ -615,7 +639,7 @@ onUnmounted(() => {
                 <n-modal
                     :show="mobileViewport && expandedPanel === 'display'"
                     preset="card"
-                    title="显示选项"
+                    :title="t('judgement.display.button')"
                     :bordered="false"
                     class="mobile-filter-popup"
                     style="width: min(400px, calc(100vw - 24px))"
@@ -636,17 +660,17 @@ onUnmounted(() => {
                         class="limit-select"
                         :value="limit"
                         :options="pageSizeOptions"
-                        :input-props="{ 'aria-label': '每页显示数量' }"
+                        :input-props="{ 'aria-label': t('judgement.filters.pageSizeAria') }"
                         @update:value="handleLimitChange"
                     />
                     <n-button
                         v-if="hasActiveFilters"
                         secondary
-                        aria-label="重置全部筛选条件"
+                        :aria-label="t('judgement.filters.resetAria')"
                         @click="handleReset"
                     >
                         <template #icon><n-icon :component="RotateCcw" /></template>
-                        重置
+                        {{ t('judgement.filters.reset') }}
                     </n-button>
                 </div>
             </div>
@@ -657,11 +681,15 @@ onUnmounted(() => {
                     name="ui-pop"
                     tag="div"
                     class="active-filter-tags"
-                    aria-label="已生效权限筛选"
+                    :aria-label="t('judgement.filters.activePermAria')"
                 >
                     <span key="perm-label" class="active-filters-label">
                         <n-icon :component="Filter" :size="14" />
-                        <span>权限筛选 ({{ permissionFilterCount }})</span>
+                        <span>{{
+                            t('judgement.filters.activePermCount', {
+                                count: permissionFilterCount
+                            })
+                        }}</span>
                     </span>
                     <n-tag
                         v-for="perm in filterRevPerm"
@@ -671,7 +699,11 @@ onUnmounted(() => {
                         type="error"
                         @close="removeRevPermission(perm)"
                     >
-                        移除：{{ getPermissionLabel(perm) }}
+                        {{
+                            t('judgement.filters.chipRemove', {
+                                label: getPermissionLabel(perm)
+                            })
+                        }}
                     </n-tag>
                     <n-tag
                         v-for="perm in filterAddPerm"
@@ -681,7 +713,11 @@ onUnmounted(() => {
                         type="success"
                         @close="removeAddPermission(perm)"
                     >
-                        添加：{{ getPermissionLabel(perm) }}
+                        {{
+                            t('judgement.filters.chipAdd', {
+                                label: getPermissionLabel(perm)
+                            })
+                        }}
                     </n-tag>
                     <n-tag
                         v-if="filterNoPerm"
@@ -691,7 +727,7 @@ onUnmounted(() => {
                         type="warning"
                         @close="clearNoPermission"
                     >
-                        无权限变更
+                        {{ t('judgement.filters.chipNoPerm') }}
                     </n-tag>
                     <n-button
                         key="perm-clear"
@@ -700,17 +736,19 @@ onUnmounted(() => {
                         class="clear-filters-btn"
                         @click="clearPermissionFilters"
                     >
-                        清空权限
+                        {{ t('judgement.filters.clearPerm') }}
                     </n-button>
                 </TransitionGroup>
             </Transition>
         </Card>
 
-        <section class="judgement-results" aria-label="陶片放逐记录">
+        <section class="judgement-results" :aria-label="t('judgement.filters.resultsAria')">
             <n-alert v-if="errorMessage" class="load-error" type="error" :show-icon="true">
                 {{ errorMessage }}
                 <div class="load-error-actions">
-                    <n-button :disabled="loading" @click="loadJudgements">重试</n-button>
+                    <n-button :disabled="loading" @click="loadJudgements">
+                        {{ t('common.actions.retry') }}
+                    </n-button>
                 </div>
             </n-alert>
             <n-spin :show="loading">
@@ -736,7 +774,10 @@ onUnmounted(() => {
                     />
                 </div>
                 <Card v-else class="results-state">
-                    <n-empty v-if="!loading && !errorMessage" description="没有符合条件的记录" />
+                    <n-empty
+                        v-if="!loading && !errorMessage"
+                        :description="t('judgement.filters.empty')"
+                    />
                     <div v-else class="results-placeholder" aria-hidden="true"></div>
                 </Card>
             </n-spin>

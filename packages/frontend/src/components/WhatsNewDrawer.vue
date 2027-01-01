@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { NButton, NDrawer, NDrawerContent, NIcon } from 'naive-ui';
 import { Palette, Settings, Sparkles } from 'lucide-vue-next';
@@ -26,6 +27,7 @@ const drawerShow = computed({
     }
 });
 
+const { t } = useI18n();
 const uiTheme = inject(uiThemeKey);
 const router = useRouter();
 const { surfaceStyle } = useSurfaceStyle();
@@ -65,11 +67,11 @@ function getActionLabel(item: WhatsNewFeatureItem): string {
     const active = isFeatureActive(item);
     switch (item.actionType) {
         case 'toggle-surface-flat':
-            return active ? '已开启 · 切回卡片式' : '立即试用';
+            return active ? t('common.whatsNew.enabledTurnOffFlat') : t('common.whatsNew.tryNow');
         case 'toggle-grayscale':
-            return active ? '已开启 · 点击关闭' : '立即试用';
+            return active ? t('common.whatsNew.enabledTurnOff') : t('common.whatsNew.tryNow');
         case 'toggle-auto-pangu':
-            return active ? '已开启' : '立即开启';
+            return active ? t('common.whatsNew.enabled') : t('common.whatsNew.enableNow');
     }
 }
 
@@ -122,13 +124,17 @@ function handleDismissEntry() {
         :width="'min(420px, 92vw)'"
         :auto-focus="true"
     >
-        <n-drawer-content title="更新速览" closable :style="{ '--n-color': uiTheme?.cardColor }">
+        <n-drawer-content
+            :title="t('common.whatsNew.title')"
+            closable
+            :style="{ '--n-color': uiTheme?.cardColor }"
+        >
             <div class="whats-new-body" :class="{ 'is-flat': isFlat }">
                 <header class="release-header">
                     <div class="release-meta">
                         <span class="release-badge">
                             <n-icon :size="13" :component="Sparkles" />
-                            近期更新
+                            {{ t('common.whatsNew.badge') }}
                         </span>
                         <time class="release-date" :datetime="release.publishedAt">
                             {{ release.publishedAt }}
@@ -136,7 +142,7 @@ function handleDismissEntry() {
                     </div>
                     <h3 class="release-headline">{{ release.headline }}</h3>
                     <p class="release-hint">
-                        可直接点击下方按钮实时预览效果，所有选项也可在「主题编辑器」与「设置」中随时调整。
+                        {{ t('common.whatsNew.hint') }}
                     </p>
                 </header>
 
@@ -166,13 +172,13 @@ function handleDismissEntry() {
                         <template #icon>
                             <n-icon :component="Palette" />
                         </template>
-                        打开主题编辑器
+                        {{ t('common.whatsNew.openTheme') }}
                     </n-button>
                     <n-button size="small" secondary block @click="handleOpenSettings">
                         <template #icon>
                             <n-icon :component="Settings" />
                         </template>
-                        前往设置
+                        {{ t('common.whatsNew.openSettings') }}
                     </n-button>
                 </div>
             </div>
@@ -180,10 +186,10 @@ function handleDismissEntry() {
             <template #footer>
                 <div class="drawer-footer-actions">
                     <n-button size="small" quaternary @click="handleDismissEntry">
-                        本次不再显示
+                        {{ t('common.whatsNew.dismissRelease') }}
                     </n-button>
                     <n-button size="small" type="primary" @click="showDrawer = false">
-                        知道了
+                        {{ t('common.whatsNew.gotIt') }}
                     </n-button>
                 </div>
             </template>

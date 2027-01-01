@@ -40,7 +40,7 @@ import SearchResultAuthor from './SearchResultAuthor.vue';
 import { searchArticles, type ArticleSearchHit, type ArticleSearchSort } from '@/api/search.ts';
 import { ARTICLE_CATEGORIES, UNKNOWN_CATEGORY } from '@/utils/article-categories.ts';
 import { formatDate } from '@/utils/render.ts';
-import { getCategoryTagStyle } from '@/utils/article.ts';
+import { getCategoryLabel, getCategoryTagStyle } from '@/utils/article.ts';
 import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { useLocale } from '@/composables/useLocale.ts';
 import {
@@ -55,8 +55,7 @@ import {
     parseSearchSort,
     parseTagsQuery,
     sanitizeExactPhrase,
-    SEARCH_PAGE_SIZE_OPTIONS,
-    SEARCH_SORT_OPTIONS
+    SEARCH_PAGE_SIZE_OPTIONS
 } from './searchFilters.ts';
 
 const route = useRoute();
@@ -115,29 +114,37 @@ let requestId = 0;
 const categoryOptions = computed(() =>
     Object.entries(ARTICLE_CATEGORIES)
         .filter(([key]) => Number(key) !== 9)
-        .map(([key, item]) => ({ label: item.label, value: Number(key) }))
+        .map(([key]) => ({ label: t(`article.categories.${key}`), value: Number(key) }))
 );
 
-const sortOptions = [...SEARCH_SORT_OPTIONS];
-const pageSizeOptions = SEARCH_PAGE_SIZE_OPTIONS.map(size => ({
-    label: `${size} 条/页`,
-    value: size
-}));
+const sortOptions = computed(() => [
+    { label: t('search.sort.default'), value: 'relevance' as ArticleSearchSort },
+    { label: t('search.sort.updated'), value: 'updated_desc' as ArticleSearchSort },
+    { label: t('search.sort.updatedAsc'), value: 'updated_asc' as ArticleSearchSort },
+    { label: t('search.sort.viewsDesc'), value: 'views_desc' as ArticleSearchSort },
+    { label: t('search.sort.priorityDesc'), value: 'priority_desc' as ArticleSearchSort }
+]);
+const pageSizeOptions = computed(() =>
+    SEARCH_PAGE_SIZE_OPTIONS.map(size => ({
+        label: t('search.pageSizeOption', { size }),
+        value: size
+    }))
+);
 
-const dateRangeShortcuts = {
-    近7天: () => {
+const dateRangeShortcuts = computed(() => ({
+    [t('search.shortcut7d')]: () => {
         const end = Date.now();
         return [end - 7 * 24 * 60 * 60 * 1000, end] as [number, number];
     },
-    近30天: () => {
+    [t('search.shortcut30d')]: () => {
         const end = Date.now();
         return [end - 30 * 24 * 60 * 60 * 1000, end] as [number, number];
     },
-    近1年: () => {
+    [t('search.shortcut1y')]: () => {
         const end = Date.now();
         return [end - 365 * 24 * 60 * 60 * 1000, end] as [number, number];
     }
-};
+}));
 
 const advancedFilterCount = computed(() => {
     let count = exactPhrases.value.length;
@@ -161,7 +168,11 @@ const hasAnyCriteria = computed(
 );
 
 function getCategory(categoryId: number) {
-    return ARTICLE_CATEGORIES[categoryId] || UNKNOWN_CATEGORY;
+    const base = ARTICLE_CATEGORIES[categoryId] || UNKNOWN_CATEGORY;
+    return {
+        ...base,
+        label: getCategoryLabel(categoryId)
+    };
 }
 
 function formatDateDay(ts: number) {
@@ -264,7 +275,7 @@ async function loadSearch() {
 
         if (response.code !== 200) {
             clearResults();
-            error.value = resolveBackendMessage(response, '搜索失败');
+            error.value = resolveBackendMessage(response, t('search.failed'));
             return;
         }
 
@@ -274,7 +285,7 @@ async function loadSearch() {
     } catch (failure) {
         if (id !== requestId || isCancel(failure)) return;
         clearResults();
-        error.value = requestErrorMessage(failure, '搜索失败');
+        error.value = requestErrorMessage(failure, t('search.failed'));
     } finally {
         if (id === requestId) loading.value = false;
     }
@@ -410,7 +421,11 @@ onUnmounted(() => {
                     <template #icon>
                         <n-icon :component="SlidersHorizontal" />
                     </template>
-                    更多筛选{{ advancedFilterCount > 0 ? ` (${advancedFilterCount})` : '' }}
+                    {{
+                        advancedFilterCount > 0
+                            ? t('search.moreFiltersCount', { count: advancedFilterCount })
+                            : t('search.moreFilters')
+                    }}
                 </n-button>
                 <n-button
                     type="primary"
@@ -426,7 +441,7 @@ onUnmounted(() => {
                 </n-button>
             </div>
 
-            <div class="filter-bar" role="region" aria-label="快捷筛选">
+            <div class="filter-bar" role="region" :aria-label="t('search.quickFiltersAria')">
                 <div class="filter-field filter-category">
                     <n-select
                         v-model:value="categories"
@@ -434,8 +449,8 @@ onUnmounted(() => {
                         max-tag-count="responsive"
                         :options="categoryOptions"
                         clearable
-                        placeholder="全部分类（可多选）"
-                        :input-props="{ 'aria-label': '按文章分类筛选' }"
+                        :placeholder="t('search.categoryPlaceholder')"
+                        :input-props="{ 'aria-label': t('search.categoryAria') }"
                         @update:value="handleSearch"
                     />
                 </div>
@@ -447,8 +462,8 @@ onUnmounted(() => {
                         :precision="0"
                         :show-button="false"
                         clearable
-                        placeholder="作者 UID"
-                        :input-props="{ 'aria-label': '按作者 UID 筛选' }"
+                        :placeholder="t('search.authorPlaceholder')"
+                        :input-props="{ 'aria-label': t('search.authorAria') }"
                         @keydown.enter="handleSearch"
                         @clear="handleSearch"
                     >
@@ -462,8 +477,8 @@ onUnmounted(() => {
                     <n-input
                         v-model:value="tagDraft"
                         clearable
-                        placeholder="添加文章标签（回车加入）"
-                        aria-label="添加文章标签筛选"
+                        :placeholder="t('search.tagPlaceholder')"
+                        :aria-label="t('search.tagAria')"
                         @keydown.enter.prevent="handleAddTag"
                     >
                         <template #prefix>
@@ -475,13 +490,13 @@ onUnmounted(() => {
                                 size="tiny"
                                 type="primary"
                                 :disabled="!tagDraft.trim() || tags.length >= 10"
-                                aria-label="添加标签筛选"
+                                :aria-label="t('search.addTagAria')"
                                 @click="handleAddTag"
                             >
                                 <template #icon>
                                     <n-icon :component="Plus" />
                                 </template>
-                                添加
+                                {{ t('search.add') }}
                             </n-button>
                         </template>
                     </n-input>
@@ -492,7 +507,7 @@ onUnmounted(() => {
                         v-model:value="sort"
                         class="sort-select"
                         :options="sortOptions"
-                        :input-props="{ 'aria-label': '结果排序方式' }"
+                        :input-props="{ 'aria-label': t('search.sortAria') }"
                         @update:value="handleSearch"
                     >
                         <template #arrow>
@@ -503,19 +518,19 @@ onUnmounted(() => {
                         v-model:value="limit"
                         class="limit-select"
                         :options="pageSizeOptions"
-                        :input-props="{ 'aria-label': '每页结果条数' }"
+                        :input-props="{ 'aria-label': t('search.pageSizeAria') }"
                         @update:value="handleSearch"
                     />
                     <n-button
                         v-if="hasAnyCriteria"
                         secondary
-                        aria-label="重置全部搜索条件"
+                        :aria-label="t('search.resetAria')"
                         @click="resetAll"
                     >
                         <template #icon>
                             <n-icon :component="RotateCcw" />
                         </template>
-                        重置
+                        {{ t('search.reset') }}
                     </n-button>
                 </div>
             </div>
@@ -527,9 +542,13 @@ onUnmounted(() => {
                 :inert="!showAdvanced"
             >
                 <div class="ui-collapse-inner">
-                    <div class="advanced-panel" role="region" aria-label="高级筛选条件">
+                    <div
+                        class="advanced-panel"
+                        role="region"
+                        :aria-label="t('search.advancedAria')"
+                    >
                         <div class="advanced-field advanced-date">
-                            <label class="advanced-label">更新时间</label>
+                            <label class="advanced-label">{{ t('search.updatedAtLabel') }}</label>
                             <n-config-provider abstract :date-locale="naiveDateLocale">
                                 <n-date-picker
                                     v-model:value="updatedRange"
@@ -542,7 +561,9 @@ onUnmounted(() => {
                         </div>
 
                         <div class="advanced-field advanced-views">
-                            <label class="advanced-label" for="search-min-views">最低阅读量</label>
+                            <label class="advanced-label" for="search-min-views">{{
+                                t('search.minViewsLabel')
+                            }}</label>
                             <n-input-number
                                 id="search-min-views"
                                 v-model:value="minViews"
@@ -550,7 +571,7 @@ onUnmounted(() => {
                                 :step="50"
                                 :precision="0"
                                 clearable
-                                placeholder="不限"
+                                :placeholder="t('search.minViewsPlaceholder')"
                                 @keydown.enter="handleSearch"
                                 @clear="handleSearch"
                             >
@@ -561,14 +582,14 @@ onUnmounted(() => {
                         </div>
 
                         <div class="advanced-field advanced-phrase">
-                            <label class="advanced-label" for="search-exact-phrase"
-                                >精确匹配短语</label
-                            >
+                            <label class="advanced-label" for="search-exact-phrase">{{
+                                t('search.exactPhraseLabel')
+                            }}</label>
                             <n-input
                                 id="search-exact-phrase"
                                 v-model:value="exactPhraseDraft"
                                 clearable
-                                placeholder="必须完整出现的词组（回车加入）"
+                                :placeholder="t('search.exactPhrasePlaceholder')"
                                 @keydown.enter.prevent="handleAddExactPhrase"
                             >
                                 <template #prefix>
@@ -580,13 +601,13 @@ onUnmounted(() => {
                                         size="tiny"
                                         type="primary"
                                         :disabled="!exactPhraseDraft.trim()"
-                                        aria-label="添加精确短语"
+                                        :aria-label="t('search.addExactPhraseAria')"
                                         @click="handleAddExactPhrase"
                                     >
                                         <template #icon>
                                             <n-icon :component="Plus" />
                                         </template>
-                                        添加
+                                        {{ t('search.add') }}
                                     </n-button>
                                 </template>
                             </n-input>
@@ -601,11 +622,13 @@ onUnmounted(() => {
                     name="ui-pop"
                     tag="div"
                     class="active-filters"
-                    aria-label="已生效筛选"
+                    :aria-label="t('search.activeFiltersAria')"
                 >
                     <span key="filters-label" class="active-filters-label">
                         <n-icon :component="Filter" :size="14" />
-                        <span>已筛选 ({{ activeFilterCount }})</span>
+                        <span>{{
+                            t('search.activeFiltersCount', { count: activeFilterCount })
+                        }}</span>
                     </span>
 
                     <n-tag
@@ -617,7 +640,7 @@ onUnmounted(() => {
                         :style="getCategoryTagStyle(catId)"
                         @close="removeCategory(catId)"
                     >
-                        分类：{{ getCategory(catId).label }}
+                        {{ t('search.chipCategory', { label: getCategory(catId).label }) }}
                     </n-tag>
 
                     <n-tag
@@ -631,7 +654,7 @@ onUnmounted(() => {
                             handleSearch();
                         "
                     >
-                        作者 UID：{{ authorId }}
+                        {{ t('search.chipAuthor', { uid: authorId }) }}
                     </n-tag>
 
                     <n-tag
@@ -642,7 +665,7 @@ onUnmounted(() => {
                         type="success"
                         @close="removeTag(tag)"
                     >
-                        标签：#{{ tag }}
+                        {{ t('search.chipTag', { tag }) }}
                     </n-tag>
 
                     <n-tag
@@ -656,8 +679,12 @@ onUnmounted(() => {
                             handleSearch();
                         "
                     >
-                        时间：{{ formatDateDay(updatedRange[0]) }} ～
-                        {{ formatDateDay(updatedRange[1]) }}
+                        {{
+                            t('search.chipTime', {
+                                start: formatDateDay(updatedRange[0]),
+                                end: formatDateDay(updatedRange[1])
+                            })
+                        }}
                     </n-tag>
 
                     <n-tag
@@ -671,7 +698,7 @@ onUnmounted(() => {
                             handleSearch();
                         "
                     >
-                        阅读量 ≥ {{ minViews }}
+                        {{ t('search.chipMinViews', { views: minViews }) }}
                     </n-tag>
 
                     <n-tag
@@ -682,7 +709,7 @@ onUnmounted(() => {
                         type="info"
                         @close="removeExactPhrase(phrase)"
                     >
-                        短语：“{{ phrase }}”
+                        {{ t('search.chipPhrase', { phrase }) }}
                     </n-tag>
 
                     <n-button
@@ -692,7 +719,7 @@ onUnmounted(() => {
                         class="clear-filters-btn"
                         @click="clearFiltersOnly"
                     >
-                        清空筛选
+                        {{ t('search.clearFilters') }}
                     </n-button>
                 </TransitionGroup>
             </Transition>
@@ -708,15 +735,15 @@ onUnmounted(() => {
         </n-alert>
 
         <div v-else-if="hits.length || !loading" class="result-meta">
-            <span>共 {{ total }} 条结果</span>
-            <span>耗时 {{ processingTimeMs }} ms</span>
+            <span>{{ t('search.totalResults', { total }) }}</span>
+            <span>{{ t('search.elapsedMs', { ms: processingTimeMs }) }}</span>
         </div>
 
         <n-spin
             :show="loading"
             class="result-spin"
             :class="{ 'is-initial-loading': loading && !hits.length }"
-            aria-label="正在搜索"
+            :aria-label="t('search.searching')"
         >
             <div v-if="hits.length" class="result-grid">
                 <Card
@@ -742,7 +769,7 @@ onUnmounted(() => {
                         <p class="summary">
                             <MarkedText
                                 :text="item.formatted?.summary"
-                                :fallback="item.summary || '暂无摘要'"
+                                :fallback="item.summary || t('article.noSummary')"
                             />
                         </p>
                         <div v-if="item.tags?.length" class="result-tags">
@@ -751,7 +778,7 @@ onUnmounted(() => {
                                 :key="tag"
                                 type="button"
                                 class="result-tag-btn"
-                                :title="`按标签 #${tag} 筛选`"
+                                :title="t('search.filterByTagTitle', { tag })"
                                 @click.stop="applyTagFilter(tag)"
                             >
                                 <n-icon :component="Hash" :size="12" aria-hidden="true" />
@@ -768,19 +795,27 @@ onUnmounted(() => {
                                         <button
                                             type="button"
                                             class="quick-filter-icon-btn"
-                                            :aria-label="`只看 UID ${item.authorId} 的文章`"
+                                            :aria-label="
+                                                t('search.filterByAuthorAria', {
+                                                    uid: item.authorId
+                                                })
+                                            "
                                             @click.stop="applyAuthorFilter(item.authorId)"
                                         >
                                             <n-icon :component="Filter" :size="13" />
                                         </button>
                                     </template>
-                                    只看该作者（UID {{ item.authorId }}）
+                                    {{ t('search.filterByAuthorTooltip', { uid: item.authorId }) }}
                                 </n-tooltip>
                             </span>
                             <button
                                 type="button"
                                 class="category-filter-btn"
-                                :title="`按「${getCategory(item.category).label}」分类筛选`"
+                                :title="
+                                    t('search.filterByCategoryTitle', {
+                                        label: getCategory(item.category).label
+                                    })
+                                "
                                 @click.stop="applyCategoryFilter(item.category)"
                             >
                                 <n-tag
@@ -811,11 +846,13 @@ onUnmounted(() => {
             <n-empty
                 v-else-if="!loading && !error"
                 class="search-empty"
-                :description="activeFilterCount > 0 ? '当前筛选条件下没有匹配结果' : '没有搜索结果'"
+                :description="
+                    activeFilterCount > 0 ? t('search.emptyFiltered') : t('search.emptyDefault')
+                "
             >
                 <template v-if="activeFilterCount > 0" #extra>
                     <n-button secondary size="small" @click="clearFiltersOnly">
-                        清空筛选条件
+                        {{ t('search.clearFilterConditions') }}
                     </n-button>
                 </template>
             </n-empty>

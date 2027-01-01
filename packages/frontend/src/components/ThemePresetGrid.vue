@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NEllipsis, NIcon } from 'naive-ui';
 import { Check } from 'lucide-vue-next';
 import { useSurfaceStyle } from '@/composables/useSurfaceStyle.ts';
@@ -16,6 +17,7 @@ import {
 } from '@/styles/theme/presets.ts';
 
 const preset = defineModel<UiThemePresetName>({ required: true });
+const { t } = useI18n();
 
 const props = withDefaults(
     defineProps<{
@@ -75,7 +77,7 @@ const getPreviewRadius = (cardRadius: string): string => {
         class="preset-grid"
         :class="{ 'is-wide': layout === 'wide' }"
         role="group"
-        aria-label="主题预设"
+        :aria-label="t('settings.appearance.themePresetTitle')"
     >
         <button
             v-for="item in THEME_PRESET_LIST"
@@ -206,12 +208,16 @@ const getPreviewRadius = (cardRadius: string): string => {
 
             <div class="preset-meta">
                 <div class="preset-meta-top">
-                    <span class="preset-name">{{ item.label }}</span>
-                    <span class="preset-tag">{{ item.tag }}</span>
+                    <span class="preset-name">{{
+                        t(`settings.themePresets.${item.name}.label`)
+                    }}</span>
+                    <span class="preset-tag">{{
+                        t(`settings.themePresets.${item.name}.tag`)
+                    }}</span>
                 </div>
                 <div class="preset-desc">
                     <n-ellipsis :tooltip="descTooltip">
-                        {{ item.description }}
+                        {{ t(`settings.themePresets.${item.name}.desc`) }}
                     </n-ellipsis>
                 </div>
             </div>

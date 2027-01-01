@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink, type RouteLocationRaw } from 'vue-router';
 import { NAlert, NButton, NEmpty, NIcon, NResult, NSelect, NSpace, NSpin, NTag } from 'naive-ui';
 import { Award, FileText, GitCompareArrows, RotateCcw } from 'lucide-vue-next';
@@ -36,6 +37,8 @@ const emit = defineEmits<{
     saveMissing: [];
 }>();
 
+const { t } = useI18n();
+
 const displayedProfile = computed(() =>
     props.historical ? (props.snapshot?.profile ?? null) : props.currentProfile
 );
@@ -45,7 +48,13 @@ const orderedPrizes = computed(() => [...(displayedProfile.value?.prizes ?? [])]
 const mobileVersionOptions = computed(() =>
     props.versions.map((item, index) => ({
         value: item.version,
-        label: `v${item.version}${index === 0 ? '（最新）' : ''} · ${formatDate(item.observedAt)}`
+        label: t(
+            index === 0 ? 'user.snapshots.mobileOptionLatest' : 'user.snapshots.mobileOption',
+            {
+                version: item.version,
+                date: formatDate(item.observedAt)
+            }
+        )
     }))
 );
 
@@ -69,14 +78,14 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
                 :value="selectedMobileVersion"
                 :options="mobileVersionOptions"
                 :loading="versionsLoading"
-                aria-label="选择主页版本"
+                :aria-label="t('user.snapshots.selectAria')"
                 @update:value="val => emit('selectVersion', val ?? 0)"
             />
             <n-button v-if="canCompare" size="small" secondary @click="emit('openCompare')">
                 <template #icon>
                     <n-icon :component="GitCompareArrows" />
                 </template>
-                比对
+                {{ t('article.compareBtn') }}
             </n-button>
         </div>
 
@@ -84,22 +93,24 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
             {{ snapshotError }}
             <div v-if="requestedVersion !== null" class="alert-actions">
                 <n-button size="small" :loading="snapshotLoading" @click="emit('retrySnapshot')">
-                    重试
+                    {{ t('common.actions.retry') }}
                 </n-button>
                 <RouterLink v-slot="{ href, navigate }" :to="currentLocation" custom>
                     <n-button size="small" secondary tag="a" :href="href" @click="navigate">
-                        返回最新
+                        {{ t('user.snapshots.backLatest') }}
                     </n-button>
                 </RouterLink>
             </div>
         </n-alert>
 
-        <n-spin :show="snapshotLoading" aria-label="正在加载历史快照">
+        <n-spin :show="snapshotLoading" :aria-label="t('user.snapshots.loading')">
             <div v-if="historical && snapshot" class="snapshot-banner">
                 <div class="snapshot-banner-copy">
-                    <n-tag size="small" type="info">历史快照 v{{ snapshot.version }}</n-tag>
+                    <n-tag size="small" type="info">
+                        {{ t('user.snapshots.badge', { version: snapshot.version }) }}
+                    </n-tag>
                     <span class="snapshot-banner-time">
-                        记录于
+                        {{ t('user.snapshots.recordedAt') }}
                         <time :datetime="snapshot.observedAt">
                             {{ formatDate(snapshot.observedAt) }}
                         </time>
@@ -115,7 +126,7 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
                         <template #icon>
                             <n-icon :component="GitCompareArrows" />
                         </template>
-                        与最新比对
+                        {{ t('article.compareWithLatest') }}
                     </n-button>
                     <RouterLink v-slot="{ href, navigate }" :to="currentLocation" custom>
                         <n-button
@@ -129,14 +140,18 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
                             <template #icon>
                                 <n-icon :component="RotateCcw" />
                             </template>
-                            返回最新
+                            {{ t('user.snapshots.backLatest') }}
                         </n-button>
                     </RouterLink>
                 </div>
             </div>
 
             <template v-if="displayedProfile">
-                <Card v-if="historical" title="快照当时主页" class="snapshot-identity-card">
+                <Card
+                    v-if="historical"
+                    :title="t('user.snapshots.identityTitle')"
+                    class="snapshot-identity-card"
+                >
                     <div class="snapshot-identity-body">
                         <div class="snapshot-identity-name">
                             <span :class="`user-${displayedProfile.color}`">
@@ -154,30 +169,39 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
                         <div class="snapshot-identity-meta">
                             <span>UID {{ displayedProfile.id }}</span>
                             <span v-if="displayedProfile.ccfLevel > 0">
-                                OI {{ displayedProfile.ccfLevel }} 级
+                                {{
+                                    t('user.profile.prizeOi', { level: displayedProfile.ccfLevel })
+                                }}
                             </span>
                             <span v-if="displayedProfile.xcpcLevel > 0">
-                                ICPC/CCPC {{ displayedProfile.xcpcLevel }} 级
+                                {{
+                                    t('user.profile.prizeXcpc', {
+                                        level: displayedProfile.xcpcLevel
+                                    })
+                                }}
                             </span>
                         </div>
                         <p class="snapshot-identity-slogan">
-                            {{ displayedProfile.slogan || '未填写个性签名' }}
+                            {{ displayedProfile.slogan || t('user.profile.sloganEmpty') }}
                         </p>
                     </div>
                 </Card>
 
-                <Card title="个人介绍" :icon="FileText">
+                <Card :title="t('user.snapshots.introTitle')" :icon="FileText">
                     <MarkdownViewer
                         v-if="displayedProfile.introduction"
                         :key="`${uid}-${snapshot?.version ?? 'current'}`"
                         :content="displayedProfile.introduction"
                         :heading-offset="2"
                     />
-                    <n-empty v-else description="暂无个人介绍" />
+                    <n-empty v-else :description="t('user.snapshots.introEmpty')" />
                 </Card>
 
-                <Card title="获奖记录" :icon="Award">
-                    <n-empty v-if="!orderedPrizes.length" description="暂无获奖记录" />
+                <Card :title="t('user.snapshots.prizesTitle')" :icon="Award">
+                    <n-empty
+                        v-if="!orderedPrizes.length"
+                        :description="t('user.profile.prizesEmpty')"
+                    />
                     <ul v-else class="prize-list">
                         <li v-for="(prize, index) in orderedPrizes" :key="index" class="prize-row">
                             <div class="prize-main">
@@ -198,12 +222,14 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
             <Card v-else-if="!historical && !loading">
                 <n-result
                     status="404"
-                    title="该用户主页尚未被收录"
-                    description="本站还没有归档这个用户主页，可以立即提交保存。"
+                    :title="t('user.notFoundTitle')"
+                    :description="t('user.notFoundDesc')"
                 >
                     <template #footer>
                         <n-space justify="center">
-                            <n-button secondary @click="emit('goBack')">返回</n-button>
+                            <n-button secondary @click="emit('goBack')">
+                                {{ t('common.actions.back') }}
+                            </n-button>
                             <LuoguSourceButton :path="`/user/${uid}`" size="medium" />
                             <n-button
                                 type="primary"
@@ -211,14 +237,14 @@ function prizeTagType(prize: string): 'success' | 'warning' | 'error' | 'info' |
                                 :disabled="saving"
                                 @click="emit('saveMissing')"
                             >
-                                立即保存
+                                {{ t('article.saveNow') }}
                             </n-button>
                         </n-space>
                     </template>
                 </n-result>
             </Card>
             <Card v-else-if="!snapshotLoading && !snapshotError && !loading">
-                <n-empty description="暂无该快照数据" />
+                <n-empty :description="t('user.snapshots.empty')" />
             </Card>
         </n-spin>
     </div>

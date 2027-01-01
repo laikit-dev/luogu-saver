@@ -1,10 +1,43 @@
 {
     "title": "Paste",
+    "itemTitle": "Paste {id}",
     "notFoundTitle": "Paste not archived yet",
     "notFoundDesc": "This paste has not been archived here yet. You can save it now.",
+    "notFoundShort": "Not Archived",
     "unavailableTitle": "Paste unavailable",
     "unavailableFallback": "This paste is currently unavailable",
+    "deletedTitle": "Paste Deleted",
     "deletedBanner": "This paste has been deleted.",
     "refreshFailed": "Failed to refresh paste",
-    "saveNow": "Save Now"
+    "saveNow": "Save Now",
+    "loadingCurtain": "Loading paste",
+    "loadFailed": "Failed to load paste",
+    "saveSubmitted": "Saving paste…",
+    "updateSubmitted": "Updating paste…",
+    "savedNotice": "Paste saved",
+    "updatedNotice": "Paste updated",
+    "saveFailedWithDetail": "Failed to save paste: {detail}",
+    "saveFailedRetry": "Failed to save paste. Please try again.",
+    "restoreTitle": "Restore Paste",
+    "restoreConfirm": "Restore paste {id}? It will become visible to everyone again.",
+    "restoreFailed": "Failed to restore paste",
+    "restoredNotice": "Paste restored",
+    "alreadyVisibleNotice": "Paste is already visible",
+    "viewMode": {
+        "groupAria": "Reading view",
+        "default": "Standard",
+        "defaultHint": "Default view with a narrower reading column",
+        "focus": "Focus",
+        "focusHint": "Focus on the body with a wider column and section bookmarks",
+        "screenTooNarrow": "Screen width is too narrow for Focus mode"
+    },
+    "focusSidebar": {
+        "selectVersion": "Select revision",
+        "bookmarksTitle": "Bookmarks",
+        "bookmarksEmpty": "No bookmarks yet. Click the star next to a heading to add one.",
+        "bookmarkNameRequired": "Bookmark name cannot be empty",
+        "bookmarkNameAria": "Bookmark name",
+        "renameAria": "Rename bookmark \"{name}\"",
+        "deleteAria": "Delete bookmark \"{name}\""
+    }
 }

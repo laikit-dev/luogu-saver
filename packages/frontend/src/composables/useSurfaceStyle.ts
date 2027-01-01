@@ -1,6 +1,7 @@
 import { computed, effectScope, watch, type Ref } from 'vue';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 import { SURFACE_STYLE_STORAGE_KEY } from '@/utils/constants.ts';
+import { i18n } from '@/i18n';
 
 export type UiSurfaceStyle = 'card' | 'flat';
 
@@ -86,8 +87,13 @@ export function useSurfaceStyle() {
         }
     });
 
+    const surfaceStyleOptions = computed<UiSurfaceStyleOption[]>(() => [
+        { label: String(i18n.global.t('settings.surface.card')), value: 'card' },
+        { label: String(i18n.global.t('settings.surface.flat')), value: 'flat' }
+    ]);
+
     return {
         surfaceStyle,
-        surfaceStyleOptions: SURFACE_STYLE_OPTIONS
+        surfaceStyleOptions
     };
 }

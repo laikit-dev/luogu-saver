@@ -55,6 +55,7 @@ vi.mock('naive-ui', async () => {
 });
 
 import LuoguLinkOpenModal from './LuoguLinkOpenModal.vue';
+import { i18n } from '@/i18n';
 import {
     isPlainLeftClick,
     openLuoguContentLink,
@@ -78,6 +79,7 @@ async function renderModalMarkup() {
     );
     const app = createSSRApp({ render: () => h(LuoguLinkOpenModal) });
     app.use(router);
+    app.use(i18n);
     setupCssSsr(app);
     return renderToString(app);
 }

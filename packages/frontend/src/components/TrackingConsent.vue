@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { NCard, NSpace, NButton, NText, NIcon } from 'naive-ui';
 import { ChartNoAxesCombined } from 'lucide-vue-next';
 import { trackingConsent } from '@/utils/tracking-consent.ts';
 
+const { t } = useI18n();
 const show = ref(false);
 const emit = defineEmits<{
     'update:blocking': [blocking: boolean];
@@ -51,20 +53,23 @@ const handleReject = () => {
                             </n-icon>
                         </div>
                         <div class="text-content">
-                            <n-text strong>我们需要您的许可</n-text>
+                            <n-text strong>{{ t('common.trackingConsent.title') }}</n-text>
                             <n-text depth="3" class="description">
-                                允许后，本站会记录您浏览的文章，用于文章广场推荐：未登录时关联设备
-                                ID，登录后关联账号。
+                                {{ t('common.trackingConsent.descPrefix') }}
                                 <router-link to="/privacy" class="policy-link">
-                                    查看隐私协议
+                                    {{ t('common.trackingConsent.privacyLink') }}
                                 </router-link>
                             </n-text>
                         </div>
                     </div>
 
                     <n-space class="action-section">
-                        <n-button secondary @click="handleReject"> 拒绝 </n-button>
-                        <n-button type="primary" @click="handleAccept"> 同意并开启 </n-button>
+                        <n-button secondary @click="handleReject">
+                            {{ t('common.trackingConsent.reject') }}
+                        </n-button>
+                        <n-button type="primary" @click="handleAccept">
+                            {{ t('common.trackingConsent.accept') }}
+                        </n-button>
                     </n-space>
                 </div>
             </n-card>

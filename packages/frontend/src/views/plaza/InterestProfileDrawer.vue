@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import {
     NAlert,
@@ -29,7 +30,7 @@ import {
     getTagStyle
 } from '@/utils/article.ts';
 import { formatDate } from '@/utils/render.ts';
-import { requestErrorMessage } from '@/utils/request.ts';
+import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { trackingAllowed, trackingConsent } from '@/utils/tracking-consent.ts';
 
 const props = defineProps<{
@@ -56,12 +57,32 @@ const TONE_COLOR_MAP: Record<PersonaTagTone, string> = {
     purple: 'var(--ui-category-study-color)'
 };
 
-const RHYTHM_META: Record<ReadingRhythmPeriod, { label: string; range: string; color: string }> = {
-    morning: { label: '上午', range: '06–11', color: 'var(--ui-category-solution-color)' },
-    afternoon: { label: '下午', range: '12–17', color: 'var(--ui-primary-color)' },
-    evening: { label: '晚间', range: '18–22', color: 'var(--ui-category-algorithm-color)' },
-    night: { label: '深夜', range: '23–05', color: 'var(--ui-category-study-color)' }
-};
+const { t } = useI18n();
+
+const RHYTHM_META = computed<
+    Record<ReadingRhythmPeriod, { label: string; range: string; color: string }>
+>(() => ({
+    morning: {
+        label: t('plaza.drawer.rhythmMorning'),
+        range: '06–11',
+        color: 'var(--ui-category-solution-color)'
+    },
+    afternoon: {
+        label: t('plaza.drawer.rhythmAfternoon'),
+        range: '12–17',
+        color: 'var(--ui-primary-color)'
+    },
+    evening: {
+        label: t('plaza.drawer.rhythmEvening'),
+        range: '18–22',
+        color: 'var(--ui-category-algorithm-color)'
+    },
+    night: {
+        label: t('plaza.drawer.rhythmNight'),
+        range: '23–05',
+        color: 'var(--ui-category-study-color)'
+    }
+}));
 
 const maxCategoryShare = computed(() =>
     (props.profile?.categories ?? []).reduce((max, item) => Math.max(max, item.share), 0)
@@ -77,7 +98,7 @@ function formatPercent(share: number): string {
 
 function enableTracking() {
     trackingConsent.value = 'allowed';
-    message.success('已开启个性化推荐与阅读画像');
+    message.success(t('plaza.drawer.enabledNotice'));
 }
 
 async function handleClearProfile() {
@@ -85,13 +106,13 @@ async function handleClearProfile() {
     try {
         const response = await clearInterestProfile();
         if (response.code !== 200) {
-            message.error(response.message || '清空画像失败');
+            message.error(resolveBackendMessage(response, t('plaza.drawer.clearFailed')));
             return;
         }
-        message.success('已清空阅读画像与推荐记录');
+        message.success(t('plaza.drawer.clearedNotice'));
         emit('cleared');
     } catch (failure) {
-        message.error(requestErrorMessage(failure, '清空画像失败'));
+        message.error(requestErrorMessage(failure, t('plaza.drawer.clearFailed')));
     } finally {
         clearing.value = false;
     }
@@ -111,15 +132,15 @@ onMounted(() => {
         placement="right"
         @update:show="value => emit('update:show', value)"
     >
-        <n-drawer-content title="我的兴趣画像" closable>
+        <n-drawer-content :title="t('plaza.drawer.title')" closable>
             <div v-if="!trackingAllowed" class="empty-panel">
-                <n-empty description="尚未开启阅读记录，推荐算法还无法认识你">
+                <n-empty :description="t('plaza.drawer.trackingOff')">
                     <template #extra>
                         <n-button type="primary" size="small" @click="enableTracking">
                             <template #icon>
                                 <n-icon :component="Sparkles" />
                             </template>
-                            开启个性化推荐
+                            {{ t('plaza.drawer.enableBtn') }}
                         </n-button>
                     </template>
                 </n-empty>
@@ -135,13 +156,13 @@ onMounted(() => {
                 {{ error }}
                 <div class="alert-actions">
                     <n-button size="small" :disabled="loading" @click="emit('refresh')">
-                        重试
+                        {{ t('common.actions.retry') }}
                     </n-button>
                 </div>
             </n-alert>
 
             <div v-else-if="profile && profile.viewedCount === 0" class="empty-panel">
-                <n-empty description="还没有阅读记录，先在广场逛几篇文章吧" />
+                <n-empty :description="t('plaza.drawer.empty')" />
             </div>
 
             <div v-else-if="profile" class="profile-body">
@@ -149,12 +170,19 @@ onMounted(() => {
                     <div class="section-head">
                         <span class="section-title">
                             <n-icon :component="Sparkles" size="15" />
-                            算法给你打的标签
+                            {{ t('plaza.drawer.personaTitle') }}
                         </span>
                         <span class="section-meta">
-                            基于近 {{ profile.viewedCount }} 篇阅读 ·
-                            {{ profile.subjectKind === 'user' ? '账号' : '本设备' }}保留
-                            {{ profile.retentionDays }} 天
+                            {{
+                                t('plaza.drawer.personaMeta', {
+                                    count: profile.viewedCount,
+                                    subject:
+                                        profile.subjectKind === 'user'
+                                            ? t('plaza.drawer.subjectUser')
+                                            : t('plaza.drawer.subjectDevice'),
+                                    days: profile.retentionDays
+                                })
+                            }}
                         </span>
                     </div>
 
@@ -178,9 +206,9 @@ onMounted(() => {
                     <div class="section-head">
                         <span class="section-title">
                             <n-icon :component="Tag" size="15" />
-                            高频兴趣主题
+                            {{ t('plaza.drawer.topicsTitle') }}
                         </span>
-                        <span class="section-meta">点击标签搜索同类文章</span>
+                        <span class="section-meta">{{ t('plaza.drawer.topicsHint') }}</span>
                     </div>
 
                     <div class="topic-cloud">
@@ -202,9 +230,9 @@ onMounted(() => {
                     <div class="section-head">
                         <span class="section-title">
                             <n-icon :component="Compass" size="15" />
-                            语义兴趣簇
+                            {{ t('plaza.drawer.clustersTitle') }}
                         </span>
-                        <span class="section-meta">与广场向量召回同步</span>
+                        <span class="section-meta">{{ t('plaza.drawer.clustersHint') }}</span>
                     </div>
 
                     <div class="cluster-list">
@@ -216,7 +244,11 @@ onMounted(() => {
                             <div class="cluster-top">
                                 <span class="cluster-name">{{ cluster.label }}</span>
                                 <span class="cluster-share">
-                                    权重 {{ formatPercent(cluster.share) }}
+                                    {{
+                                        t('plaza.drawer.clusterWeight', {
+                                            value: formatPercent(cluster.share)
+                                        })
+                                    }}
                                 </span>
                             </div>
                             <div class="bar-track">
@@ -250,7 +282,7 @@ onMounted(() => {
                     <div class="section-head">
                         <span class="section-title">
                             <n-icon :component="Layers" size="15" />
-                            分区偏好
+                            {{ t('plaza.drawer.categoriesTitle') }}
                         </span>
                     </div>
 
@@ -284,7 +316,9 @@ onMounted(() => {
                             </div>
                             <span class="category-stat">
                                 <strong>{{ formatPercent(item.share) }}</strong>
-                                <span>{{ item.count }} 篇</span>
+                                <span>{{
+                                    t('plaza.drawer.articleCount', { count: item.count })
+                                }}</span>
                             </span>
                         </RouterLink>
                     </div>
@@ -294,7 +328,7 @@ onMounted(() => {
                     <div class="section-head">
                         <span class="section-title">
                             <n-icon :component="Clock" size="15" />
-                            阅读时段（北京时间）
+                            {{ t('plaza.drawer.rhythmTitle') }}
                         </span>
                     </div>
 
@@ -331,7 +365,7 @@ onMounted(() => {
                     <div class="section-head">
                         <span class="section-title">
                             <n-icon :component="Users" size="15" />
-                            常看作者
+                            {{ t('plaza.drawer.authorsTitle') }}
                         </span>
                     </div>
 
@@ -343,14 +377,16 @@ onMounted(() => {
                             @click="emit('update:show', false)"
                         >
                             <UserLink :user="author" :show-avatar="true" />
-                            <span class="author-count">{{ author.count }} 篇</span>
+                            <span class="author-count">{{
+                                t('plaza.drawer.articleCount', { count: author.count })
+                            }}</span>
                         </div>
                     </div>
                 </section>
 
                 <section v-if="profile.recentArticles.length" class="profile-section">
                     <div class="section-head">
-                        <span class="section-title">近期影响推荐的阅读</span>
+                        <span class="section-title">{{ t('plaza.drawer.recentTitle') }}</span>
                     </div>
 
                     <div class="recent-list">
@@ -374,12 +410,12 @@ onMounted(() => {
                         <template #icon>
                             <n-icon :component="RefreshCw" />
                         </template>
-                        刷新画像
+                        {{ t('plaza.drawer.refreshBtn') }}
                     </n-button>
 
                     <n-popconfirm
-                        positive-text="确认清空"
-                        negative-text="取消"
+                        :positive-text="t('plaza.drawer.clearConfirm')"
+                        :negative-text="t('common.actions.cancel')"
                         :positive-button-props="{ type: 'error', loading: clearing }"
                         @positive-click="handleClearProfile"
                     >
@@ -393,10 +429,10 @@ onMounted(() => {
                                 <template #icon>
                                     <n-icon :component="Trash2" />
                                 </template>
-                                清空记录
+                                {{ t('plaza.drawer.clearBtn') }}
                             </n-button>
                         </template>
-                        将清空你的阅读历史和已推荐记录，广场推荐会重新开始学习。
+                        {{ t('plaza.drawer.clearWarning') }}
                     </n-popconfirm>
                 </div>
             </template>

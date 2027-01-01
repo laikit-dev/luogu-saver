@@ -14,6 +14,7 @@ import {
     type LinkIconDef
 } from '@/utils/link-icons';
 import { formatLuoguUsername, isSuspendedUsername } from '@/utils/user';
+import { i18n } from '@/i18n';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const iconTemplateCache = new Map<LinkIconGroup, HTMLSpanElement>();
@@ -139,13 +140,23 @@ function buildUserIdentitySpan(user: ResolvedLinkUser, labelOverride?: string): 
     const oiColor = prizeLevelColor(user.ccfLevel ?? 0);
     if (oiColor) {
         wrapper.appendChild(
-            createPrizeSvg('0 0 16 16', OI_PATH, oiColor, `OI 等级 ${user.ccfLevel}`)
+            createPrizeSvg(
+                '0 0 16 16',
+                OI_PATH,
+                oiColor,
+                i18n.global.t('user.profile.prizeOi', { level: user.ccfLevel })
+            )
         );
     }
     const xcpcColor = prizeLevelColor(user.xcpcLevel ?? 0);
     if (xcpcColor) {
         wrapper.appendChild(
-            createPrizeSvg('0 0 384 512', XCPC_PATH, xcpcColor, `ICPC/CCPC 等级 ${user.xcpcLevel}`)
+            createPrizeSvg(
+                '0 0 384 512',
+                XCPC_PATH,
+                xcpcColor,
+                i18n.global.t('user.profile.prizeXcpc', { level: user.xcpcLevel })
+            )
         );
     }
     if (user.badge) {
@@ -174,16 +185,17 @@ function applyLuoguContentLinkTarget(anchor: HTMLAnchorElement, mode: LuoguLinkO
     const externalHref = anchor.dataset.lgsExternalHref;
     if (!inSitePath || !externalHref) return;
 
+    const openInSiteLabel = i18n.global.t('article.commentsSection.openInSite');
     const hasDefaultTitle =
         !anchor.dataset.lgsResolvedTitle &&
-        (!anchor.title || anchor.title === '站内打开' || anchor.title === externalHref);
+        (!anchor.title || anchor.title === openInSiteLabel || anchor.title === externalHref);
 
     if (mode === 'saver') {
         anchor.setAttribute('href', inSitePath);
         anchor.removeAttribute('target');
         anchor.removeAttribute('rel');
         if (hasDefaultTitle && !anchor.querySelector('img')) {
-            anchor.title = '站内打开';
+            anchor.title = openInSiteLabel;
         }
     } else {
         anchor.setAttribute('href', externalHref);
@@ -288,10 +300,10 @@ export function scanAndApplyInitialLinkEnhancements(
                 if (isLuoguContentPrompt) {
                     anchor.title =
                         luoguLinkOpenMode === 'saver'
-                            ? '站内打开'
+                            ? i18n.global.t('article.commentsSection.openInSite')
                             : parsed.externalHref || parsed.canonicalHref;
                 } else if (parsed.inSitePath) {
-                    anchor.title = '站内打开';
+                    anchor.title = i18n.global.t('article.commentsSection.openInSite');
                 }
             }
         }
@@ -360,9 +372,15 @@ export function applyResolvedArticleLink(
 
 export function applyResolvedPasteLink(item: PendingMarkdownLink, paste: ResolvedLinkPaste): void {
     const { anchor, originalText, hasImage, bareUrl } = item;
-    const resolvedLabel = paste.authorName ? `${paste.authorName} 的剪贴板` : `剪贴板 ${paste.id}`;
+    const resolvedLabel = paste.authorName
+        ? i18n.global.t('article.commentsSection.pasteBy', { author: paste.authorName })
+        : i18n.global.t('article.commentsSection.pasteId', { id: paste.id });
     anchor.title = paste.preview
-        ? `[剪贴板 ${paste.id}] ${paste.authorName ? paste.authorName + ': ' : ''}${paste.preview}`
+        ? i18n.global.t('article.commentsSection.pastePreview', {
+              id: paste.id,
+              meta: paste.authorName ?? '',
+              preview: paste.preview
+          })
         : resolvedLabel;
     anchor.dataset.lgsResolvedTitle = resolvedLabel;
     if (hasImage) return;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NEmpty, NIcon, NModal, NSelect, NSpin, NSwitch, NTag } from 'naive-ui';
 import { ArrowLeftRight, ArrowRight, GitCompareArrows } from 'lucide-vue-next';
 import {
@@ -41,6 +42,8 @@ const props = withDefaults(
         error: null
     }
 );
+
+const { t } = useI18n();
 
 const emit = defineEmits<{
     'update:show': [value: boolean];
@@ -171,14 +174,14 @@ function handleSwap() {
                         :options="options"
                         size="small"
                         class="version-select"
-                        placeholder="选择基准版本"
-                        aria-label="基准版本"
+                        :placeholder="t('article.compareModal.leftPlaceholder')"
+                        :aria-label="t('article.compareModal.leftAria')"
                         @update:value="val => emit('update:leftVersion', val)"
                     />
                     <n-button
                         size="small"
                         quaternary
-                        aria-label="对调两个版本"
+                        :aria-label="t('article.compareModal.swapAria')"
                         :disabled="leftVersion === null || rightVersion === null"
                         @click="handleSwap"
                     >
@@ -191,8 +194,8 @@ function handleSwap() {
                         :options="options"
                         size="small"
                         class="version-select"
-                        placeholder="选择对比版本"
-                        aria-label="对比版本"
+                        :placeholder="t('article.compareModal.rightPlaceholder')"
+                        :aria-label="t('article.compareModal.rightAria')"
                         @update:value="val => emit('update:rightVersion', val)"
                     />
                 </div>
@@ -207,7 +210,7 @@ function handleSwap() {
                         </n-tag>
                     </template>
                     <label class="context-toggle">
-                        <span>仅看变更</span>
+                        <span>{{ t('article.compareModal.changesOnly') }}</span>
                         <n-switch v-model:value="changesOnly" size="small" />
                     </label>
                 </div>
@@ -216,27 +219,29 @@ function handleSwap() {
             <n-alert v-if="error" type="error">
                 {{ error }}
                 <div class="compare-error-actions">
-                    <n-button size="small" :disabled="loading" @click="emit('retry')"
-                        >重试</n-button
-                    >
+                    <n-button size="small" :disabled="loading" @click="emit('retry')">{{
+                        t('common.actions.retry')
+                    }}</n-button>
                 </div>
             </n-alert>
 
-            <n-spin v-else :show="loading" aria-label="正在加载版本比对内容">
+            <n-spin v-else :show="loading" :aria-label="t('article.compareModal.loading')">
                 <div v-if="sameVersionSelected" class="compare-empty">
-                    <n-empty description="请选择两个不同的版本进行比对" />
+                    <n-empty :description="t('article.compareModal.sameVersion')" />
                 </div>
 
                 <div
                     v-else-if="leftContent && rightContent && !hasAnyDifference && !loading"
                     class="compare-empty"
                 >
-                    <n-empty description="两个版本内容完全一致" />
+                    <n-empty :description="t('article.compareModal.identical')" />
                 </div>
 
                 <div v-else-if="leftContent && rightContent" class="compare-content">
                     <section v-if="fieldDiffs.length > 0" class="structured-section">
-                        <div class="section-label">属性变更</div>
+                        <div class="section-label">
+                            {{ t('article.compareModal.fieldChanges') }}
+                        </div>
                         <div class="field-diff-list">
                             <div
                                 v-for="field in fieldDiffs"
@@ -244,9 +249,13 @@ function handleSwap() {
                                 class="field-diff-row"
                             >
                                 <span class="field-name">{{ field.label }}</span>
-                                <span class="field-old">{{ field.before || '（空）' }}</span>
+                                <span class="field-old">{{
+                                    field.before || t('article.compareModal.emptyValue')
+                                }}</span>
                                 <n-icon :component="ArrowRight" size="14" class="field-arrow" />
-                                <span class="field-new">{{ field.after || '（空）' }}</span>
+                                <span class="field-new">{{
+                                    field.after || t('article.compareModal.emptyValue')
+                                }}</span>
                             </div>
                         </div>
                     </section>
@@ -256,7 +265,11 @@ function handleSwap() {
                         class="structured-section"
                     >
                         <div class="section-label">
-                            {{ leftContent.listLabel || rightContent.listLabel || '列表变更' }}
+                            {{
+                                leftContent.listLabel ||
+                                rightContent.listLabel ||
+                                t('article.compareModal.listChanges')
+                            }}
                         </div>
                         <div class="list-diff-tags">
                             <n-tag
@@ -285,7 +298,11 @@ function handleSwap() {
                         >
                             {{ leftContent.textLabel || rightContent.textLabel }}
                         </div>
-                        <div class="diff-viewport" role="region" aria-label="逐行文本差异">
+                        <div
+                            class="diff-viewport"
+                            role="region"
+                            :aria-label="t('article.compareModal.diffRegionAria')"
+                        >
                             <table class="diff-table">
                                 <tbody>
                                     <template
@@ -307,7 +324,11 @@ function handleSwap() {
                                                     class="expand-hunk-btn"
                                                     @click="expandHunk(item.id)"
                                                 >
-                                                    展开 {{ item.lines.length }} 行未变更内容
+                                                    {{
+                                                        t('article.compareModal.expandUnchanged', {
+                                                            count: item.lines.length
+                                                        })
+                                                    }}
                                                 </button>
                                             </td>
                                         </tr>

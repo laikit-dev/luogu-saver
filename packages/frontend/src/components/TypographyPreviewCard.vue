@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NSpin } from 'naive-ui';
 import { CODE_THEME_PRESETS } from '@/composables/codeThemePresets.ts';
 import { useCodeTheme } from '@/composables/useCodeTheme.ts';
@@ -7,6 +8,7 @@ import { useReadingFont } from '@/composables/useReadingFont.ts';
 import { uiThemeKey } from '@/styles/theme/themeKeys.ts';
 
 const uiTheme = inject(uiThemeKey);
+const { t } = useI18n();
 const { currentReadingFontOption, readingFontLoading } = useReadingFont();
 const { lightShikiTheme, darkShikiTheme } = useCodeTheme();
 
@@ -22,17 +24,18 @@ const activeCodePreview = computed(() => {
 </script>
 
 <template>
-    <div class="font-preview-card" aria-label="字体与代码预览">
+    <div class="font-preview-card" :aria-label="t('settings.typographyPreview.ariaLabel')">
         <div class="font-preview-header">
-            <span class="font-preview-title">P1001 归档阅读预览</span>
+            <span class="font-preview-title">{{ t('settings.typographyPreview.title') }}</span>
             <span v-if="readingFontLoading" class="font-preview-status">
                 <n-spin size="small" />
-                <span>正在加载字体…</span>
+                <span>{{ t('settings.typographyPreview.loading') }}</span>
             </span>
         </div>
         <p class="font-preview-body">
             {{ currentReadingFontOption.description }}
-            时间复杂度 <code>O(n log n)</code>。
+            {{ t('settings.typographyPreview.complexityPrefix') }}<code>O(n log n)</code
+            >{{ t('settings.typographyPreview.complexitySuffix') }}
         </p>
         <pre
             class="font-preview-code"

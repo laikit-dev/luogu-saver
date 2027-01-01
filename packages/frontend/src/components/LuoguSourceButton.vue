@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NButton, NButtonGroup, NIcon, NPopover } from 'naive-ui';
 import { ChevronDown, ExternalLink } from 'lucide-vue-next';
 import {
@@ -21,6 +22,7 @@ const props = withDefaults(
         block: false
     }
 );
+const { t } = useI18n();
 const { buildLuoguUrl } = useLuoguSource();
 const show = ref(false);
 const hoverEnabled = ref(false);
@@ -57,7 +59,7 @@ onUnmounted(() => hoverQuery?.removeEventListener('change', updateHover));
         rel="noopener noreferrer"
     >
         <template #icon><n-icon :component="ExternalLink" /></template>
-        原站
+        {{ t('common.luoguSource.label') }}
     </n-button>
     <n-button-group v-else :class="{ 'is-block': block }">
         <n-button
@@ -70,7 +72,7 @@ onUnmounted(() => hoverQuery?.removeEventListener('change', updateHover));
             rel="noopener noreferrer"
         >
             <template #icon><n-icon :component="ExternalLink" /></template>
-            原站
+            {{ t('common.luoguSource.label') }}
         </n-button>
         <n-popover
             v-model:show="show"
@@ -84,14 +86,14 @@ onUnmounted(() => hoverQuery?.removeEventListener('change', updateHover));
                     class="source-domain-toggle"
                     :size="size"
                     secondary
-                    aria-label="选择原站域名"
+                    :aria-label="t('common.luoguSource.selectDomainAria')"
                     aria-haspopup="true"
                     :aria-expanded="show"
                 >
                     <template #icon><n-icon :component="ChevronDown" /></template>
                 </n-button>
             </template>
-            <nav class="source-options" aria-label="选择原站域名">
+            <nav class="source-options" :aria-label="t('common.luoguSource.selectDomainAria')">
                 <a
                     v-for="option in LUOGU_SOURCE_OPTIONS"
                     :key="option.value"

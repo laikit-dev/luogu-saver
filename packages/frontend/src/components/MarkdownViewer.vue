@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { NAlert, useMessage } from 'naive-ui';
 import '@/styles/markdown.css';
@@ -43,6 +44,7 @@ const emit = defineEmits<{
 
 const router = useRouter();
 const message = useMessage();
+const { t } = useI18n();
 const reducedMotion = useReducedMotion();
 const { autoPanguEnabled } = useAutoPangu();
 const { effectiveLocale } = useLocale();
@@ -137,8 +139,8 @@ const addCopyButtons = (root: HTMLElement) => {
         button.type = 'button';
         button.className = 'copy-code-btn';
         button.appendChild(copy.cloneNode(true));
-        button.title = '复制代码';
-        button.setAttribute('aria-label', '复制代码');
+        button.title = t('article.viewer.copyCode');
+        button.setAttribute('aria-label', t('article.viewer.copyCode'));
         wrapper.appendChild(button);
     });
 };
@@ -152,7 +154,7 @@ const handleCopyCodeClick = async (button: HTMLButtonElement) => {
 
     try {
         await navigator.clipboard.writeText(codeText);
-        message.success('已复制代码');
+        message.success(t('article.viewer.copiedCode'));
         const { copy, check } = getSvgTemplates();
         button.replaceChildren(check.cloneNode(true));
         button.classList.add('is-copied');
@@ -168,7 +170,7 @@ const handleCopyCodeClick = async (button: HTMLButtonElement) => {
         );
     } catch (err) {
         console.error('Copy code failed:', err);
-        message.error('复制失败');
+        message.error(t('article.viewer.copyFailed'));
     }
 };
 
@@ -422,12 +424,16 @@ onUnmounted(() => {
             aria-live="polite"
         >
             <span class="markdown-loading-spinner" aria-hidden="true" />
-            <span>{{ rendering ? '正在渲染...' : '加载中...' }}</span>
+            <span>{{ rendering ? t('common.status.rendering') : t('common.status.loading') }}</span>
         </div>
-        <n-alert v-else-if="renderFailed" type="error" title="正文渲染失败">
-            正文暂时无法显示，请刷新页面重试。
+        <n-alert
+            v-else-if="renderFailed"
+            type="error"
+            :title="t('article.viewer.renderFailedTitle')"
+        >
+            {{ t('article.viewer.renderFailedDesc') }}
         </n-alert>
-        <div v-else-if="!renderedContent" class="empty-tip">暂无内容</div>
+        <div v-else-if="!renderedContent" class="empty-tip">{{ t('common.status.empty') }}</div>
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div
             v-else

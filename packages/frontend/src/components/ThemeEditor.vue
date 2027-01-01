@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import {
     NAlert,
     NButton,
@@ -44,7 +45,7 @@ import {
     uiThemePresetKey,
     type UiThemeVars
 } from '@/styles/theme/themeKeys.ts';
-import { resolvePresetThemeVars, THEME_MODE_OPTIONS } from '@/styles/theme/presets.ts';
+import { resolvePresetThemeVars } from '@/styles/theme/presets.ts';
 
 const effectiveTheme = inject(uiThemeKey);
 const uiTheme = inject(uiThemeRawKey);
@@ -52,6 +53,7 @@ const mode = inject(uiThemeModeKey);
 const preset = inject(uiThemePresetKey);
 const message = useMessage();
 const dialog = useDialog();
+const { t } = useI18n();
 
 if (!uiTheme || !effectiveTheme || !mode || !preset) {
     throw new Error('ThemeEditor 必须在 provider 内部使用');
@@ -131,12 +133,16 @@ const pillRadiusNumber = computed({
     }
 });
 
-const codeThemeOptions = [
-    { label: '浅色代码主题', value: 'light' },
-    { label: '深色代码主题', value: 'dark' }
-];
+const codeThemeOptions = computed(() => [
+    { label: t('settings.themeEditor.codeThemeLight'), value: 'light' },
+    { label: t('settings.themeEditor.codeThemeDark'), value: 'dark' }
+]);
 
-const modeOptions = [...THEME_MODE_OPTIONS];
+const modeOptions = computed(() => [
+    { label: t('settings.themeMode.auto'), value: 'auto' },
+    { label: t('settings.themeMode.light'), value: 'light' },
+    { label: t('settings.themeMode.dark'), value: 'dark' }
+]);
 const { surfaceStyle, surfaceStyleOptions } = useSurfaceStyle();
 const { grayscaleEnabled, grayscaleMode, grayscaleModeOptions } = useGrayscaleMode();
 const { autoPanguEnabled } = useAutoPangu();
@@ -180,125 +186,212 @@ const {
 const getCodePreviewPalette = (item: CodeThemePreset) =>
     item.preview[effectiveTheme.value.codeTheme === 'dark' ? 'dark' : 'light'];
 
-const mainColorItems = [
-    { key: 'bodyColor', label: '页面背景色' },
-    { key: 'bodyGradientStart', label: '页面渐变起始色' },
-    { key: 'bodyGradientEnd', label: '页面渐变结束色' },
-    { key: 'primaryColor', label: '主色' },
-    { key: 'cardColor', label: '卡片背景色' }
-] as const satisfies readonly ColorEditorItem[];
+const mainColorItems = computed<readonly ColorEditorItem[]>(() => [
+    { key: 'bodyColor', label: t('settings.themeEditor.colors.bodyColor') },
+    { key: 'bodyGradientStart', label: t('settings.themeEditor.colors.bodyGradientStart') },
+    { key: 'bodyGradientEnd', label: t('settings.themeEditor.colors.bodyGradientEnd') },
+    { key: 'primaryColor', label: t('settings.themeEditor.colors.primaryColor') },
+    { key: 'cardColor', label: t('settings.themeEditor.colors.cardColor') }
+]);
 
-const advancedColorGroups = [
+const advancedColorGroups = computed<readonly ColorEditorGroup[]>(() => [
     {
         name: 'layout',
-        title: '页面与布局',
+        title: t('settings.themeEditor.groupLayout'),
         items: [
-            { key: 'translucentCardColor', label: '半透明卡片背景色' },
-            { key: 'borderColor', label: '边框颜色' },
-            { key: 'panelColor', label: '面板背景色' },
-            { key: 'footerTextColor', label: '页脚文本色' },
-            { key: 'iconColor', label: '图标颜色' }
+            {
+                key: 'translucentCardColor',
+                label: t('settings.themeEditor.colors.translucentCardColor')
+            },
+            { key: 'borderColor', label: t('settings.themeEditor.colors.borderColor') },
+            { key: 'panelColor', label: t('settings.themeEditor.colors.panelColor') },
+            { key: 'footerTextColor', label: t('settings.themeEditor.colors.footerTextColor') },
+            { key: 'iconColor', label: t('settings.themeEditor.colors.iconColor') }
         ]
     },
     {
         name: 'text',
-        title: '文字与链接',
+        title: t('settings.themeEditor.groupText'),
         items: [
-            { key: 'cardTitleColor', label: '卡片标题颜色' },
-            { key: 'textColor', label: '正文颜色' },
-            { key: 'secondaryTextColor', label: '次要文字颜色' },
-            { key: 'mutedTextColor', label: '弱化文字颜色' },
-            { key: 'linkColor', label: '链接颜色' },
-            { key: 'linkHoverColor', label: '链接悬停颜色' }
+            { key: 'cardTitleColor', label: t('settings.themeEditor.colors.cardTitleColor') },
+            { key: 'textColor', label: t('settings.themeEditor.colors.textColor') },
+            {
+                key: 'secondaryTextColor',
+                label: t('settings.themeEditor.colors.secondaryTextColor')
+            },
+            { key: 'mutedTextColor', label: t('settings.themeEditor.colors.mutedTextColor') },
+            { key: 'linkColor', label: t('settings.themeEditor.colors.linkColor') },
+            { key: 'linkHoverColor', label: t('settings.themeEditor.colors.linkHoverColor') }
         ]
     },
     {
         name: 'control',
-        title: '控件',
+        title: t('settings.themeEditor.groupControl'),
         items: [
-            { key: 'controlColor', label: '控件背景色' },
-            { key: 'controlColorFocus', label: '控件聚焦背景色' },
-            { key: 'controlColorDisabled', label: '控件禁用背景色' },
-            { key: 'controlTextColor', label: '控件文字颜色' },
-            { key: 'controlPlaceholderColor', label: '控件占位文字颜色' },
-            { key: 'controlBorderColor', label: '控件边框颜色' },
-            { key: 'controlBorderHoverColor', label: '控件悬停边框颜色' },
-            { key: 'controlBorderFocusColor', label: '控件聚焦边框颜色' },
-            { key: 'controlTagColor', label: '控件标签背景色' },
-            { key: 'controlTagTextColor', label: '控件标签文字颜色' },
-            { key: 'sliderRailColor', label: '滑动条轨道色' },
-            { key: 'sliderRailHoverColor', label: '滑动条悬停轨道色' },
-            { key: 'sliderFillColor', label: '滑动条填充色' },
-            { key: 'sliderFillHoverColor', label: '滑动条悬停填充色' },
-            { key: 'sliderHandleColor', label: '滑动条手柄色' },
-            { key: 'backTopColor', label: '返回顶部背景色' },
-            { key: 'backTopHoverColor', label: '返回顶部悬停背景色' },
-            { key: 'backTopIconColor', label: '返回顶部图标色' },
-            { key: 'backTopIconHoverColor', label: '返回顶部悬停图标色' }
+            { key: 'controlColor', label: t('settings.themeEditor.colors.controlColor') },
+            { key: 'controlColorFocus', label: t('settings.themeEditor.colors.controlColorFocus') },
+            {
+                key: 'controlColorDisabled',
+                label: t('settings.themeEditor.colors.controlColorDisabled')
+            },
+            { key: 'controlTextColor', label: t('settings.themeEditor.colors.controlTextColor') },
+            {
+                key: 'controlPlaceholderColor',
+                label: t('settings.themeEditor.colors.controlPlaceholderColor')
+            },
+            {
+                key: 'controlBorderColor',
+                label: t('settings.themeEditor.colors.controlBorderColor')
+            },
+            {
+                key: 'controlBorderHoverColor',
+                label: t('settings.themeEditor.colors.controlBorderHoverColor')
+            },
+            {
+                key: 'controlBorderFocusColor',
+                label: t('settings.themeEditor.colors.controlBorderFocusColor')
+            },
+            { key: 'controlTagColor', label: t('settings.themeEditor.colors.controlTagColor') },
+            {
+                key: 'controlTagTextColor',
+                label: t('settings.themeEditor.colors.controlTagTextColor')
+            },
+            { key: 'sliderRailColor', label: t('settings.themeEditor.colors.sliderRailColor') },
+            {
+                key: 'sliderRailHoverColor',
+                label: t('settings.themeEditor.colors.sliderRailHoverColor')
+            },
+            { key: 'sliderFillColor', label: t('settings.themeEditor.colors.sliderFillColor') },
+            {
+                key: 'sliderFillHoverColor',
+                label: t('settings.themeEditor.colors.sliderFillHoverColor')
+            },
+            { key: 'sliderHandleColor', label: t('settings.themeEditor.colors.sliderHandleColor') },
+            { key: 'backTopColor', label: t('settings.themeEditor.colors.backTopColor') },
+            { key: 'backTopHoverColor', label: t('settings.themeEditor.colors.backTopHoverColor') },
+            { key: 'backTopIconColor', label: t('settings.themeEditor.colors.backTopIconColor') },
+            {
+                key: 'backTopIconHoverColor',
+                label: t('settings.themeEditor.colors.backTopIconHoverColor')
+            }
         ]
     },
     {
         name: 'markdown',
-        title: 'Markdown 与代码',
+        title: t('settings.themeEditor.groupMarkdown'),
         items: [
-            { key: 'codeBackgroundColor', label: '普通代码块背景色' },
-            { key: 'codeTextColor', label: '普通代码块文字颜色' },
-            { key: 'inlineCodeBackgroundColor', label: '行内代码背景色' },
-            { key: 'inlineCodeTextColor', label: '行内代码文字颜色' },
-            { key: 'markBackgroundColor', label: '标记背景色' },
-            { key: 'tableHeaderColor', label: '表头背景色' },
-            { key: 'scrollbarTrackColor', label: '滚动条轨道色' },
-            { key: 'scrollbarThumbColor', label: '滚动条滑块色' },
-            { key: 'copyButtonBackgroundColor', label: '复制按钮背景色' },
-            { key: 'copyButtonTextColor', label: '复制按钮文字颜色' }
+            {
+                key: 'codeBackgroundColor',
+                label: t('settings.themeEditor.colors.codeBackgroundColor')
+            },
+            { key: 'codeTextColor', label: t('settings.themeEditor.colors.codeTextColor') },
+            {
+                key: 'inlineCodeBackgroundColor',
+                label: t('settings.themeEditor.colors.inlineCodeBackgroundColor')
+            },
+            {
+                key: 'inlineCodeTextColor',
+                label: t('settings.themeEditor.colors.inlineCodeTextColor')
+            },
+            {
+                key: 'markBackgroundColor',
+                label: t('settings.themeEditor.colors.markBackgroundColor')
+            },
+            { key: 'tableHeaderColor', label: t('settings.themeEditor.colors.tableHeaderColor') },
+            {
+                key: 'scrollbarTrackColor',
+                label: t('settings.themeEditor.colors.scrollbarTrackColor')
+            },
+            {
+                key: 'scrollbarThumbColor',
+                label: t('settings.themeEditor.colors.scrollbarThumbColor')
+            },
+            {
+                key: 'copyButtonBackgroundColor',
+                label: t('settings.themeEditor.colors.copyButtonBackgroundColor')
+            },
+            {
+                key: 'copyButtonTextColor',
+                label: t('settings.themeEditor.colors.copyButtonTextColor')
+            }
         ]
     },
     {
         name: 'status',
-        title: '状态与强调',
+        title: t('settings.themeEditor.groupStatus'),
         items: [
-            { key: 'infoColor', label: '信息色' },
-            { key: 'successColor', label: '成功色' },
-            { key: 'warningColor', label: '警告色' },
-            { key: 'errorColor', label: '错误色' },
-            { key: 'alertInfoBackgroundColor', label: '信息提示背景色' },
-            { key: 'alertSuccessBackgroundColor', label: '成功提示背景色' },
-            { key: 'alertWarningBackgroundColor', label: '警告提示背景色' },
-            { key: 'alertErrorBackgroundColor', label: '错误提示背景色' },
-            { key: 'orangeColor', label: '橙色强调' },
-            { key: 'cyanColor', label: '青色强调' },
-            { key: 'mutedAccentColor', label: '弱化强调色' },
-            { key: 'primaryColorHover', label: '主色悬停色' },
-            { key: 'primaryColorPressed', label: '主色按压色' },
-            { key: 'primaryColorSuppl', label: '补充主色' }
+            { key: 'infoColor', label: t('settings.themeEditor.colors.infoColor') },
+            { key: 'successColor', label: t('settings.themeEditor.colors.successColor') },
+            { key: 'warningColor', label: t('settings.themeEditor.colors.warningColor') },
+            { key: 'errorColor', label: t('settings.themeEditor.colors.errorColor') },
+            {
+                key: 'alertInfoBackgroundColor',
+                label: t('settings.themeEditor.colors.alertInfoBackgroundColor')
+            },
+            {
+                key: 'alertSuccessBackgroundColor',
+                label: t('settings.themeEditor.colors.alertSuccessBackgroundColor')
+            },
+            {
+                key: 'alertWarningBackgroundColor',
+                label: t('settings.themeEditor.colors.alertWarningBackgroundColor')
+            },
+            {
+                key: 'alertErrorBackgroundColor',
+                label: t('settings.themeEditor.colors.alertErrorBackgroundColor')
+            },
+            { key: 'orangeColor', label: t('settings.themeEditor.colors.orangeColor') },
+            { key: 'cyanColor', label: t('settings.themeEditor.colors.cyanColor') },
+            { key: 'mutedAccentColor', label: t('settings.themeEditor.colors.mutedAccentColor') },
+            { key: 'primaryColorHover', label: t('settings.themeEditor.colors.primaryColorHover') },
+            {
+                key: 'primaryColorPressed',
+                label: t('settings.themeEditor.colors.primaryColorPressed')
+            },
+            { key: 'primaryColorSuppl', label: t('settings.themeEditor.colors.primaryColorSuppl') }
         ]
     },
     {
         name: 'category',
-        title: '文章分类',
+        title: t('settings.themeEditor.groupCategory'),
         items: [
-            { key: 'categoryPersonalColor', label: '个人记录颜色' },
-            { key: 'categorySolutionColor', label: '题解颜色' },
-            { key: 'categoryTechColor', label: '科技工程颜色' },
-            { key: 'categoryAlgorithmColor', label: '算法理论颜色' },
-            { key: 'categoryLifeColor', label: '生活游记颜色' },
-            { key: 'categoryStudyColor', label: '学习文化课颜色' },
-            { key: 'categoryFunColor', label: '休闲娱乐颜色' },
-            { key: 'categoryChatColor', label: '闲话颜色' },
-            { key: 'categoryUnknownColor', label: '未知分类颜色' }
+            {
+                key: 'categoryPersonalColor',
+                label: t('settings.themeEditor.colors.categoryPersonalColor')
+            },
+            {
+                key: 'categorySolutionColor',
+                label: t('settings.themeEditor.colors.categorySolutionColor')
+            },
+            { key: 'categoryTechColor', label: t('settings.themeEditor.colors.categoryTechColor') },
+            {
+                key: 'categoryAlgorithmColor',
+                label: t('settings.themeEditor.colors.categoryAlgorithmColor')
+            },
+            { key: 'categoryLifeColor', label: t('settings.themeEditor.colors.categoryLifeColor') },
+            {
+                key: 'categoryStudyColor',
+                label: t('settings.themeEditor.colors.categoryStudyColor')
+            },
+            { key: 'categoryFunColor', label: t('settings.themeEditor.colors.categoryFunColor') },
+            { key: 'categoryChatColor', label: t('settings.themeEditor.colors.categoryChatColor') },
+            {
+                key: 'categoryUnknownColor',
+                label: t('settings.themeEditor.colors.categoryUnknownColor')
+            }
         ]
     }
-] as const satisfies readonly ColorEditorGroup[];
+]);
 
 const handleResetToPreset = () => {
     dialog.warning({
-        title: '重置为当前预设？',
-        content: '当前预设下的全部自定义主题设置都会被预设值覆盖，且无法撤销。',
-        positiveText: '重置',
-        negativeText: '取消',
+        title: t('settings.themeEditor.resetDialogTitle'),
+        content: t('settings.themeEditor.resetDialogContent'),
+        positiveText: t('settings.themeEditor.resetDialogConfirm'),
+        negativeText: t('common.actions.cancel'),
         onPositiveClick: () => {
             uiTheme.value = resolvePresetThemeVars(preset.value, mode.value, prefersDark.value);
-            message.success('已重置为当前预设');
+            message.success(t('settings.themeEditor.resetSuccess'));
         }
     });
 };
@@ -321,15 +414,24 @@ const handleResetToPreset = () => {
         }"
     >
         <n-drawer-content
-            title="主题编辑器"
+            :title="t('settings.themeEditor.title')"
             closable
             :style="{ '--n-color': effectiveTheme?.cardColor }"
         >
             <div class="editor-sections">
-                <section class="editor-section" aria-label="配色模式与主题预设">
+                <section
+                    class="editor-section"
+                    :aria-label="t('settings.themeEditor.modeAndPresetAria')"
+                >
                     <div class="mode-row">
-                        <span class="section-heading">配色模式</span>
-                        <n-radio-group v-model:value="mode" size="small" aria-label="配色模式">
+                        <span class="section-heading">{{
+                            t('settings.appearance.themeModeTitle')
+                        }}</span>
+                        <n-radio-group
+                            v-model:value="mode"
+                            size="small"
+                            :aria-label="t('settings.appearance.themeModeTitle')"
+                        >
                             <n-radio-button
                                 v-for="option in modeOptions"
                                 :key="option.value"
@@ -342,15 +444,15 @@ const handleResetToPreset = () => {
 
                     <div class="mode-row">
                         <span class="section-heading section-heading-with-badge">
-                            <span>界面风格</span>
+                            <span>{{ t('settings.appearance.surfaceStyleTitle') }}</span>
                             <span v-if="isFeatureNew('flat-surface')" class="feature-new-tag">
-                                新
+                                {{ t('settings.newBadge') }}
                             </span>
                         </span>
                         <n-radio-group
                             v-model:value="surfaceStyle"
                             size="small"
-                            aria-label="界面风格"
+                            :aria-label="t('settings.appearance.surfaceStyleTitle')"
                         >
                             <n-radio-button
                                 v-for="option in surfaceStyleOptions"
@@ -364,18 +466,18 @@ const handleResetToPreset = () => {
 
                     <div class="mode-row">
                         <span class="section-heading section-heading-with-badge">
-                            <span>低饱和度模式</span>
+                            <span>{{ t('settings.appearance.grayscaleTitle') }}</span>
                             <span
                                 v-if="isFeatureNew('low-saturation-mode')"
                                 class="feature-new-tag"
                             >
-                                新
+                                {{ t('settings.newBadge') }}
                             </span>
                         </span>
                         <n-radio-group
                             v-model:value="grayscaleMode"
                             size="small"
-                            aria-label="低饱和度模式"
+                            :aria-label="t('settings.appearance.grayscaleTitle')"
                         >
                             <n-radio-button
                                 v-for="option in grayscaleModeOptions"
@@ -392,19 +494,32 @@ const handleResetToPreset = () => {
                         :bordered="false"
                         class="grayscale-alert"
                     >
-                        启用低饱和度模式后，主题预设仅生效背景色系，自定义颜色配置将失效并已禁用。
+                        {{ t('settings.themeEditor.grayscaleAlert') }}
                     </n-alert>
 
-                    <div class="section-heading">主题预设</div>
+                    <div class="section-heading">
+                        {{ t('settings.appearance.themePresetTitle') }}
+                    </div>
                     <ThemePresetGrid v-model="preset" :mode="mode" layout="compact" />
                 </section>
 
-                <section class="editor-section code-preset-section" aria-label="代码主题">
+                <section
+                    class="editor-section code-preset-section"
+                    :aria-label="t('settings.themeEditor.codeThemeTitle')"
+                >
                     <div class="section-heading-row">
-                        <span class="section-heading">代码主题</span>
-                        <span v-if="!activeCodeThemePreset" class="custom-badge">自定义搭配</span>
+                        <span class="section-heading">{{
+                            t('settings.themeEditor.codeThemeTitle')
+                        }}</span>
+                        <span v-if="!activeCodeThemePreset" class="custom-badge">{{
+                            t('settings.themeEditor.customBadge')
+                        }}</span>
                     </div>
-                    <div class="code-preset-grid" role="group" aria-label="代码主题预设">
+                    <div
+                        class="code-preset-grid"
+                        role="group"
+                        :aria-label="t('settings.themeEditor.codeThemePresetAria')"
+                    >
                         <button
                             v-for="item in codeThemePresets"
                             :key="item.id"
@@ -458,28 +573,38 @@ const handleResetToPreset = () => {
                             </div>
                             <div class="code-preset-meta">
                                 <span class="preset-name">{{ item.label }}</span>
-                                <span class="preset-tag">{{ item.tag }}</span>
+                                <span class="preset-tag">{{
+                                    t(`settings.codePresets.${item.id}`)
+                                }}</span>
                             </div>
                         </button>
                     </div>
                 </section>
 
-                <section class="editor-section typography-section" aria-label="字体与排版">
-                    <div class="section-heading">字体与排版</div>
+                <section
+                    class="editor-section typography-section"
+                    :aria-label="t('settings.themeEditor.typographyTitle')"
+                >
+                    <div class="section-heading">
+                        {{ t('settings.themeEditor.typographyTitle') }}
+                    </div>
                     <n-form label-placement="top" label-width="auto" class="compact-form">
-                        <n-form-item label="文章阅读字体">
+                        <n-form-item :label="t('settings.appearance.readingFontTitle')">
                             <n-select
                                 v-model:value="readingFont"
                                 :options="readingFontSelectOptions"
                             />
                         </n-form-item>
-                        <n-form-item label="代码字体">
+                        <n-form-item :label="t('settings.appearance.codeFontTitle')">
                             <n-select v-model:value="codeFont" :options="codeFontOptions" />
                         </n-form-item>
-                        <n-form-item v-if="codeFont === 'custom'" label="自定义代码字体">
+                        <n-form-item
+                            v-if="codeFont === 'custom'"
+                            :label="t('settings.appearance.customCodeFontTitle')"
+                        >
                             <n-input
                                 v-model:value="customCodeFont"
-                                placeholder="例如：Maple Mono, Sarasa Mono SC"
+                                :placeholder="t('settings.appearance.customCodeFontPlaceholder')"
                                 clearable
                             />
                         </n-form-item>
@@ -487,20 +612,29 @@ const handleResetToPreset = () => {
 
                     <div class="switch-row">
                         <span class="section-heading-with-badge">
-                            <span>文章自动排版</span>
+                            <span>{{ t('settings.autoPangu.title') }}</span>
                             <span v-if="isFeatureNew('auto-pangu')" class="feature-new-tag">
-                                新
+                                {{ t('settings.newBadge') }}
                             </span>
                         </span>
-                        <n-switch v-model:value="autoPanguEnabled" aria-label="文章自动排版" />
+                        <n-switch
+                            v-model:value="autoPanguEnabled"
+                            :aria-label="t('settings.autoPangu.title')"
+                        />
                     </div>
 
                     <TypographyPreviewCard />
                 </section>
 
-                <section class="editor-section advanced-section" aria-label="高级选项">
+                <section
+                    class="editor-section advanced-section"
+                    :aria-label="t('settings.themeEditor.advancedOptions')"
+                >
                     <n-collapse class="advanced-collapse">
-                        <n-collapse-item title="高级选项" name="advanced">
+                        <n-collapse-item
+                            :title="t('settings.themeEditor.advancedOptions')"
+                            name="advanced"
+                        >
                             <n-form
                                 v-if="uiTheme"
                                 class="theme-editor-form"
@@ -514,10 +648,13 @@ const handleResetToPreset = () => {
                                     :bordered="false"
                                     class="grayscale-alert"
                                 >
-                                    低饱和度模式下所有颜色配置已禁用，其他代码排版与阴影圆角设置仍可生效。
+                                    {{ t('settings.themeEditor.grayscaleAdvancedAlert') }}
                                 </n-alert>
                                 <n-collapse>
-                                    <n-collapse-item title="主要" name="main">
+                                    <n-collapse-item
+                                        :title="t('settings.themeEditor.groupMain')"
+                                        name="main"
+                                    >
                                         <n-form-item
                                             v-for="item in mainColorItems"
                                             :key="item.key"
@@ -530,7 +667,10 @@ const handleResetToPreset = () => {
                                                 show-alpha
                                             />
                                         </n-form-item>
-                                        <n-form-item label="代码主题" path="codeTheme">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.codeThemeTitle')"
+                                            path="codeTheme"
+                                        >
                                             <n-select
                                                 v-model:value="uiTheme.codeTheme"
                                                 :options="codeThemeOptions"
@@ -558,26 +698,38 @@ const handleResetToPreset = () => {
                                         </n-form-item>
                                     </n-collapse-item>
 
-                                    <n-collapse-item title="代码高亮与排版" name="code-advanced">
-                                        <n-form-item label="代码明暗模式" path="codeTheme">
+                                    <n-collapse-item
+                                        :title="t('settings.themeEditor.groupCodeAdvanced')"
+                                        name="code-advanced"
+                                    >
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.codeModeLabel')"
+                                            path="codeTheme"
+                                        >
                                             <n-select
                                                 v-model:value="uiTheme.codeTheme"
                                                 :options="codeThemeOptions"
                                             />
                                         </n-form-item>
-                                        <n-form-item label="浅色高亮主题">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.lightShikiLabel')"
+                                        >
                                             <n-select
                                                 v-model:value="lightShikiTheme"
                                                 :options="lightShikiThemeOptions"
                                             />
                                         </n-form-item>
-                                        <n-form-item label="深色高亮主题">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.darkShikiLabel')"
+                                        >
                                             <n-select
                                                 v-model:value="darkShikiTheme"
                                                 :options="darkShikiThemeOptions"
                                             />
                                         </n-form-item>
-                                        <n-form-item label="代码字号 (px)">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.codeFontSize')"
+                                        >
                                             <n-input-number
                                                 v-model:value="codeFontSize"
                                                 :min="12"
@@ -585,7 +737,9 @@ const handleResetToPreset = () => {
                                                 :step="0.5"
                                             />
                                         </n-form-item>
-                                        <n-form-item label="代码行高">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.codeLineHeight')"
+                                        >
                                             <n-input-number
                                                 v-model:value="codeLineHeight"
                                                 :min="1.3"
@@ -594,11 +748,13 @@ const handleResetToPreset = () => {
                                             />
                                         </n-form-item>
                                         <div class="switch-row">
-                                            <span>显示行号</span>
+                                            <span>{{
+                                                t('settings.themeEditor.showLineNumbers')
+                                            }}</span>
                                             <n-switch v-model:value="codeShowLineNumbers" />
                                         </div>
                                         <div class="switch-row">
-                                            <span>自动换行</span>
+                                            <span>{{ t('settings.themeEditor.wordWrap') }}</span>
                                             <n-switch v-model:value="codeWordWrap" />
                                         </div>
                                         <n-button
@@ -607,24 +763,36 @@ const handleResetToPreset = () => {
                                             class="code-reset-btn"
                                             @click="resetCodeThemeSettings"
                                         >
-                                            恢复默认代码设置
+                                            {{ t('settings.themeEditor.resetCodeBtn') }}
                                         </n-button>
                                     </n-collapse-item>
 
-                                    <n-collapse-item title="阴影与圆角" name="shape">
-                                        <n-form-item label="卡片阴影" path="cardShadow">
+                                    <n-collapse-item
+                                        :title="t('settings.themeEditor.groupShape')"
+                                        name="shape"
+                                    >
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.cardShadow')"
+                                            path="cardShadow"
+                                        >
                                             <n-input v-model:value="uiTheme.cardShadow" />
                                         </n-form-item>
-                                        <n-form-item label="浮层阴影" path="elevatedShadow">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.elevatedShadow')"
+                                            path="elevatedShadow"
+                                        >
                                             <n-input v-model:value="uiTheme.elevatedShadow" />
                                         </n-form-item>
-                                        <n-form-item label="聚焦阴影" path="focusRingShadow">
+                                        <n-form-item
+                                            :label="t('settings.themeEditor.focusRingShadow')"
+                                            path="focusRingShadow"
+                                        >
                                             <n-input v-model:value="uiTheme.focusRingShadow" />
                                         </n-form-item>
-                                        <n-form-item label="卡片圆角">
+                                        <n-form-item :label="t('settings.themeEditor.cardRadius')">
                                             <n-input-number v-model:value="radiusNumber" :min="0" />
                                         </n-form-item>
-                                        <n-form-item label="胶囊圆角">
+                                        <n-form-item :label="t('settings.themeEditor.pillRadius')">
                                             <n-input-number
                                                 v-model:value="pillRadiusNumber"
                                                 :min="0"
@@ -640,7 +808,9 @@ const handleResetToPreset = () => {
 
             <template #footer>
                 <n-space justify="end">
-                    <n-button @click="handleResetToPreset">重置为预设</n-button>
+                    <n-button @click="handleResetToPreset">{{
+                        t('settings.themeEditor.resetToPreset')
+                    }}</n-button>
                 </n-space>
             </template>
         </n-drawer-content>

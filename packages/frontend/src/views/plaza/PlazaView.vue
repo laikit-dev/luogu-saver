@@ -48,27 +48,31 @@ import { requestErrorMessage, resolveBackendMessage } from '@/utils/request.ts';
 import { trackingAllowed } from '@/utils/tracking-consent.ts';
 
 const router = useRouter();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const reducedMotion = useReducedMotion();
 const { surfaceStyle } = useSurfaceStyle();
 const isFlat = computed(() => surfaceStyle.value === 'flat');
 
 function getHotTooltipText(article: PlazaArticle): string {
     return article.viewCount && article.viewCount > 0
-        ? `近期热门，已有 ${article.viewCount.toLocaleString('zh-CN')} 人看过`
-        : '近期热门文章';
+        ? t('plaza.hotTooltip', {
+              count: article.viewCount.toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN')
+          })
+        : t('plaza.hotTooltipPlain');
 }
 
 function getHotFlatText(article: PlazaArticle): string {
     return article.viewCount && article.viewCount > 0
-        ? `热门 · ${article.viewCount.toLocaleString('zh-CN')} 人看过`
-        : '热门';
+        ? t('plaza.hotFlat', {
+              count: article.viewCount.toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN')
+          })
+        : t('plaza.hot');
 }
 
 function getVectorReasonText(article: PlazaArticle): string {
     return article.reasonSource
-        ? `因为你看过《${article.reasonSource.title}》`
-        : '根据你的近期阅读推荐';
+        ? t('plaza.vectorReasonWithTitle', { title: article.reasonSource.title })
+        : t('plaza.vectorReasonFallback');
 }
 
 const MAX_EXCLUDED_ARTICLES = 200;
@@ -137,7 +141,7 @@ const loadMore = async () => {
         const response = await getRecommendations(excludedArticleIds);
         if (id !== requestId) return;
         if (response.code !== 200) {
-            error.value = resolveBackendMessage(response, '推荐文章加载失败');
+            error.value = resolveBackendMessage(response, t('plaza.loadFailed'));
             return;
         }
 
@@ -160,7 +164,7 @@ const loadMore = async () => {
         }
     } catch (failure) {
         if (id !== requestId) return;
-        error.value = requestErrorMessage(failure, '推荐文章加载失败');
+        error.value = requestErrorMessage(failure, t('plaza.loadFailed'));
     } finally {
         if (id === requestId) loading.value = false;
     }
@@ -179,13 +183,13 @@ const fetchInterestProfile = async () => {
         const response = await getInterestProfile();
         if (id !== profileRequestId) return;
         if (response.code !== 200) {
-            profileError.value = response.message || '兴趣画像加载失败';
+            profileError.value = resolveBackendMessage(response, t('plaza.profileLoadFailed'));
             return;
         }
         profile.value = response.data;
     } catch (failure) {
         if (id !== profileRequestId) return;
-        profileError.value = requestErrorMessage(failure, '兴趣画像加载失败');
+        profileError.value = requestErrorMessage(failure, t('plaza.profileLoadFailed'));
     } finally {
         if (id === profileRequestId) profileLoading.value = false;
     }
@@ -284,7 +288,7 @@ onUnmounted(() => {
                     <div class="profile-strip-tags">
                         <span class="profile-strip-label">
                             <n-icon :component="Sparkles" size="14" />
-                            你的标签
+                            {{ t('plaza.yourTags') }}
                         </span>
                         <n-tooltip
                             v-for="tag in profile.personaTags.slice(0, 3)"
@@ -312,7 +316,7 @@ onUnmounted(() => {
                         </RouterLink>
                     </div>
                     <n-button text size="small" type="primary" @click="openProfileDrawer">
-                        完整画像
+                        {{ t('plaza.fullProfile') }}
                         <n-icon :component="ChevronRight" size="14" />
                     </n-button>
                 </div>
@@ -354,7 +358,7 @@ onUnmounted(() => {
                                         <template #icon>
                                             <n-icon :component="Flame" />
                                         </template>
-                                        {{ isFlat ? getHotFlatText(article) : '热门' }}
+                                        {{ isFlat ? getHotFlatText(article) : t('plaza.hot') }}
                                     </n-tag>
                                 </template>
                                 {{ getHotTooltipText(article) }}
@@ -373,7 +377,11 @@ onUnmounted(() => {
                                         <template #icon>
                                             <n-icon :component="Sparkles" />
                                         </template>
-                                        {{ isFlat ? getVectorReasonText(article) : '猜你想看' }}
+                                        {{
+                                            isFlat
+                                                ? getVectorReasonText(article)
+                                                : t('plaza.vectorBadge')
+                                        }}
                                     </n-tag>
                                 </template>
                                 {{ getVectorReasonText(article) }}
@@ -381,7 +389,7 @@ onUnmounted(() => {
                         </template>
                         <div class="article-card-body">
                             <div class="article-summary" :class="{ 'is-empty': !article.summary }">
-                                {{ article.summary || '暂无摘要' }}
+                                {{ article.summary || t('article.noSummary') }}
                             </div>
 
                             <div class="article-meta-wrap">
@@ -424,7 +432,7 @@ onUnmounted(() => {
                                                     handleReadMoreClick($event, article, navigate)
                                                 "
                                             >
-                                                阅读全文
+                                                {{ t('plaza.readMore') }}
                                                 <n-icon
                                                     :component="ArrowRight"
                                                     class="read-more-icon"
@@ -443,7 +451,7 @@ onUnmounted(() => {
         <div ref="loadTrigger" class="load-trigger">
             <div v-if="loading" class="loading-state" role="status">
                 <n-spin size="small" />
-                <span class="loading-text">正在加载更多推荐...</span>
+                <span class="loading-text">{{ t('plaza.loadingMore') }}</span>
             </div>
 
             <n-alert v-else-if="error" type="error" class="error-state">
@@ -453,7 +461,7 @@ onUnmounted(() => {
                 </div>
             </n-alert>
 
-            <n-empty v-else-if="noMore && articles.length" description="已经到底了" />
+            <n-empty v-else-if="noMore && articles.length" :description="t('plaza.endReached')" />
             <n-empty v-else-if="noMore" :description="t('plaza.empty')" />
         </div>
 

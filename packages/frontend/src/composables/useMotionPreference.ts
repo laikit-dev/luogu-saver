@@ -1,6 +1,7 @@
 import { computed, effectScope, readonly, ref, watch, type Ref } from 'vue';
 import { useLocalStorage } from '@/composables/useLocalStorage.ts';
 import { MOTION_PREFERENCE_STORAGE_KEY } from '@/utils/constants.ts';
+import { i18n } from '@/i18n';
 
 export type MotionPreference = 'system' | 'standard' | 'reduce';
 
@@ -84,9 +85,15 @@ export function useMotionPreference() {
         return systemPrefersReduced.value;
     });
 
+    const motionPreferenceOptions = computed<MotionPreferenceOption[]>(() => [
+        { label: String(i18n.global.t('settings.motion.system')), value: 'system' },
+        { label: String(i18n.global.t('settings.motion.standard')), value: 'standard' },
+        { label: String(i18n.global.t('settings.motion.reduce')), value: 'reduce' }
+    ]);
+
     return {
         motionPreference,
-        motionPreferenceOptions: MOTION_PREFERENCE_OPTIONS,
+        motionPreferenceOptions,
         reducedMotion: readonly(reducedMotion)
     };
 }
