@@ -1,1 +1,326 @@
-{}
+{
+    "title": "拧齿轮",
+    "newBadge": "新鲜",
+    "language": {
+        "title": "界面说啥话",
+        "desc": "换界面和报错说的什么话（啊提扣正文不动）。",
+        "options": {
+            "auto": "随系统",
+            "zhCN": "简化中文",
+            "enUS": "English",
+            "zhMeme": "梗言梗语",
+            "zhDragon": "龙言龙语"
+        }
+    },
+    "autoPangu": {
+        "title": "啊提扣自动塞空格",
+        "desc": "看啊提扣和粘鼠板时，自动往中英文、数字、行内代码、行内公式和站内链接中间塞空格（靠 pangu.js 干活）。"
+    },
+    "account": {
+        "title": "户口",
+        "loginHint": "走 CP OAuth 原木进去，顺便把你洛谷号拴上。",
+        "login": "用 CP OAuth 原木进去",
+        "relogin": "用 CP OAuth 换个原木再进去",
+        "loadFailedTitle": "户口没捞出来",
+        "expiredDesc": "现在的原木馊了，重新进一次。",
+        "loadFailedDesc": "户口读不出来，再试一次。",
+        "statusLoggedIn": "已经进去了",
+        "statusLoggedOut": "门外头",
+        "userFallback": "某位 {uid}",
+        "luoguUid": "洛谷号：{uid}",
+        "role": "权限面板",
+        "boundAt": "拴上的时间",
+        "refresh": "更新鲜户口",
+        "loading": "正在翻户口本…",
+        "logoutSuccess": "已经出去了"
+    },
+    "tracking": {
+        "title": "隐私和盯梢",
+        "allowTitle": "让它记你看了啥",
+        "allowDesc": "开了以后会记下你看了哪篇和设备 ID，拿去给菜市场推文章。",
+        "status": "开着没",
+        "enabled": "开着",
+        "disabled": "关着",
+        "turnedOn": "盯梢已开",
+        "turnedOff": "盯梢已撤",
+        "deviceId": "设备编号",
+        "notGenerated": "还没生出来",
+        "resetDeviceId": "重造一个设备编号",
+        "resetSuccess": "设备编号已重造",
+        "copyDeviceId": "Ctrl+C 编号",
+        "copied": "设备编号已到剪贴板",
+        "copyFailed": "抄作业失败"
+    },
+    "localData": {
+        "title": "本机家底",
+        "saveCacheTitle": "缓存存盘",
+        "saveCacheDesc": "把啊提扣自动更新和保存留下的时间戳垃圾扫掉。",
+        "clearCacheBtn": "扫垃圾",
+        "cacheCleared": "扫走了 {count} 项缓存",
+        "noCache": "干净得很，没啥可扫",
+        "bookmarksTitle": "藏起来的段落",
+        "bookmarksDesc": "把啊提扣和粘鼠板里藏的段落全扬了。",
+        "clearBookmarksBtn": "把藏的全扬了",
+        "bookmarksDialogTitle": "真要把藏的全扬了？",
+        "bookmarksDialogContent": "这会把啊提扣和粘鼠板藏的段落全扬了，扬了找不回来。",
+        "bookmarksCleared": "扬了 {count} 项收藏",
+        "noBookmarks": "一段都没藏，没得扬",
+        "judgementPrefTitle": "陶片处刑名单的显示口味",
+        "judgementPrefDesc": "把存下来的摆放方式和显示选项抹掉。",
+        "clearJudgementPrefBtn": "抹掉口味",
+        "judgementPrefCleared": "陶片显示口味已抹掉",
+        "noJudgementPref": "没存过陶片显示口味，没得抹"
+    },
+    "navigation": {
+        "title": "认路",
+        "logoNavTitle": "点架子上的 Logo 往哪走",
+        "logoNavDesc": "开了以后点侧边架 Logo 就飞回老巢",
+        "linkOpenTitle": "洛谷啊提扣 / 粘鼠板链接怎么开",
+        "linkOpenDesc": "点正文或说话里的洛谷老窝啊提扣、粘鼠板链接时，往哪儿开。"
+    },
+    "appearance": {
+        "title": "长得咋样",
+        "themePresetTitle": "皮肤套餐",
+        "themePresetDesc": "挑全站配色风格，能跟白天或熬夜模式搭配用。",
+        "grayscalePresetNote": "开了低饱和模式，切皮肤套餐只换底色系，强调色和你自定义的颜色都白搭。",
+        "themeModeTitle": "亮暗规矩",
+        "themeModeDesc": "默认跟着系统白天熬夜自动换，也能钉死成白天或熬夜。",
+        "surfaceStyleTitle": "界面骨架",
+        "surfaceStyleDesc": "在卡片带影子和无卡片扁平之间换，跟任何配色都能凑一块。",
+        "grayscaleTitle": "素颜模式",
+        "grayscaleDesc": "把全站强调色和界面元素都调淡，高级设置里自定义的颜色全作废。",
+        "readingFontTitle": "看文章用的字",
+        "readingFontDesc": "挑看正文和题解时用的中英文字体。",
+        "codeFontTitle": "代码用的字",
+        "codeFontDesc": "挑代码块和行内代码用的等宽字体，也能自己写系统字体栈。",
+        "customCodeFontTitle": "自己写代码字体",
+        "customCodeFontDesc": "填本机装了的字体名或字体栈，好几个就用逗号隔开。",
+        "customCodeFontPlaceholder": "比如：Maple Mono, Sarasa Mono SC",
+        "motionTitle": "界面动画",
+        "motionDesc": "默认听系统的少动画偏好，也能自己手动开标准或者少动点。"
+    },
+    "connection": {
+        "title": "网络接线",
+        "sourceTitle": "老窝地址",
+        "sourceDesc": "原站按钮会开到你现在选的洛谷域名（陶片页除外）。",
+        "cdnTitle": "静态资源快线",
+        "cdnDesc": "自动模式下大陆走雨云 ROS、海外走 Vercel Edge 同源加速；也能手动换成国内、Vercel 或 Cloudflare R2，换完页面会刷新。",
+        "activeCdnLabel": "现在走的线",
+        "probeResultLabel": "测速报数",
+        "apiUrlLabel": "API 门牌号",
+        "probeBtn": "给节点把脉",
+        "probeTimeout": "等不到",
+        "probeSummary": "国内 {cn} · V 家 {vercel} · R2 {r2}",
+        "switchingCdn": "正在换线…"
+    },
+    "cdn": {
+        "auto": "随缘（大陆雨云 ROS，海外 Vercel）",
+        "cn": "家里（雨云 ROS）",
+        "vercel": "国外（Vercel Edge）",
+        "r2": "备胎（Cloudflare R2）",
+        "shortCn": "家里",
+        "currentOrigin": "眼下挂的源站"
+    },
+    "readingFont": {
+        "sansLabel": "现代没衬线",
+        "sansDesc": "Plus Jakarta Sans 配 PingFang / 思源黑体，跟全站一个调，代码公式混排干脆。",
+        "serifLabel": "老派衬线",
+        "serifDesc": "Source Serif 4 配思源宋体，层次清楚，长篇和公式读着顺。",
+        "kaiLabel": "霞鹜蚊楷",
+        "kaiDesc": "为屏幕调过的楷体，软乎乎的，拿来啃题解、游记和闲话正合适。"
+    },
+    "codeFont": {
+        "system": "系统自带的等宽字",
+        "custom": "自己写的字体"
+    },
+    "motion": {
+        "system": "跟着系统走",
+        "standard": "正常动",
+        "reduce": "少动点"
+    },
+    "surface": {
+        "card": "卡片带影",
+        "flat": "扁平光板"
+    },
+    "grayscale": {
+        "off": "关",
+        "on": "开"
+    },
+    "linkOpen": {
+        "ask": "每次问我",
+        "saver": "一直在保鲜站看",
+        "luogu": "一直去洛谷老窝"
+    },
+    "themeMode": {
+        "auto": "听系统的",
+        "light": "白天",
+        "dark": "熬夜"
+    },
+    "themePresets": {
+        "default": {
+            "label": "原味",
+            "tag": "啥都有",
+            "desc": "清透学院蓝，配低对比护眼黑"
+        },
+        "modern": {
+            "label": "性冷淡",
+            "tag": "极简风",
+            "desc": "中性锌灰卡片，底色纯净不渐变"
+        },
+        "recall": {
+            "label": "回忆杀",
+            "tag": "老味",
+            "desc": "靛紫当家，配上老保存站那股温润手感"
+        },
+        "archive": {
+            "label": "洛谷粮仓",
+            "tag": "囤货",
+            "desc": "高对比墨黑硬线条加大圆角卡片"
+        },
+        "paper": {
+            "label": "羊皮纸",
+            "tag": "养眼",
+            "desc": "暖调羊皮纸配焦糖咖啡，适合啃长文"
+        },
+        "forest": {
+            "label": "大松树",
+            "tag": "清醒学习",
+            "desc": "柔和鼠尾草绿配深林色，看久了眼睛不闹"
+        },
+        "sakura": {
+            "label": "飞樱",
+            "tag": "软绵绵随笔",
+            "desc": "浅绯象牙配夜梅点睛，一股博客小资味"
+        },
+        "nord": {
+            "label": "永夜",
+            "tag": "专心刷题",
+            "desc": "Nord 极地冷灰蓝，配霜白或极夜底，冷静克制"
+        }
+    },
+    "codePresets": {
+        "github": "原厂",
+        "one-dark": "老经典",
+        "vitesse": "现代感",
+        "catppuccin": "软乎",
+        "tokyo-night": "东京夜",
+        "gruvbox": "暖纸片"
+    },
+    "typographyPreview": {
+        "ariaLabel": "字体和代码试看",
+        "title": "P1001 归档试看",
+        "loading": "正在把字搬过来…",
+        "complexityPrefix": "要熬多久 ",
+        "complexitySuffix": "。"
+    },
+    "themeEditor": {
+        "title": "皮肤工坊",
+        "modeAndPresetAria": "亮暗规矩和皮肤套餐",
+        "grayscaleAlert": "开了素颜模式，皮肤套餐只换底色系，自定义颜色全白搭且已被锁死。",
+        "grayscaleAdvancedAlert": "素颜模式下所有颜色配置全锁死，代码排版和阴影圆角还能用。",
+        "codeThemeTitle": "代码皮肤",
+        "codeThemeLight": "白天代码皮肤",
+        "codeThemeDark": "熬夜代码皮肤",
+        "codeThemePresetAria": "代码皮肤套餐",
+        "customBadge": "自己配",
+        "typographyTitle": "字体和排版",
+        "advancedOptions": "高级玩法",
+        "groupMain": "主要矛盾",
+        "groupLayout": "页面和摆放",
+        "groupText": "文字和超链",
+        "groupControl": "按钮零件",
+        "groupMarkdown": "Markdown 和代码",
+        "groupStatus": "状态和强调",
+        "groupCategory": "啊提扣分类",
+        "groupCodeAdvanced": "代码高亮和排版",
+        "groupShape": "阴影和圆角",
+        "codeModeLabel": "代码亮暗规矩",
+        "lightShikiLabel": "白天高亮皮肤",
+        "darkShikiLabel": "熬夜高亮皮肤",
+        "codeFontSize": "代码字号（像素）",
+        "codeLineHeight": "代码站多高",
+        "showLineNumbers": "露行号",
+        "wordWrap": "自动折行",
+        "resetCodeBtn": "代码设置打回原厂",
+        "cardShadow": "卡片影子",
+        "elevatedShadow": "浮层影子",
+        "focusRingShadow": "聚焦光圈",
+        "cardRadius": "卡片弯多圆",
+        "pillRadius": "胶囊弯多圆",
+        "resetToPreset": "打回套餐原样",
+        "resetDialogTitle": "打回当前套餐原样？",
+        "resetDialogContent": "这套皮肤下你自定义的全都会被原厂值覆盖，撤不回来。",
+        "resetDialogConfirm": "打回原厂",
+        "resetSuccess": "已打回当前套餐原样",
+        "colors": {
+            "bodyColor": "整页底色",
+            "bodyGradientStart": "整页渐变起头色",
+            "bodyGradientEnd": "整页渐变收尾色",
+            "primaryColor": "当家色",
+            "cardColor": "卡片底色",
+            "translucentCardColor": "半透卡片底色",
+            "borderColor": "描边色",
+            "panelColor": "面板底色",
+            "footerTextColor": "页脚字色",
+            "iconColor": "图标色",
+            "cardTitleColor": "卡片标题色",
+            "textColor": "正文字色",
+            "secondaryTextColor": "次要字色",
+            "mutedTextColor": "存在感低的字色",
+            "linkColor": "超链色",
+            "linkHoverColor": "超链摸上去的色",
+            "controlColor": "控件底色",
+            "controlColorFocus": "控件被盯上的底色",
+            "controlColorDisabled": "控件锁死的底色",
+            "controlTextColor": "控件字色",
+            "controlPlaceholderColor": "控件提示字色",
+            "controlBorderColor": "控件描边色",
+            "controlBorderHoverColor": "控件被摸的描边色",
+            "controlBorderFocusColor": "控件被盯上的描边色",
+            "controlTagColor": "控件小标签底色",
+            "controlTagTextColor": "控件小标签字色",
+            "sliderRailColor": "滑条轨道色",
+            "sliderRailHoverColor": "滑条被摸的轨道色",
+            "sliderFillColor": "滑条填充色",
+            "sliderFillHoverColor": "滑条被摸的填充色",
+            "sliderHandleColor": "滑条把手色",
+            "backTopColor": "回楼顶按钮底色",
+            "backTopHoverColor": "回楼顶被摸的底色",
+            "backTopIconColor": "回楼顶图标色",
+            "backTopIconHoverColor": "回楼顶被摸的图标色",
+            "codeBackgroundColor": "普通代码块底色",
+            "codeTextColor": "普通代码块字色",
+            "inlineCodeBackgroundColor": "行内代码底色",
+            "inlineCodeTextColor": "行内代码字色",
+            "markBackgroundColor": "高亮标记底色",
+            "tableHeaderColor": "表头底色",
+            "scrollbarTrackColor": "滚动条槽色",
+            "scrollbarThumbColor": "滚动条小滑块色",
+            "copyButtonBackgroundColor": "复制按钮底色",
+            "copyButtonTextColor": "复制按钮字色",
+            "infoColor": "通知蓝",
+            "successColor": "成了绿",
+            "warningColor": "当心黄",
+            "errorColor": "寄了红",
+            "alertInfoBackgroundColor": "通知蓝底",
+            "alertSuccessBackgroundColor": "成了绿底",
+            "alertWarningBackgroundColor": "当心黄底",
+            "alertErrorBackgroundColor": "寄了红底",
+            "orangeColor": "橘子橙",
+            "cyanColor": "青柠青",
+            "mutedAccentColor": "小声强调色",
+            "primaryColorHover": "当家色被摸时",
+            "primaryColorPressed": "当家色被按扁",
+            "primaryColorSuppl": "当家色替补",
+            "categoryPersonalColor": "个人记录色",
+            "categorySolutionColor": "题解色",
+            "categoryTechColor": "科技工程色",
+            "categoryAlgorithmColor": "算法理论色",
+            "categoryLifeColor": "生活游记色",
+            "categoryStudyColor": "文化课色",
+            "categoryFunColor": "摸鱼娱乐色",
+            "categoryChatColor": "闲话区色",
+            "categoryUnknownColor": "神秘分类色"
+        }
+    }
+}

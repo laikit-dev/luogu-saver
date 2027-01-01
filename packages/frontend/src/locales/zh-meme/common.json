@@ -1,1 +1,171 @@
-{}
+{
+    "siteName": "洛谷保鲜站",
+    "actions": {
+        "back": "润",
+        "retry": "再试亿次",
+        "refresh": "更新鲜",
+        "update": "换新",
+        "updating": "换新中",
+        "delete": "丢掉",
+        "restore": "复活",
+        "save": "加入套餐",
+        "cancel": "算了",
+        "confirm": "就这么办",
+        "close": "关门",
+        "source": "祖传配方",
+        "copy": "Ctrl+C",
+        "autoPangu": "自动塞空格"
+    },
+    "hints": {
+        "autoPangu": "给中英文、数字、代码、公式和链接中间塞空格，塞得好看（点了就切换）"
+    },
+    "status": {
+        "loading": "少女祈祷中…",
+        "rendering": "正在画饼…",
+        "empty": "空空如也",
+        "networkError": "网线被猫咬了，自己检查一下",
+        "timeout": "等太久了，等会儿再来",
+        "unknownError": "少女折寿了，等会儿再试"
+    },
+    "workflow": {
+        "title": "OA 流程追踪",
+        "notFound": "OA 流程没了，或被保洁扫走了",
+        "loadFailed": "OA 流程卡住了",
+        "statuses": {
+            "pending": "排队中",
+            "active": "干活中",
+            "processing": "搬砖中",
+            "completed": "下班了",
+            "failed": "寄了",
+            "expired": "馊了",
+            "missing": "人没了"
+        },
+        "copied": "OA 流程号已到手",
+        "copyFailed": "抄作业失败",
+        "copyIdAria": "抄下 OA 流程号",
+        "updatedAt": "上次换新：{time}",
+        "treeTitle": "干活家谱",
+        "taskCount": "{count} 个活儿",
+        "layerLabel": "第 {index} 层楼",
+        "type": "物种",
+        "unknownType": "不明生物",
+        "target": "靶子",
+        "trackResult": "追查结果",
+        "reportProgress": "打小报告",
+        "parentLabel": "它爹：{value}",
+        "entry": "正门",
+        "entryTask": "第一份工",
+        "childLabel": "它崽：{value}",
+        "terminal": "到站",
+        "terminalTask": "最后一班岗",
+        "trackedTitle": "盯梢结果",
+        "waitingResult": "等开奖"
+    },
+    "bookmarks": {
+        "title": "我藏起来的段落",
+        "articleFallback": "啊提扣 {id}",
+        "pasteFallback": "粘鼠板 {id}",
+        "articleType": "啊提扣",
+        "pasteType": "粘鼠板",
+        "deleted": "这段被我扔了",
+        "clearTitle": "把我藏的段落全扬了？",
+        "clearContent": "这会把 {count} 条收藏全扬了，扬了找不回来。",
+        "clearBtn": "全扬了",
+        "cleared": "藏的段落全扬了",
+        "filterAria": "筛我藏的段落",
+        "filterPlaceholder": "筛文章、标题或收藏名…",
+        "empty": "一段都没藏",
+        "emptyHint": "在文章或粘鼠板的小标题左边点星星，就能把这段塞进这里。",
+        "noMatch": "一条都没对上",
+        "jumpAria": "跳到这一段",
+        "deleteAria": "扔掉这段收藏",
+        "totalCount": "一共藏了 {count} 条",
+        "clearAll": "全扬了"
+    },
+    "notifications": {
+        "title": "站内传话",
+        "loadFailed": "传话没送到，再喊一次。",
+        "markReadFailed": "假装看过失败",
+        "markAllFailed": "全体假装看过失败",
+        "markAllSuccess": "全体已被假装看过",
+        "markAllBtn": "全当看过了",
+        "empty": "没人理你",
+        "unreadSr": "没看，点一下当看过",
+        "loadMore": "再翻几页",
+        "prev": "上一句",
+        "next": "下一句",
+        "gotIt": "懂了"
+    },
+    "whatsNew": {
+        "title": "新鲜事速览",
+        "badge": "刚出锅",
+        "hint": "下面的按钮点一下就能当场试，所有选项之后也能在「主题编辑器」和「设置」里随便改。",
+        "openTheme": "去改皮肤",
+        "openSettings": "去拧齿轮",
+        "dismissRelease": "这版别再弹了",
+        "gotIt": "哦",
+        "tryNow": "当场试",
+        "enableNow": "当场开",
+        "enabled": "开好了",
+        "enabledTurnOffFlat": "开好了 · 切回卡片",
+        "enabledTurnOff": "开好了 · 点一下关",
+        "pillAria": "新功能提醒",
+        "pillAction": "瞅瞅",
+        "pillDismissAria": "不理这次提醒"
+    },
+    "featureTry": {
+        "aria": "试试新版素颜",
+        "title": "试试新版素颜",
+        "desc": "一键换成扁平和低饱和配色，眼睛不累，看得更专。",
+        "dontShowAgain": "别再说了",
+        "action": "一键素颜",
+        "appliedNotice": "已换成扁平 + 低饱和，想回去随时去主题设置改"
+    },
+    "cdnPrompt": {
+        "aria": "换线路建议",
+        "timeoutMessage": "这个节点卡死了，{target} 快 {ms}ms",
+        "fasterMessage": "发现{target}更快（{recommendedMs}ms 打 {currentMs}ms）",
+        "fallbackNotice": "老线路挂了，已经自己换到 {target}",
+        "switchBtn": "换",
+        "dismissAria": "先不换"
+    },
+    "starPrompt": {
+        "aria": "给开源项目撑腰",
+        "title": "洛谷保鲜站好用不？",
+        "desc": "去 GitHub 点颗 Star，让更多人找到它。",
+        "dontShowAgain": "别再说了",
+        "action": "去 GitHub 点星"
+    },
+    "trackingConsent": {
+        "title": "得先问你一句",
+        "descPrefix": "同意的话，本站会偷偷记下你看了啥，用来在文章广场给你推文章：没登录时认设备 ID，登录后认账号。",
+        "privacyLink": "看看隐私协议",
+        "reject": "不给",
+        "accept": "给，开吧"
+    },
+    "luoguSource": {
+        "label": "老窝",
+        "selectDomainAria": "选老窝域名"
+    },
+    "luoguLinkModal": {
+        "pasteTitle": "打开洛谷粘鼠板链接",
+        "articleTitle": "打开洛谷啊提扣链接",
+        "desc": "发现是洛谷老窝的啊提扣或粘鼠板链接，要不去保鲜站看？",
+        "remember": "记牢我的选择",
+        "hint": "以后能在「设置 → 导航」里改",
+        "openOriginal": "去洛谷老窝",
+        "openSaver": "在保鲜站看"
+    },
+    "links": {
+        "luoguProblem": "题 {id}",
+        "luoguTraining": "刷题清单 #{id}",
+        "luoguContest": "打比赛 #{id}",
+        "luoguDiscuss": "对线区 #{id}",
+        "luoguTeam": "团伙 #{id}",
+        "luoguRecord": "交作业 #{id}",
+        "cfContest": "CF 场 #{id}",
+        "cfBlog": "CF 小作文 #{id}",
+        "uojContest": "{tag} 场 #{id}",
+        "uojBlog": "UOJ 小作文 #{id}"
+    }
+}

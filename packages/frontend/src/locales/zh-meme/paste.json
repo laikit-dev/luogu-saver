@@ -1,3 +1,43 @@
 {
-    "saveNow": "立刻加入 luogu.me 豪华套餐"
+    "saveNow": "立刻加入 luogu.me 豪华套餐",
+    "title": "粘鼠板开箱",
+    "itemTitle": "粘鼠板 {id}",
+    "notFoundTitle": "这块粘鼠板还没进站",
+    "notFoundDesc": "这板子本站还没收，赶紧塞进来",
+    "notFoundShort": "粘鼠板没进站",
+    "unavailableTitle": "这板子不给你看",
+    "unavailableFallback": "这板子不给你看",
+    "deletedTitle": "粘鼠板被丢了",
+    "deletedBanner": "这板子被丢了。",
+    "refreshFailed": "粘鼠板不能更新鲜",
+    "loadingCurtain": "正在揭粘鼠板",
+    "loadFailed": "粘鼠板揭不下来",
+    "saveSubmitted": "正在把粘鼠板收进柜…",
+    "updateSubmitted": "正在给粘鼠板更新鲜…",
+    "savedNotice": "粘鼠板已入库",
+    "updatedNotice": "粘鼠板已更新鲜",
+    "saveFailedWithDetail": "粘鼠板没塞进去：{detail}",
+    "saveFailedRetry": "粘鼠板没塞进去，再塞一次。",
+    "restoreTitle": "捞回粘鼠板",
+    "restoreConfirm": "确定要把粘鼠板 {id} 捞回来？捞回来以后所有人都能重新看它。",
+    "restoreFailed": "粘鼠板捞不回来",
+    "restoredNotice": "粘鼠板捞回来了",
+    "alreadyVisibleNotice": "这板子本来就摊在那儿",
+    "viewMode": {
+        "groupAria": "怎么看",
+        "default": "将就",
+        "defaultHint": "默认视角，显示区窄一点",
+        "focus": "入定",
+        "focusHint": "眼里只有正文，版面更宽，还能收藏段落",
+        "screenTooNarrow": "屏太窄，入定不了"
+    },
+    "focusSidebar": {
+        "selectVersion": "挑个版本",
+        "bookmarksTitle": "藏的段落",
+        "bookmarksEmpty": "还没藏段落。点标题旁边的星星就能加。",
+        "bookmarkNameRequired": "收藏得有个名",
+        "bookmarkNameAria": "收藏的名字",
+        "renameAria": "给收藏「{name}」改名",
+        "deleteAria": "扔掉收藏「{name}」"
+    }
 }
