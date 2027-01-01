@@ -155,15 +155,8 @@
                                     </n-gi>
                                     <n-gi>
                                         <p class="footer-element right-aligned">
-                                            <a
-                                                href="https://www.rainyun.com/federico_?s=saver"
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                class="footer-link"
-                                            >
-                                                <Server :size="14" />
-                                                <span>{{ t('nav.footer.sponsoredBy') }}</span>
-                                            </a>
+                                            <Server :size="14" />
+                                            <span>{{ t('nav.footer.sponsoredBy') }}</span>
                                         </p>
                                     </n-gi>
                                     <n-gi class="footer-copyright">
