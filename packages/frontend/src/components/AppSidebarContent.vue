@@ -474,6 +474,7 @@ function handleLogoutClick() {
                                         'is-active': isBranchActive(item),
                                         'is-open': Boolean(openSubmenus[item.key])
                                     }"
+                                    :title="getNavItemLabel(item.key, item.label)"
                                     :aria-expanded="Boolean(openSubmenus[item.key])"
                                     @click="toggleSubmenu(item.key)"
                                 >
@@ -503,6 +504,7 @@ function handleLogoutClick() {
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     class="nav-sublink"
+                                                    :title="getNavItemLabel(child.key, child.label)"
                                                     @click="handleExternalClick()"
                                                 >
                                                     <n-icon
@@ -524,6 +526,7 @@ function handleLogoutClick() {
                                                     v-else
                                                     type="button"
                                                     class="nav-sublink"
+                                                    :title="getNavItemLabel(child.key, child.label)"
                                                     @click="handleLeafAction(child)"
                                                 >
                                                     <n-icon
@@ -550,6 +553,11 @@ function handleLogoutClick() {
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     class="nav-link"
+                                    :title="
+                                        !collapsed
+                                            ? getNavItemLabel(item.key, item.label)
+                                            : undefined
+                                    "
                                     :aria-label="
                                         collapsed
                                             ? t('nav.sidebar.externalLinkLabel', {
@@ -585,6 +593,11 @@ function handleLogoutClick() {
                                     :to="item.to"
                                     class="nav-link"
                                     :class="{ 'is-active': isLeafActive(item) }"
+                                    :title="
+                                        !collapsed
+                                            ? getNavItemLabel(item.key, item.label)
+                                            : undefined
+                                    "
                                     :aria-label="
                                         collapsed
                                             ? getNavItemLabel(item.key, item.label)
@@ -626,6 +639,7 @@ function handleLogoutClick() {
                         type="button"
                         class="utility-btn whats-new-btn"
                         :class="{ 'is-collapsed': collapsed }"
+                        :title="!collapsed ? t('nav.sidebar.whatsNew') : undefined"
                         :aria-label="
                             hasUnreadRelease
                                 ? t('nav.sidebar.whatsNewHasNew')
@@ -668,6 +682,7 @@ function handleLogoutClick() {
                         <button
                             type="button"
                             class="utility-btn"
+                            :title="!collapsed ? t('nav.sidebar.notificationsLabel') : undefined"
                             :aria-label="
                                 unreadNotificationCount > 0
                                     ? t('nav.sidebar.notificationsUnread', {
@@ -719,6 +734,7 @@ function handleLogoutClick() {
                         <button
                             type="button"
                             class="utility-btn"
+                            :title="!collapsed ? t('nav.sidebar.themeEditor') : undefined"
                             :aria-label="
                                 hasThemeUpdates
                                     ? t('nav.sidebar.themeEditorHasNew')
@@ -754,6 +770,7 @@ function handleLogoutClick() {
                             to="/settings"
                             class="utility-btn"
                             :class="{ 'is-active': activeKey === 'settings' }"
+                            :title="!collapsed ? t('nav.sidebar.settings') : undefined"
                             :aria-label="
                                 collapsed
                                     ? hasSettingsUpdates
@@ -792,6 +809,7 @@ function handleLogoutClick() {
                             to="/about"
                             class="utility-btn"
                             :class="{ 'is-active': activeKey === 'about' }"
+                            :title="!collapsed ? t('nav.sidebar.about') : undefined"
                             :aria-label="collapsed ? t('nav.sidebar.about') : undefined"
                             :aria-current="activeKey === 'about' ? 'page' : undefined"
                             @click="emit('navigate')"

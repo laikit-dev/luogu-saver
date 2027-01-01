@@ -585,7 +585,7 @@ const effectiveDesktopCollapsed = computed(() =>
 );
 const desktopReservedWidth = computed(() => {
     if (isMobile.value) return '0px';
-    if (isWideDesktop.value) return sidebarCollapsed.value ? '64px' : '220px';
+    if (isWideDesktop.value) return sidebarCollapsed.value ? '64px' : '244px';
     return '64px';
 });
 
@@ -1575,7 +1575,7 @@ watch(
     position: relative;
     height: 100dvh;
     overflow: hidden;
-    padding-left: var(--ui-sider-current-width, 220px);
+    padding-left: var(--ui-sider-current-width, 244px);
     box-sizing: border-box;
     transition: padding-left var(--ui-motion-slow) var(--ui-motion-ease-out);
 }
@@ -1635,7 +1635,7 @@ watch(
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 1100;
-    width: 220px;
+    width: 244px;
     height: 100dvh;
     overflow: hidden;
     background: var(--ui-card-color);

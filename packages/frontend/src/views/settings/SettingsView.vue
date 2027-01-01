@@ -940,7 +940,9 @@ onMounted(() => {
 }
 
 .source-select {
-    width: 180px;
+    min-width: 180px;
+    width: auto;
+    max-width: 280px;
     flex: 0 0 auto;
 }
 
